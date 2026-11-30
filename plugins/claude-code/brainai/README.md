@@ -1,4 +1,4 @@
-# BrainAI plugin for Claude Code (1.10.7)
+# BrainAI plugin for Claude Code (1.10.8)
 
 One install gives Claude Code the connection to your own BrainAI server, the save reminders and the harvest skill.
 It is generated from BrainAI's sources (`npm run build:plugins`); do not edit it by hand.
@@ -18,8 +18,9 @@ your own settings; the plugin contains no address. Change it later in `/config` 
 ## What it carries
 
 - **MCP server `brainai`**: `${user_config.brainai_url}`, over HTTP with OAuth.
-- **Hooks** (no network calls, Node built-ins only): SessionStart tells the session to load your profile and the project
-  briefing; Stop and PreCompact remind it to save decisions and status after real work.
+- **Hooks** (Node built-ins only, nothing leaves your computer): SessionStart tells the session to load your profile and
+  the project briefing, and says so when a BrainAI app on this computer isn't answering yet; Stop and PreCompact remind
+  it to save decisions and status after real work.
 - **Skills**: `brainai-memory` (how to use the memory) and `harvest-session` (send a session's lasting facts to your
   Inbox for approval).
 

@@ -105,3 +105,14 @@
     ${EndIf}
   ${EndIf}
 !macroend
+
+; After the uninstall has gone through (the running check above can still be cancelled): this user's "Start at login"
+; scheduled task goes too. The name carries the user name, read at run time. Hidden; whatever the answer is (no task,
+; Task Scheduler blocked), the uninstall goes on. Skipped for an update.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    ReadEnvStr $R0 USERNAME
+    nsExec::Exec `"$SYSDIR\schtasks.exe" /Delete /TN "\BrainAI\Start at login ($R0)" /F`
+    Pop $0
+  ${EndIf}
+!macroend

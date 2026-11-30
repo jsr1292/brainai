@@ -65,10 +65,18 @@ test('the hooks file wires the built scripts in exec form, and the scripts are t
   assert.equal(readFileSync(join(plugin, 'hooks', 'memory-save.mjs'), 'utf8'), compileHook(read('src', 'hooks', 'memorySave.ts')));
 });
 
-test('the built hooks run on their own, make no network calls and print what the tool expects', () => {
+test('the built hooks run on their own, never call out of this computer and print what the tool expects', () => {
   for (const f of ['memory-start.mjs', 'memory-save.mjs']) {
     const code = readFileSync(join(plugin, 'hooks', f), 'utf8');
-    assert.doesNotMatch(code, /\bfetch\s*\(|node:https?|node:net|node:dgram|node:tls|XMLHttpRequest|WebSocket/, `${f} touches the network`);
+    // The start hook's one HTTP check goes only to an address on this computer (tested in src/hooks/hooks.test.ts).
+    const http = f === 'memory-start.mjs' ? /node:https|node:http2|node:net['"]|node:dgram|node:tls|node:dns/ : /node:https?|node:net|node:dgram|node:tls|node:dns/;
+    assert.doesNotMatch(code, /\bfetch\s*\(|XMLHttpRequest|WebSocket/, `${f} touches the network`);
+    assert.doesNotMatch(code, http, `${f} touches the network`);
+    if (f === 'memory-start.mjs') {
+      assert.equal(code.match(/httpRequest\(/g)?.length, 1, 'one HTTP call site');
+      assert.match(code, /LOOPBACK\.has\(url\.hostname\)/);
+      assert.match(code, /agent: false/);
+    }
     for (const m of code.matchAll(/from\s+["']([^"']+)["']/g)) assert.match(m[1]!, /^node:/, `${f} imports ${m[1]}`);
   }
   const r = spawnSync(process.execPath, [join(plugin, 'hooks', 'memory-start.mjs')], {

@@ -393,10 +393,19 @@ export function plainText(md: string, max: number): string {
     .replace(/^\s{0,3}>\s?/gm, '')
     .replace(/^\s*[-+*]\s+/gm, '')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[\[(?:fact:)?([^[\]]+)\]\]/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    // A page link shows its title; fact links are left for after the emphasis (below). No `[` inside, so a run of
+    // brackets stays linear.
+    .replace(/\[\[(?![ \t]*fact:)([^[\]]+)\]\]/g, '$1')
+    .replace(/\[([^[\]]+)\]\([^)]*\)/g, '$1')
     .replace(/(\*\*|__|~~)(?=\S)([\s\S]*?\S)\1/g, '$2')
     .replace(/(^|[^\p{L}\p{N}*_])([*_])(?=\S)([\s\S]*?\S)\2(?![\p{L}\p{N}*_])/gu, '$1$3')
+    // A fact link is an id, not words: the writer's words when the link has them ([[fact:id|words]]), else nothing,
+    // with the spaces before it. After the emphasis, so `**[[fact:x]]**` leaves no stars. One line only, like the
+    // renderer's links; the lookbehind lets only the start of a run of spaces begin a match (linear on long runs).
+    .replace(/\[\[[ \t]*fact:[^[\]|\n]*\|([^[\]\n]+)\]\]/g, '$1')
+    .replace(/(?<![ \t])[ \t]*\[\[[ \t]*fact:[^[\]\n]*\]\]/g, '')
+    // Once more for a link whose text held a fact link: `[see [[fact:x]]](url)`.
+    .replace(/\[([^[\]]+)\]\([^)]*\)/g, '$1')
     .replace(/\u0000(\d+)\u0000/g, (_, i: string) => code[Number(i)]!)
     .replace(/\s+/g, ' ')
     .trim();

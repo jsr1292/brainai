@@ -4,6 +4,15 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.10.8 (2026-11-30)
+
+Nothing to do when updating.
+
+- **Starts sooner on Windows.** "Open at login" now uses a Task Scheduler task that runs as soon as you log in, instead of the Run key, which Windows starts minutes later. A coding tool opened right after login could find BrainAI not yet running. Existing installs switch over on their next start. If Task Scheduler is blocked on your computer, BrainAI keeps using the Run key, and the server log says which one it uses. Uninstalling removes the task.
+- **A new session says when BrainAI isn't answering.** When Claude Code starts while the BrainAI app on the same computer is not running yet, the session tells you so, with the fix: once BrainAI is running, type `/mcp`, choose brainai and pick Reconnect. The check takes at most 1.5 seconds.
+- **Times in the server log.** Every line of the app's server log starts with the date and time, and the log notes each time the app starts the server.
+- **Search previews show no fact ids.** A page's search result could show the long id of a fact the page links to; it now shows the link's own words, or nothing. Page text with long runs of brackets no longer slows down search and the Graph.
+
 ## 1.10.7 (2026-11-25)
 
 Nothing to do when updating.

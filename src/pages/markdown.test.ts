@@ -144,6 +144,12 @@ test('plainText strips only Markdown markers: paths, identifiers and symbols in 
 
 test('plainText strips Markdown and cuts at a word boundary', () => {
   assert.equal(plainText('## Hi\n**Bold** and [a link](https://x.example), `code`, [[wildlog]].', 200), 'Hi Bold and a link, code, wildlog.');
+  // A fact link is an id, not words: a snippet drops it, or shows the writer's words when the link has them.
+  assert.equal(plainText('- 2026-10-19 Bottles grouped by region. [[fact:c00b9872-b5fc-4d39-b683-365397095e00]]\n- Uses [[fact:abc-123|the SQLite fact]] now [[fact:x]].', 300), '2026-10-19 Bottles grouped by region. Uses the SQLite fact now.');
+  assert.equal(plainText('[[ fact:x ]] t and [[ fact:y | words ]] u', 300), 't and words u', 'a space after [[ is still a fact link, as the renderer reads it');
+  assert.equal(plainText('**[[fact:x]]** t *[[fact:y]]* u **[[fact:z|bold words]]**', 300), 't u bold words');
+  assert.equal(plainText('[[fact:a\nb]] t', 300), '[[fact:a b]] t', 'a link split over two lines is no link, as in the renderer');
+  assert.equal(plainText('[text [[fact:x]]](http://u.example) t [more [[fact:y|words]]](http://u.example)', 300), 'text t more words');
   const cut = plainText('alpha beta gamma delta epsilon', 16);
   assert.equal(cut, 'alpha beta…');
 });
@@ -192,10 +198,11 @@ test('code blocks and tables can be reached with Tab, so a keyboard can scroll t
 });
 
 test('plainText stays fast on a full-size page full of unclosed emphasis or code markers', () => {
-  for (const unit of [' _a', ' *a', ' **a', ' __a', ' ~~a', ' `a', ' ``a']) {
+  // Link units at 4000, the graph words' size (64,000 characters scanned); the emphasis units at 200 as before.
+  for (const [unit, max] of [...[' _a', ' *a', ' **a', ' __a', ' ~~a', ' `a', ' ``a'].map((u) => [u, 200] as const), ...[' ', '\t', ' [[', '[[fact:a|', ' [[ fact:a', '['].map((u) => [u, 4000] as const)]) {
     const md = unit.repeat(Math.ceil(100_000 / unit.length)).slice(0, 100_000);
     const t0 = performance.now();
-    plainText(md, 200);
+    plainText(md, max);
     const ms = performance.now() - t0;
     assert.ok(ms < 150, `${JSON.stringify(unit)} took ${Math.round(ms)} ms`);
   }

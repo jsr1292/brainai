@@ -1,6 +1,6 @@
 [package]
 name = "brainai"
-version = "1.10.7"
+version = "1.10.8"
 description = "BrainAI: a shared brain for your AI assistants, on this Mac"
 edition = "2021"
 license = "MIT"
@@ -38,3 +38,7 @@ tauri-plugin-notification = "2"
 # Removing BrainAI from a Mac moves the app itself to the Trash.
 [target.'cfg(target_os = "macos")'.dependencies]
 trash = "5"
+
+# The current user's SID, for the start-at-login task (the same version tauri already uses).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }

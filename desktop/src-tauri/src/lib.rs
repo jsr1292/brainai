@@ -1,6 +1,7 @@
 //! The BrainAI Mac app (D2): runs the bundled server in local mode, checks it is its own, opens the window signed in
 //! with a one-time ticket, and lives in the menu bar. See docs/DESKTOP.md.
 pub mod lang;
+pub mod login_start;
 pub mod nav;
 pub mod port;
 pub mod proof;
@@ -22,7 +23,7 @@ use lang::{tr, tr_with};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const MAIN: &str = "main";
@@ -267,6 +268,7 @@ fn start_server(app: &AppHandle, port: u16, secret: &str) -> std::io::Result<Chi
     let data = app_data(app);
     let resources = resources_dir(app);
     std::fs::create_dir_all(data.join("logs"))?;
+    log_line(app, &format!("BrainAI {}: starting the server.", app.package_info().version));
     let log = OpenOptions::new().create(true).append(true).open(log_path(app))?;
     let tmpdir = std::env::var("TMPDIR").ok();
     let locale = lang::system_locale();
@@ -510,7 +512,7 @@ fn finish_removal(app: &AppHandle) {
     }
     state.quitting.store(true, Ordering::SeqCst);
     state.epoch.fetch_add(1, Ordering::SeqCst);
-    let _ = app.autolaunch().disable();
+    login_start::disable(app);
     stop_server(app);
     // Only this app's own data folder, and only after the server (which holds the database) has stopped.
     let data = app_data(app);
@@ -679,7 +681,7 @@ fn goodbye(app: &AppHandle) {
     if !stop {
         return;
     }
-    let _ = app.autolaunch().disable();
+    login_start::disable(app);
     remember_login_choice(app, false);
     tell(app, MessageDialogKind::Info, nav::goodbye_text(cfg!(windows)));
     quit(app);
@@ -810,12 +812,7 @@ fn wait_for_installer(app: &AppHandle) {
                 let _ = w.eval(format!("var p=document.querySelector('p');if(p&&p.lastChild){{p.lastChild.textContent='{text}'}}"));
             }
         },
-        |line| {
-            use std::io::Write;
-            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path(app)) {
-                let _ = writeln!(f, "{line}");
-            }
-        },
+        |line| log_line(app, line),
         std::thread::sleep,
         || quitting(app),
     );
@@ -986,10 +983,18 @@ d.onclick=function(){{d.remove()}};document.body.appendChild(d);setTimeout(funct
     ));
 }
 
+/// A log line starting with the time: local, ISO 8601 with the offset, seconds precision (2026-11-27T07:55:36+01:00).
+fn stamped_line<Tz: chrono::TimeZone>(now: chrono::DateTime<Tz>, line: &str) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    format!("{} {line}", now.format("%Y-%m-%dT%H:%M:%S%:z"))
+}
+
 fn log_line(app: &AppHandle, line: &str) {
     use std::io::Write;
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path(app)) {
-        let _ = writeln!(f, "{line}");
+        let _ = writeln!(f, "{}", stamped_line(chrono::Local::now(), line));
     }
 }
 
@@ -1122,21 +1127,32 @@ fn watch_server(app: AppHandle) {
 }
 
 /// The login item starts BrainAI hidden. It is switched on at the first start from a real install (never from a disk
-/// image or a translocated copy), and refreshed at every start so it follows the app if it was moved.
-fn set_up_login_item(app: &tauri::App) {
+/// image or a translocated copy), and refreshed at every start so it follows the app if it was moved. It runs on its own
+/// thread after the server is launched: on Windows it talks to Task Scheduler, which must never hold the server back.
+/// Returns what the tray's tick should show, or None to leave it as it is.
+fn set_up_login_item(app: &AppHandle) -> Option<bool> {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     if !nav::install_location_ok(&exe) {
-        return;
+        return Some(login_start::is_enabled(app));
     }
-    let marker = app_data(app.handle()).join(".start-at-login-set");
+    let marker = app_data(app).join(".start-at-login-set");
     let saved = std::fs::read_to_string(&marker).ok();
-    let enabled = app.autolaunch().is_enabled().unwrap_or(false);
-    if nav::login_item_action(saved.as_deref(), enabled) == nav::LoginAction::Enable {
-        let _ = app.autolaunch().enable();
+    // What is set now only matters for the other markers (an empty one from D2); "on" and no marker ignore it.
+    let asked = (!matches!(saved.as_deref().map(str::trim), None | Some("on"))).then(|| login_start::is_enabled(app));
+    if nav::login_item_action(saved.as_deref(), asked.unwrap_or(false)) == nav::LoginAction::Enable {
+        let on = login_start::enable(app).is_ok();
         if saved.is_none() {
-            remember_login_choice(app.handle(), true);
+            remember_login_choice(app, true);
         }
+        Some(on)
+    } else {
+        Some(asked.unwrap_or_else(|| login_start::is_enabled(app)))
     }
+}
+
+/// The tray tick before the login item has been looked at: the saved choice, without asking the system.
+fn saved_login_tick(app: &AppHandle) -> bool {
+    std::fs::read_to_string(app_data(app).join(".start-at-login-set")).map(|m| m.trim() == "on").unwrap_or(false)
 }
 
 /// The owner's start-at-login choice, kept so it can be put back after an installer removed it.
@@ -1246,11 +1262,9 @@ pub fn run() {
                 })
                 .build()?;
 
-            set_up_login_item(app);
-
             lang::init(app_data(app.handle()).join("data"));
             let open = MenuItem::with_id(app, "open", tr("tray.open"), true, None::<&str>)?;
-            let login = CheckMenuItem::with_id(app, "login", tr("tray.login"), true, app.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?;
+            let login = CheckMenuItem::with_id(app, "login", tr("tray.login"), true, saved_login_tick(app.handle()), None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", tr("tray.quit"), true, None::<&str>)?;
             let restart_item = MenuItem::with_id(app, "restart", tr("tray.restart"), true, None::<&str>)?;
             let log_item = MenuItem::with_id(app, "log", tr("tray.log"), true, None::<&str>)?;
@@ -1277,9 +1291,16 @@ pub fn run() {
                         }
                         Some(A::Update) => show_home(app),
                         Some(A::Login) => {
+                            // Off the menu's thread (Task Scheduler can be slow), then the tick shows what is true.
                             let on = login_item.is_checked().unwrap_or(false);
-                            let _ = if on { app.autolaunch().enable() } else { app.autolaunch().disable() };
-                            remember_login_choice(app, on);
+                            let app = app.clone();
+                            let login_item = login_item.clone();
+                            std::thread::spawn(move || {
+                                let _one_at_a_time = login_start::lock();
+                                if on { let _ = login_start::enable(&app); } else { login_start::disable(&app); }
+                                remember_login_choice(&app, on);
+                                let _ = login_item.set_checked(login_start::is_enabled(&app));
+                            });
                         }
                         Some(A::Restart) => {
                             // The same question as the page's restart link (1.10.3): the click alone is not enough.
@@ -1311,6 +1332,14 @@ pub fn run() {
             }
             watch_language(handle.clone());
             launch(handle.clone());
+            // After the server has been launched, off this thread (see set_up_login_item).
+            let login_handle = handle.clone();
+            std::thread::spawn(move || {
+                let _one_at_a_time = login_start::lock();
+                if let Some(on) = set_up_login_item(&login_handle) {
+                    let _ = login_handle.state::<Tray>().login_item.set_checked(on);
+                }
+            });
             update::start_checker(handle);
             Ok(())
         })
@@ -1341,6 +1370,15 @@ pub fn run() {
 #[cfg(test)]
 mod log_tests {
     use super::*;
+
+    #[test]
+    fn log_lines_start_with_the_time_and_offset() {
+        use chrono::TimeZone;
+        let winter = chrono::FixedOffset::east_opt(3600).unwrap().with_ymd_and_hms(2026, 11, 27, 7, 55, 36).unwrap();
+        assert_eq!(stamped_line(winter, "BrainAI: hello"), "2026-11-27T07:55:36+01:00 BrainAI: hello");
+        let west = chrono::FixedOffset::west_opt(5 * 3600 + 1800).unwrap().with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        assert_eq!(stamped_line(west, "x"), "2026-01-02T03:04:05-05:30 x");
+    }
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("brainai-log-test-{name}-{}", std::process::id()));
