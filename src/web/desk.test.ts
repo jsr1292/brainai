@@ -861,3 +861,17 @@ test('the phone bar shows the Inbox count from the same source as the sidebar', 
   a.advance(30_001);
   assert.match((await (await f('/review')).text()).split('</header>')[0]!, /<a href="\/approvals">Inbox<span class="tab-count" aria-label="1 waiting">1<\/span><\/a>/);
 });
+
+test('desktop home tiles are wide enough for a two-line one-liner: two across until about 1,340px, then 20rem each', () => {
+  assert.equal(propIn(deskRules, '.phome:not(.has-panel) .ptiles', 'grid-template-columns', D), 'repeat(auto-fill, minmax(20rem, 1fr))');
+  assert.equal(propIn(deskRules, '.phome:not(.has-panel) .ptiles', 'grid-template-columns', `${D} @media (max-width: 1339px)`), 'repeat(2, minmax(0, 1fr))');
+  assert.equal(propIn(styleRules, '.ptile .pcard-one', 'line-clamp'), '2');
+  assert.equal(propIn(styleRules, '.ptile .pcard-one', '-webkit-line-clamp'), '2');
+  // First steps lines up with the tiles (no narrower cap of its own).
+  assert.equal(propIn(deskRules, '.phome:not(.has-panel) > .plist > .pleft > .first-steps', 'margin', D), '0');
+  assert.equal(propIn(deskRules, '.phome:not(.has-panel) > .plist > .pleft > .first-steps', 'max-width', D), undefined);
+});
+
+test('beside an open project the week card shows its sentence, not the three numbers', () => {
+  assert.equal(propIn(deskRules, '.phome.has-panel > .plist .mc-stats', 'display', D), 'none');
+});

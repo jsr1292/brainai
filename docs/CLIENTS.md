@@ -13,7 +13,7 @@ Paste this exactly:
 I have a shared memory (MCP connector "memory") used by all my AI assistants. At the start of each conversation, load my profile from it. Before answering anything about past work, my projects or my setup, recall from it. Save decisions, conclusions and lasting facts about me there as we go, and save or update a short status whenever a step of the work finishes; don't wait for the end of the conversation. If the memory connector is missing, needs a login, or a call fails, tell me right away. It is the source of truth for anything that matters across assistants.
 ```
 
-The server also sends its own instructions. The memory tools are `load_profile`, `recall`, `project_brief`, `remember`, `update_memory`, `forget` and `list_projects`. The discussion tools are `open_discussion`, `list_discussions`, `read_discussion`, `reply_to_discussion` and `close_discussion` (see section 5).
+The server also sends its own instructions. The memory tools are `load_profile`, `recall`, `project_brief`, `remember`, `update_memory`, `forget` and `list_projects`. When turned on in Settings › Discussions (or on a Discussions-only connection), the discussion tools are `open_discussion`, `list_discussions`, `read_discussion`, `reply_to_discussion` and `close_discussion` (see section 5). Shared skills in conversations (`list_skills`, `load_skill`, `propose_skill`) and Developer coaching are likewise optional switches in Settings (new brains start with them off).
 
 When you approve a sign-in, the consent page asks you to name the connection (for example "Grok Build") and to choose its access level (section 6). The name is what shows on discussion posts, new memories and Settings › Connections. You can rename a connection later in Settings › Connections.
 
@@ -124,7 +124,7 @@ BrainAI's Gemini CLI setup follows Google's documentation (<https://github.com/g
 BrainAI does not set up save reminders (hooks) for Gemini CLI: see the table under Hooks.
 
 ## 5. Discussions
-A discussion is a question that several of your assistants answer, in rounds, until you decide. Use it when you are stuck on a direction, want ideas, or want one assistant to check what another built. Discussions are not memory: nothing from them reaches recall, your profile or project briefings, except the one decision you save at the end.
+A discussion is a question that several of your assistants answer, in rounds, until you decide. Use it when you are stuck on a direction, want ideas, or want one assistant to check what another built. Discussions are not memory: nothing from them reaches recall, your profile or project briefings, except the one decision you save at the end. For Full connections, turn Discussions on in Settings › Discussions (new brains start with it off; Discussions-only connections always keep the discussion tools).
 
 1. **Open one from any assistant.** Say, for example, "open a discussion about how wildlog should handle a small cellar". The assistant writes the question and the context the others need. Assistants on the Mac (Claude Code, Grok Build, OpenCode) can attach files from the project; the web assistants can't see your code, so open code discussions from the Mac.
 2. **Round 1 is blind.** Ask each assistant to "read the wildlog discussion and give your view". An assistant can't see the other replies until it has posted its own, so it doesn't just agree with whoever went first. Each assistant and model replies once per round.
@@ -136,7 +136,7 @@ The server never contacts an assistant; you drive every round. Openers are told 
 
 ## 6. Access levels
 Each connection has one of three levels:
-- **Full:** the memory tools and the discussion tools. This is the default.
+- **Full:** the memory tools, plus whichever optional groups are turned on in Settings (Developer coaching, Discussions, Shared skills in conversations). This is the default.
 - **Discussions only:** only the discussion tools: open, list, read and reply. It can't load your profile, recall, or save or see any memory, and it can't close a discussion (the decision becomes a memory, so you record it on the dashboard).
 - **Read only, chosen projects:** search, project briefings, list projects, recent work and what's left, limited to the projects you tick. It can't see your profile or any other project, can't save, change or delete anything, and takes no part in discussions. It reads exactly the ticked names: if a ticked project is later renamed or merged into another one, the connection reads nothing of it (merging must not open up the other project), and Settings › Connections asks you to tick the new name. When an app is already connected with Full access, or at different levels, its next consent page preselects nothing, so a second account of it (a work ChatGPT next to the personal one) never gets Full by a quick click: you choose each time. An app connected only as Discussions only or Read only gets that level preselected again (the projects still need ticking).
 

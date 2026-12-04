@@ -258,6 +258,7 @@ export const projects_es: Record<keyof typeof projects, Entry> = {
   'projects.health.at_risk': 'En riesgo',
   'projects.health.stuck': 'Atascado',
   'projects.health.on_track': 'Va bien',
+  'projects.health.waitsOnYou': 'Esperando algo de ti',
   'projects.health.r.late': '«{text}» va con retraso (vencía el {date}).',
   'projects.health.r.due': '«{text}» vence el {date}.',
   'projects.health.r.unpushed': { one: '{count} commit está solo en tu Mac.', other: '{count} commits están solo en tu Mac.' },

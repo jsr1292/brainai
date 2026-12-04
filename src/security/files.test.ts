@@ -269,8 +269,10 @@ test('a trigger inside a restored file never runs: it is dropped at staging, so 
 
 test('a skill proposed with a hostile file path (traversal, absolute, backslash, dot-files, case twins) is refused and nothing is stored', async (t) => {
   const { startTestApp, loggedIn, connectClient } = await import('../testing/helpers.js');
+  const { SKILLS_SWITCH } = await import('../features/switches.js');
   const { callTool } = await import('./support.js');
   const app = await startTestApp();
+  app.deps.store.setSwitch(SKILLS_SWITCH, 'on');
   try {
     const f = await loggedIn(app);
     const { accessToken } = await connectClient(app.baseUrl, f);

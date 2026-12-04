@@ -126,7 +126,7 @@
   .phome:not(.has-panel) > .plist > .pextra { grid-row: 7; grid-column: 2; margin-top: 28px; }
   .phome:not(.has-panel) > .plist:not(:has(> .foryou)) > .pextra { grid-row: 5; margin-top: 0; }
   .phome:not(.has-panel) > .plist > .pleft { grid-row: 5 / span 4; grid-column: 1; min-width: 0; display: flex; flex-direction: column; gap: 28px; }
-  .phome:not(.has-panel) > .plist > .pleft > .first-steps { max-width: 44rem; margin: 0; }
+  .phome:not(.has-panel) > .plist > .pleft > .first-steps { margin: 0; }
   .phome:not(.has-panel) > .plist .fs-fold h2 { margin: 0; }
   /* The week card is followed by its next block with the section gap (spacing scale). */
   .phome:not(.has-panel) > .plist > .monday-card { margin: 24px 0 var(--s7); }
@@ -140,7 +140,10 @@
   /* One loud thing per screen: Add idea is a white pill until the field holds text, then the black one. */
   .phome .idea button.primary { background: var(--surface); border-color: var(--line-strong); color: var(--fg); }
   .phome .idea:has(input:not(:placeholder-shown)) button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
-  .phome:not(.has-panel) .ptiles { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+  /* Tiles wide enough for the name, its chip and a two-line one-liner (UI review 2026-12-04): two across beside For you, three on a wide screen. */
+  .phome:not(.has-panel) .ptiles { grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
+  /* Until two 20rem tiles fit (about 1,340px wide), keep two across rather than one. */
+  @media (max-width: 1339px) { .phome:not(.has-panel) .ptiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   /* The compact rows (beside an open project, in the list pane, inside a fold): dot, name, next, the one chip. */
   .prows .row.prow, .pfolds .row.prow { min-height: 39px; padding: 0 16px; gap: 10px; grid-template-columns: 8px minmax(0, 9rem) minmax(0, 1fr) auto; }
   .prows .prow-when, .pfolds .prow-when { display: none; }
@@ -237,6 +240,8 @@
   .phome.has-panel > .plist .pcard-name { font-family: var(--text); font-size: var(--t-sub); font-weight: 600; line-height: 1.35; letter-spacing: 0; }
   .phome.has-panel > .plist .pcard-line { color: var(--muted); font-size: var(--t-meta); line-height: 1.4; }
   .phome.has-panel > .plist :is(.pcard-one, .pcard-foot) { display: none; }
+  /* The week card in the narrow list: its sentence and buttons, not the three numbers (they wrapped to four lines). */
+  .phome.has-panel > .plist .mc-stats { display: none; }
 
   /* Also open and the fold rows: one line, the ring, the name and Next with an ellipsis. */
   .phome.has-panel > .plist .row.prow { grid-template-columns: 8px minmax(0, 1fr) auto; min-height: 0; gap: 8px; }
@@ -791,7 +796,7 @@
 /* ---- Home layout pass (2026-11-18, revised 2026-11-23): the links row closes the right column; an empty brain has no right
    column, so its line lines up with the heading and the links row sits under it on the left. ---- */
 @media (min-width: 1100px) {
-  .phome:not(.has-panel) > .plist > .home-links { grid-row: 8; grid-column: 2; margin: 14px 4px 0; }
+  .phome:not(.has-panel) > .plist > .home-links { grid-row: 8; grid-column: 2; margin: 4px 4px 0; }
   .phome:not(.has-panel) > .plist:not(:has(> .foryou)) > .home-links { grid-row: 6; }
   .phome:not(.has-panel) > .plist > .pleft > .empty { text-align: left; margin-left: 0; }
 }

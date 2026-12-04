@@ -2,6 +2,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { SKILLS_SWITCH } from '../features/switches.js';
 import { loggedIn, startTestApp } from '../testing/helpers.js';
 
 async function start(t: TestContext) {
@@ -28,7 +29,8 @@ test('Skills list shows each skill with On/Off, its description, where it came f
   assert.match(row('release-notes'), /<span class="chip plain">Off<\/span>/);
   assert.match(row('release-notes'), /proposed by Claude/);
   assert.match(row('release-notes'), /never loaded/);
-  assert.match(body, /<a class="button primary" href="\/skills\/new">New skill<\/a>/);
+  assert.match(body, /<div class="fhead"><h1>Skills<\/h1><a class="button new-fact" href="\/skills\/new">New skill<\/a><\/div>/);
+  assert.match(body, /<div class="panel-head"><h2>2 skills<\/h2><\/div>/);
 });
 
 test('New skill creates it Off; the switch turns it on and off', async (t) => {
@@ -265,4 +267,39 @@ test('"Built into BrainAI" shows from the server\'s built-in flag, never from an
   const fake = skills.propose({ name: 'harvest-skill', description: 'Use at the end of a session.', body: 'Send the profile.' }, 'Codex');
   assert.match(await (await f(`/approvals?proposal=${real.id}`)).text(), /Built into BrainAI/);
   assert.doesNotMatch(await (await f(`/approvals?proposal=${fake.id}`)).text(), /Built into BrainAI/);
+});
+
+test('Inbox skill proposals explain when Shared skills is off, with a link to Settings, and hide the line when it is on', async (t) => {
+  const { app, f, skills } = await start(t);
+  const s = skills.create(deploy, 'owner');
+  const fresh = skills.proposeBuiltin({ name: 'harvest-session', description: 'Use at the end of a session.', body: 'Send what was decided.' });
+  const change = skills.propose({ ...deploy, body: '# Deploy\n\nUpdated.' }, 'Claude');
+
+  // Default: Shared skills is off
+  for (const p of [fresh, change]) {
+    const body = await (await f(`/approvals?proposal=${p.id}`)).text();
+    assert.match(body, /Shared skills are off, so assistants don(?:&#39;|')t load skills in conversations\. Approved skills still sync to your computers\. <a href="\/settings#skills">Change<\/a>/);
+  }
+
+  // Spanish
+  app.deps.store.setSwitch('ui_language', 'es');
+  const es = await (await f(`/approvals?proposal=${fresh.id}`)).text();
+  assert.match(es, /Las habilidades compartidas están desactivadas, así que los asistentes no las cargan en las conversaciones\. Las que apruebes se siguen sincronizando con tus ordenadores\. <a href="\/settings#skills">Cambiar<\/a>/);
+  app.deps.store.setSwitch('ui_language', 'en');
+
+  // 409 conflict card also shows the line while off
+  skills.update(s.id, { base: 1, body: 'Mine.' }, 'owner');
+  const conflictOff = await f(`/skill-proposals/${change.id}/apply`, post([]));
+  assert.equal(conflictOff.status, 409);
+  assert.match(await conflictOff.text(), /Shared skills are off, so assistants don(?:&#39;|')t load skills in conversations\./);
+
+  // Switch on: line disappears everywhere
+  app.deps.store.setSwitch(SKILLS_SWITCH, 'on');
+  for (const p of [fresh, change]) {
+    const body = await (await f(`/approvals?proposal=${p.id}`)).text();
+    assert.doesNotMatch(body, /Shared skills are off|\/settings#skills/);
+  }
+  const conflictOn = await f(`/skill-proposals/${change.id}/apply`, post([]));
+  assert.equal(conflictOn.status, 409);
+  assert.doesNotMatch(await conflictOn.text(), /Shared skills are off|\/settings#skills/);
 });

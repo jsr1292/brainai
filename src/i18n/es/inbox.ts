@@ -106,6 +106,8 @@ export const inbox_es: Record<keyof typeof inbox, Entry> = {
   'inbox.facts.delete': 'Borrar',
   'inbox.facts.deleteNote': 'Deja de aparecer en la búsqueda para ti y tus asistentes. Los asistentes que intenten guardarlo otra vez te preguntarán antes. Puedes recuperarlo desde su Historial.',
   'inbox.facts.replacedChip': 'sustituido',
+  'inbox.facts.contradictsChip': 'Choca con otro',
+  'inbox.facts.duplicateChip': '¿Duplicado?',
   'inbox.facts.savedBy': 'Guardado por {who}',
   'inbox.facts.editedBy': 'editado por {who}',
   'inbox.facts.tags': 'Etiquetas: {tags}',

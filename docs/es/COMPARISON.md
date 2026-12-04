@@ -14,6 +14,11 @@ Esta página es para quien elige una capa de memoria, y para asistentes de IA a 
 Explica dónde encaja cada una y dónde no encaja BrainAI. La hemos escrito nosotros, así que lee las fuentes del final
 y comprueba lo que te importe.
 
+Por qué estas tres: cada una representa una forma habitual distinta de hacer una capa de memoria. Mem0
+extrae memorias con un modelo (alojado o en tu servidor), Hindsight además crea resúmenes en segundo plano, y Basic
+Memory guarda notas en Markdown normal. Otros diseños, como las memorias en forma de grafo de conocimiento, no se
+cubren aquí.
+
 ## Elige BrainAI si... Elige otra si...
 
 **Elige BrainAI si:**
@@ -78,7 +83,7 @@ no exista.
 | **Tu aprobación** | Los cambios de perfil y los datos que parecen instrucciones esperan en la Bandeja. "El guardado espera mi aprobación" por asistente. "Pausar el guardado de todos los asistentes" | No documentado | Revisión de las memorias extraídas antes de guardarlas, añadida en la 1.2.1 (nov 2026) | Los cambios de los agentes beta van a una cola de revisión. Las notas que escribes son tuyas |
 | **Modelo en medio** | Ninguno en el servidor. Modelos de búsqueda locales, o un reordenador en línea opcional en OpenRouter que tú activas | Sí. Un LLM extrae las memorias en cada guardado ([repositorio](https://github.com/mem0ai/mem0)) | Sí. La extracción y la consolidación en segundo plano usan un LLM que eliges | No hace falta para guardar. Embeddings y reordenación opcionales para la búsqueda |
 | **Dónde viven los datos** | Un archivo SQLite en tu máquina o servidor. Sin opción alojada | La nube de Mem0, o autoalojado (biblioteca o servidor Docker) con tu proveedor de LLM | Tu Postgres, o Hindsight Cloud. El texto va al LLM que elijas | Archivos Markdown en tu disco más un índice local, o Basic Memory Cloud |
-| **Qué apps se conectan** | En tu ordenador: Claude Code, Codex, Cursor, OpenCode, Gemini CLI (aún sin probar) y la app de escritorio de Claude, con un clic cada uno en la app de escritorio. ChatGPT, Claude en la web y Grok (web y móvil) solo cuando BrainAI tiene una dirección de internet: Acceso desde el móvil y la web en el Mac (Tailscale o tu dominio en Cloudflare; solo mientras el Mac está encendido y despierto; no en Windows), o un servidor con un dominio en Cloudflare. No está en el directorio de conectores de ninguna app | Servidor MCP alojado, con inicio de sesión por el navegador o clave de API. Documentado para Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, OpenCode y Codex | Un endpoint MCP por banco de memoria, sin clave por defecto si lo autoalojas; se puede poner una clave bearer. Documentado para Claude Code y Claude Desktop. Uno autoalojado necesita una dirección de internet para llegar desde apps web | MCP local para herramientas de escritorio. Basic Memory Cloud está en el directorio de Claude y tiene una app de ChatGPT, con inicio de sesión OAuth |
+| **Qué apps se conectan** | Las herramientas de programación de escritorio y la app de escritorio de Claude, con un clic cada una. ChatGPT, Claude en la web y Grok cuando BrainAI tiene una dirección de internet (Acceso desde el móvil y la web en un Mac, o un servidor); más abajo, los detalles. En ningún directorio de conectores de las apps | Servidor MCP alojado, con inicio de sesión por el navegador o clave de API. Documentado para Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, OpenCode y Codex | Un endpoint MCP por banco de memoria, sin clave por defecto si lo autoalojas; se puede poner una clave bearer. Documentado para Claude Code y Claude Desktop. Uno autoalojado necesita una dirección de internet para llegar desde apps web | MCP local para herramientas de escritorio. Basic Memory Cloud está en el directorio de Claude y tiene una app de ChatGPT, con inicio de sesión OAuth |
 | **Control de acceso por asistente** | Sí: tres niveles por conexión, solo lectura en proyectos elegidos | No documentado | Se documenta una sola clave de API; no se documentan niveles por asistente | La nube permite crear hasta 3 claves de API; los niveles por asistente no están documentados |
 | **Seguimiento de proyectos** | Proyectos con estado, hoja de ruta, decisiones y un resumen en una llamada | Las memorias se pueden etiquetar por usuario, proyecto, repositorio y sesión | Bancos de memoria separados, con etiquetas | Notas agrupadas en proyectos. No hay modelo de estado ni de hoja de ruta documentado |
 | **Licencia** | MIT (los modelos de búsqueda tienen sus propios términos) | Apache-2.0 | MIT | AGPL-3.0 |
@@ -116,7 +121,9 @@ bienvenidas mediante una incidencia en GitHub.
 
 Sobre BrainAI: las afirmaciones salen del [README](../../README.es.md), [ARCHITECTURE.md](ARCHITECTURE.md),
 [SECURITY.md](SECURITY.md), [BENCHMARK.md](BENCHMARK.md), [LIFECYCLE-EVAL.md](LIFECYCLE-EVAL.md),
-[DESKTOP.md](DESKTOP.md) y [CLIENTS.md](CLIENTS.md) de este repositorio, en la versión 1.9.0.
+[DESKTOP.md](DESKTOP.md) y [CLIENTS.md](CLIENTS.md) de este repositorio. Escrito con la versión 1.9.0 y
+revisado de nuevo con la 1.10.9 (4 dic 2026): lo que dice de BrainAI seguía siendo cierto. Las otras tres no se
+volvieron a comprobar.
 
 Mem0: [repositorio](https://github.com/mem0ai/mem0), [precios](https://mem0.ai/pricing),
 [servidor MCP](https://docs.mem0.ai/platform/mem0-mcp),

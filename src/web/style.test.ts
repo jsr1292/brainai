@@ -990,3 +990,32 @@ test('QA fixes: held-save meta lines are muted, Edit first is full width, the Do
   assert.equal(prop('.approval-card .edit-text', 'flex-direction'), 'column');
   assert.equal(prop('.tacts .tacts', 'margin-top'), '0');
 });
+
+test('Add idea on the phone matches desktop: outlined until the field holds text, then black', () => {
+  const Q = '.phome .idea button.primary';
+  const T = '.phome .idea:has(input:not(:placeholder-shown)) button.primary';
+  assert.deepEqual(['background', 'border-color', 'color'].map((p) => prop(Q, p)), ['var(--surface)', 'var(--line-strong)', 'var(--fg)']);
+  assert.deepEqual(['background', 'border-color', 'color'].map((p) => prop(T, p)), ['var(--primary)', 'var(--primary)', 'var(--primary-fg)']);
+});
+
+test('phone tap targets for Hide these steps and the home footer links are at least 24px (44px) tall', () => {
+  assert.equal(prop('.first-steps-hide .linklike', 'min-height'), '44px');
+  assert.equal(prop('.home-links a', 'min-height'), '44px');
+  assert.equal(prop('.home-links a', 'display'), 'inline-flex');
+  assert.equal(prop('.home-links a', 'align-items'), 'center');
+});
+
+test('phone and tablet home: the projects come right after For you; the week card, First steps, the extras, the links and the dot key follow', () => {
+  const M = '@media (max-width: 1099px)';
+  const H = '.phome:not(.has-panel) > .plist:has(> .pleft > .pareas)';
+  assert.equal(prop(`${H} > .monday-card`, 'order', M), '1');
+  assert.equal(prop(`${H} > .pleft > .first-steps`, 'order', M), '2');
+  assert.equal(prop(`${H} > .pextra`, 'order', M), '3');
+  assert.equal(prop(`${H} > .home-links`, 'order', M), '4');
+  assert.equal(prop('.phome:not(.has-panel) .pareas > .dot-key', 'order', M), '1');
+  assert.equal(prop('.phome:not(.has-panel) .pareas > .dot-key', 'margin', M), '0');
+  // The week card's Undo line keeps its place at the top, where the page opens after Not now.
+  assert.doesNotMatch(css, /notice-undo[^{]*\{[^}]*order:/);
+  // .pleft is display: contents, so First steps and the areas are items of the same column as the week card.
+  assert.equal(prop('.pleft', 'display'), 'contents');
+});

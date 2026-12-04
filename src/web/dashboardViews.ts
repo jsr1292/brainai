@@ -122,11 +122,26 @@ export function suggestionCard(s: Suggestion, current: string | undefined, o: { 
 </article>`;
 }
 
+/** Signals on Facts list rows: open disagreements (fact id -> disagreement id) and open duplicate pairs (fact ids). */
+export interface FactSignals {
+  disagree?: ReadonlyMap<string, string>;
+  duplicate?: ReadonlySet<string>;
+}
+
+function signalChips(id: string, signals?: FactSignals): SafeHtml[] {
+  if (!signals) return [];
+  const out: SafeHtml[] = [];
+  const did = signals.disagree?.get(id);
+  if (did) out.push(html`<a class="chip plain" href="/disagreements?id=${encodeURIComponent(did)}">${t('inbox.facts.contradictsChip')}</a>`);
+  if (signals.duplicate?.has(id)) out.push(html`<a class="chip plain" href="/facts/tidy">${t('inbox.facts.duplicateChip')}</a>`);
+  return out;
+}
+
 /** `replaced`: a replaced fact listed among current ones (All facts › Everything), shown in grey. */
-export function memoryCard(m: Memory, replaced = false, from?: string): SafeHtml {
+export function memoryCard(m: Memory, replaced = false, from?: string, signals?: FactSignals): SafeHtml {
   return html`<li class="${replaced ? 'card rep' : 'card'}" data-kind="${m.kind}">
   <a class="card-link" href="/memories/${m.id}${from ? `?from=${encodeURIComponent(from)}` : ''}">${excerpt(m.content)}</a>
-  ${metaLine([kindMark(m.kind), projectLink(m.project), writer(m.updatedBy), when(m.updatedAt), pastChip(m)])}
+  ${metaLine([kindMark(m.kind), projectLink(m.project), writer(m.updatedBy), when(m.updatedAt), pastChip(m), ...signalChips(m.id, signals)])}
 </li>`;
 }
 
@@ -405,22 +420,23 @@ function roadmapFull(content: string): SafeHtml | null {
 }
 
 /** One fact in a group: its text (a roadmap reads as Now, Next and Done) and its meta line. */
-function groupRow(m: Memory, from?: string): SafeHtml {
+function groupRow(m: Memory, from?: string, signals?: FactSignals): SafeHtml {
   const href = `/memories/${m.id}${from ? `?from=${encodeURIComponent(from)}` : ''}`;
   const roadmap = m.kind === 'roadmap' ? roadmapLines(m.content) : null;
+  const chips = [pastChip(m), ...signalChips(m.id, signals)].filter((c) => c.value !== '');
   return html`<li class="frow"><a class="card-link" href="${href}">${roadmap ?? excerpt(m.content)}</a>
-  <p class="fmeta"><span class="fkind">${kindLabel(m.kind)}</span> · ${writer(m.updatedBy)} · ${when(m.updatedAt)}${pastChip(m).value !== '' ? html` · ${pastChip(m)}` : ''}</p></li>`;
+  <p class="fmeta"><span class="fkind">${kindLabel(m.kind)}</span> · ${writer(m.updatedBy)} · ${when(m.updatedAt)}${chips.map((c) => html` · ${c}`)}</p></li>`;
 }
 
 /** One group: its heading (the project links to the project), its facts, and a link to the ones it does not show. */
-function groupView(g: FactGroup, from?: string): SafeHtml {
+function groupView(g: FactGroup, from?: string, signals?: FactSignals): SafeHtml {
   const heading = g.project === null
     ? html`<h2>${g.label} <span class="n">${g.total}</span></h2>`
     : html`<h2><a href="/?project=${encodeURIComponent(g.project)}#panel">${g.label}</a> <span class="n">${g.total}</span></h2>`;
   const all = g.total > g.shown.length
     ? html`<a class="fall" href="${g.project === null ? (g.group === 'profile' ? '/facts?kind=profile' : `/facts?project=${NO_PROJECT}`) : `/facts?project=${encodeURIComponent(g.project)}`}">${g.group === 'none' ? t('inbox.facts.allNone', { count: g.total }) : g.group === 'profile' ? t('inbox.facts.allProfile', { count: g.total }) : t('inbox.facts.allIn', { count: g.total, label: g.label })}</a>`
     : '';
-  return html`<section class="fgroup">${heading}<ul class="flist">${g.shown.map((m) => groupRow(m, from))}</ul>${all}</section>`;
+  return html`<section class="fgroup">${heading}<ul class="flist">${g.shown.map((m) => groupRow(m, from, signals))}</ul>${all}</section>`;
 }
 
 
@@ -444,6 +460,7 @@ export function listView(v: {
   counts?: { all: number; profile: number; replaced: number };
   tidy?: string | null;
   from?: string;
+  signals?: FactSignals;
 }): SafeHtml {
   const show = v.show ?? 'current';
   const now = v.now ?? new Date();
@@ -461,11 +478,11 @@ export function listView(v: {
     ? html`<a href="${link(1, which, true)}" class="on" aria-current="true">${label}</a>`
     : html`<a href="${link(1, which, true)}">${label}</a>`);
   const replaced = v.replaced ?? [];
-  const currentList = v.items.length === 0 ? '' : html`<ul class="cards list">${v.items.map((m) => memoryCard(m, v.replacedIds?.has(m.id) ?? false, v.from))}</ul>`;
+  const currentList = v.items.length === 0 ? '' : html`<ul class="cards list">${v.items.map((m) => memoryCard(m, v.replacedIds?.has(m.id) ?? false, v.from, v.signals))}</ul>`;
   const replacedList = replaced.length === 0 ? '' : html`<ul class="cards list">${replaced.map((r) => replacedCard(r, now, v.from))}</ul>`;
   const total = v.replacedTotal ?? replaced.length;
   const groups = v.groups;
-  const groupList = groups === undefined ? '' : html`${groups.map((g) => groupView(g, v.from))}`;
+  const groupList = groups === undefined ? '' : html`${groups.map((g) => groupView(g, v.from, v.signals))}`;
   const results = groups !== undefined ? groupList : (show === 'replaced'
     ? html`${v.filter.q === undefined && total > 0 ? html`<p class="quiet rep-line">${t('inbox.facts.replacedLine', { count: total })}</p>` : ''}${replacedList}`
     : html`${currentList}${replacedList}`);

@@ -68,7 +68,9 @@ pública. Cuenta qué encontraste, cómo reproducirlo y qué permite.
 - Revocar una concesión revoca todos sus tokens en una sola sentencia (`src/auth/provider.ts:514`); revocar un token de renovación termina la concesión (`:331`).
 - Los enlaces de subida de imágenes de un solo uso vuelven a comprobar la concesión (vigente, `full`), el interruptor de pausa y "saves wait" tanto cuando se usa el enlace como de nuevo cuando llega el cuerpo (`src/web/imageRoutes.ts:70-100`).
 
-### Tabla de herramientas MCP (34 herramientas para una concesión `full`; 9 para `projects`; 4 para `discussions`)
+### Tabla de herramientas MCP (hasta 34 herramientas para una concesión `full`; 9 para `projects`; 4 para `discussions`)
+
+Tres interruptores opcionales en Ajustes (`Aprendizaje de desarrollo`: 3 herramientas; `Debates`: 5 herramientas; `Habilidades compartidas en conversaciones`: 3 herramientas) controlan si una concesión `full` recibe esos grupos (23 herramientas con los tres desactivados, 26 con Debates y Habilidades desactivados, 34 con todos activados). Una concesión solo de `discussions` siempre conserva sus 4 herramientas independientemente del interruptor de Debates.
 
 "Pausa" = se rechaza mientras Pause all saves está activado (`WRITE_TOOLS`, `src/mcp/server.ts:128`). "Saves wait" = efecto del ajuste por concesión (`:134-148`, `:388`).
 "Comprobación de instrucciones" = qué ocurre con el texto que parece una instrucción y aporta el asistente. La revocación se aplica a todas las herramientas por igual (la comprobación del bearer se ejecuta antes que la herramienta).

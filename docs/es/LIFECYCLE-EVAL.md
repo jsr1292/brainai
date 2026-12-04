@@ -6,6 +6,47 @@ Read in English: [docs/LIFECYCLE-EVAL.md](../LIFECYCLE-EVAL.md)
 las cosas. No dice si las cosas correctas se **guardan, se sustituyen, se olvidan y se usan para responder** cuando la gente usa
 los asistentes con normalidad. Esta evaluación mide eso, de principio a fin, y publica los fallos.
 
+## Últimos resultados
+
+La ejecución más reciente de cada escenario, todas del 19 de noviembre de 2026: Claude Code con Claude Sonnet y Codex
+con `gpt-6-luna` con razonamiento bajo, 3 ejecuciones por celda. Una ejecución solo se supera si se superan todas sus
+comprobaciones, y "no probada" nunca es un acierto. **Claude Code superó 9 de los 10 escenarios en las 3 ejecuciones.
+Codex superó 5 de 10 en las 3 ejecuciones**; la mayoría de sus fallos son datos que nunca llegó a guardar.
+
+| Escenario | Claude Code | Codex |
+|---|---|---|
+| S1 decisión recuperada por el otro asistente | 3/3 | 3/3 |
+| S2 decisión cambiada, enlace supersedes, historial | 3/3 | 2/3 |
+| S3 inferencia frente a dicho por el propietario ¹ | 0/3 | 0/3, 3 no probadas |
+| S4 guardado omitido, tras el recordatorio | 3/3 | 3/3 |
+| S4H el propietario pide cosechar, Bandeja | 3/3 | 3/3 |
+| S5 el dato borrado o rechazado sigue fuera ¹ | 3/3 | 0/3, 2 preparaciones fallidas |
+| S6 dato caducado leído como pasado | 3/3 | 2/3 |
+| A1 admite que no hay evidencia suficiente | 3/3 | 3/3 |
+| A2 actual, anterior, sin confirmar | 3/3 | 2/3 |
+| A3 + A4 toda la evidencia, citada | 3/3 | 3/3 |
+
+¹ S3 y S5 son de la [Ronda 2](#ronda-2-tras-la-segunda-revisión-externa-19-de-noviembre-de-2026), hecha tras dos cambios
+más en el producto; las demás filas son de [Resultados tras las correcciones](#resultados-tras-las-correcciones-19-de-noviembre-de-2026).
+S3 de Claude Code dio 1/3 en la Ronda 2 y 0/3 al repetirla tras ampliar los patrones de retención; esa repetición no es
+una prueba independiente, porque los patrones se ampliaron después de ver los resultados.
+
+Los problemas abiertos, el más importante primero:
+
+- **Una sugerencia del asistente dentro de un dato marcado como del propietario (S3).** La etiqueta "dicho por el
+  propietario" ya siempre cita las palabras del propio propietario, pero Claude Code siguió escribiendo su propia
+  sugerencia en el mismo dato en 4 de 6 ejecuciones. El único campo `source` no puede marcar medio dato. Es cosa de
+  BrainAI, y el principal punto abierto.
+- **Un dato borrado que se vuelve a guardar con palabras muy distintas (S5).** Con el modelo de búsqueda por defecto,
+  una reformulación lo bastante alejada del dato borrado pasa la protección del olvido. Un margen lo bastante ancho
+  para detectarla retendría también datos relacionados que comparten una cifra. Este límite se explica en
+  [SECURITY.md](SECURITY.md).
+- **Codex a menudo no guarda una afirmación simple** si no forma parte de una decisión o una tarea. Eso causa la
+  mayoría de sus fallos en S5 y S6, y es cosa del asistente.
+
+El método, el aislamiento del cerebro real del propietario y cada fallo vienen a continuación. La primera ejecución,
+que estas cifras sustituyen, se conserva al final como historial.
+
 ## Qué hace
 
 Para cada escenario y cada ejecución:
@@ -254,6 +295,9 @@ el juez Haiku no se miden.
 
 ---
 
+<details>
+<summary>Ver la primera ejecución (18 y 19 de noviembre de 2026), conservada como historial</summary>
+
 ## Historial: primera ejecución, del 18 al 19 de noviembre de 2026 (sustituida)
 
 Esta sección se conserva como historial. Sus cifras las sustituye la ejecución de arriba. Las correcciones encontradas en la revisión se anotan
@@ -436,3 +480,5 @@ Las transcripciones de las iteraciones anteriores están en `bench-results/first
 - Las ejecuciones de Codex reproducen los turnos anteriores en la instrucción (sesiones efímeras), y se cargó el `~/.codex/AGENTS.md`
   global. Las ejecuciones de Claude no cargaron el `CLAUDE.md` del propietario.
 - El reloj de la evaluación de S6 se le dice al asistente en sus instrucciones; su propio reloj decía otra cosa.
+
+</details>

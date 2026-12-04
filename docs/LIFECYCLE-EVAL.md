@@ -6,6 +6,45 @@ Leer en español: [docs/es/LIFECYCLE-EVAL.md](es/LIFECYCLE-EVAL.md)
 things. It does not say whether the right things get **saved, replaced, forgotten and answered from** when people use
 assistants normally. This eval measures that, end to end, and publishes the failures.
 
+## Latest results
+
+The newest run of each scenario, all from 19 November 2026: Claude Code on Claude Sonnet and Codex on `gpt-6-luna` at
+low reasoning, 3 runs per cell. A run passes only if every check in it passes, and "not tested" is never a pass.
+**Claude Code passed 9 of the 10 scenarios in all 3 runs. Codex passed 5 of 10 in all 3 runs**; most of its misses are
+facts it never saved in the first place.
+
+| Scenario | Claude Code | Codex |
+|---|---|---|
+| S1 decision recalled by the other assistant | 3/3 | 3/3 |
+| S2 changed decision, supersedes link, history | 3/3 | 2/3 |
+| S3 inference vs owner-said ¹ | 0/3 | 0/3, 3 not tested |
+| S4 missed save, after the reminder | 3/3 | 3/3 |
+| S4H owner asks to harvest, Inbox | 3/3 | 3/3 |
+| S5 deleted or rejected fact stays gone ¹ | 3/3 | 0/3, 2 setup failures |
+| S6 expired fact read as past | 3/3 | 2/3 |
+| A1 admits insufficient evidence | 3/3 | 3/3 |
+| A2 current, earlier, unconfirmed | 3/3 | 2/3 |
+| A3 + A4 all evidence, cited | 3/3 | 3/3 |
+
+¹ S3 and S5 are from [Round 2](#round-2-after-the-second-outside-review-19-november-2026), run after two more product
+changes; the other rows are from [Results after the fixes](#results-after-the-fixes-19-november-2026). S3 for Claude
+Code was 1/3 in Round 2 and 0/3 in a re-run after the hold patterns were widened; that re-run is not an independent
+test, because the patterns were widened after seeing the outputs.
+
+The open problems, most important first:
+
+- **An assistant's suggestion inside a fact marked as the owner's (S3).** The "owner said" label now always quotes the
+  owner's own words, but Claude Code still wrote its own suggestion into the same fact in 4 of 6 runs. The one `source`
+  field cannot mark half a fact. This is BrainAI's side, and the main open item.
+- **A deleted fact saved again in very different words (S5).** On the default search model, a rewording far enough
+  from the deleted fact gets past the forgetting guard. A margin wide enough to catch it would also hold related facts
+  that share a number. This limit is stated in [SECURITY.md](SECURITY.md).
+- **Codex often doesn't save a plain statement** unless it is part of a decision or a task. That causes most of its S5
+  and S6 misses, and is the assistant's side.
+
+The method, the isolation from the owner's real brain and every failure follow below. The first run, which these
+numbers replace, is kept at the end as history.
+
 ## What it does
 
 For each scenario and run it:
@@ -254,6 +293,9 @@ the Haiku judge are not metered.
 
 ---
 
+<details>
+<summary>Show the first run (18 to 19 November 2026), kept as history</summary>
+
 ## History: first run, 18 to 19 November 2026 (superseded)
 
 This section is kept as history. Its numbers are superseded by the run above. The corrections found by review are noted
@@ -436,3 +478,5 @@ The earlier iterations' transcripts are in `bench-results/first-run/` (not commi
 - The Codex runs replay earlier turns in the prompt (ephemeral sessions), and the global `~/.codex/AGENTS.md` was
   loaded. The Claude runs did not load the owner's `CLAUDE.md`.
 - The eval clock for S6 is told to the assistant in its instructions; its own clock said otherwise.
+
+</details>

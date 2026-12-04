@@ -20,7 +20,7 @@ test('every screen has at most one primary button, and the forward action is the
   const f = await loggedIn(app);
   const count = (body: string) => (body.match(/class="[^"]*\bprimary\b/g) ?? []).length;
   const want: Record<string, number | '<=1'> = {
-    '/': 2, '/?project=wildlog': 2, '/pages': 1, [`/pages/${page.id}`]: 1, [`/pages/${page.id}/edit`]: 1, '/review': 0, '/settings': 0,
+    '/': 2, '/?project=wildlog': 2, '/pages': 0, [`/pages/${page.id}`]: 1, [`/pages/${page.id}/edit`]: 1, '/review': 0, '/settings': 0,
     '/facts': 0, '/facts/tidy': 1, [`/memories/${fact.id}`]: 1, '/memories/new': 1, '/search?q=a': '<=1', [`/discussions/${d.id}`]: '<=1',
   };
   for (const [path, n] of Object.entries(want)) {

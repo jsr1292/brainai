@@ -2,6 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { accessOfToken } from './app.js';
+import { DISCUSSIONS_SWITCH } from '../features/switches.js';
 import { connectClient, loggedIn as loggedInFetch, startTestApp, TEST_PASSWORD } from '../testing/helpers.js';
 
 type App = Awaited<ReturnType<typeof startTestApp>>;
@@ -209,7 +210,7 @@ test('end-to-end: register → authorize → login → consent → token → MCP
   });
   assert.equal(init.result.serverInfo.name, 'brainai');
   const list = await mcp(app, tokens.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
-  assert.deepEqual(list.result.tools.map((x: any) => x.name).sort(), ['add_page_image', 'begin_image_upload', 'close_discussion', 'edit_page_section', 'flag_disagreement', 'forget', 'list_discussions', 'list_pages', 'list_projects', 'list_skills', 'load_profile', 'load_skill', 'note_observation', 'open_discussion', 'project_brief', 'propose_skill', 'propose_tidy', 'read_discussion', 'read_page', 'recall', 'recent_work', 'record_lesson', 'remember', 'reply_to_discussion', 'resolve_note', 'set_project_area', 'set_project_info', 'suggest_memories', 'tidy_session', 'update_memory', 'view_image', 'weekly_review', 'whats_left', 'write_page']);
+  assert.deepEqual(list.result.tools.map((x: any) => x.name).sort(), ['add_page_image', 'begin_image_upload', 'edit_page_section', 'flag_disagreement', 'forget', 'list_pages', 'list_projects', 'load_profile', 'note_observation', 'project_brief', 'propose_tidy', 'read_page', 'recall', 'recent_work', 'record_lesson', 'remember', 'resolve_note', 'set_project_area', 'set_project_info', 'suggest_memories', 'tidy_session', 'update_memory', 'view_image', 'weekly_review', 'whats_left', 'write_page']);
   const saved = await mcp(app, tokens.access_token, {
     jsonrpc: '2.0', id: 3, method: 'tools/call',
     params: { name: 'remember', arguments: { kind: 'decision', content: 'The web app uses Express 5', project: 'brainai' } },
@@ -517,7 +518,7 @@ test('MCP requests use the grant\'s access level', async (t) => {
   const f = await loggedInFetch(app);
   const { accessToken } = await connectClient(app.baseUrl, f, 'Grok');
   const names = async () => (await mcp(app, accessToken, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })).result.tools.map((x: any) => x.name).sort();
-  assert.deepEqual(await names(), ['add_page_image', 'begin_image_upload', 'close_discussion', 'edit_page_section', 'flag_disagreement', 'forget', 'list_discussions', 'list_pages', 'list_projects', 'list_skills', 'load_profile', 'load_skill', 'note_observation', 'open_discussion', 'project_brief', 'propose_skill', 'propose_tidy', 'read_discussion', 'read_page', 'recall', 'recent_work', 'record_lesson', 'remember', 'reply_to_discussion', 'resolve_note', 'set_project_area', 'set_project_info', 'suggest_memories', 'tidy_session', 'update_memory', 'view_image', 'weekly_review', 'whats_left', 'write_page']);
+  assert.deepEqual(await names(), ['add_page_image', 'begin_image_upload', 'edit_page_section', 'flag_disagreement', 'forget', 'list_pages', 'list_projects', 'load_profile', 'note_observation', 'project_brief', 'propose_tidy', 'read_page', 'recall', 'recent_work', 'record_lesson', 'remember', 'resolve_note', 'set_project_area', 'set_project_info', 'suggest_memories', 'tidy_session', 'update_memory', 'view_image', 'weekly_review', 'whats_left', 'write_page']);
   app.deps.provider.setGrantAccess(app.deps.provider.listGrants()[0]!.id, 'discussions');
   assert.deepEqual(await names(), ['list_discussions', 'open_discussion', 'read_discussion', 'reply_to_discussion']);
 });
@@ -531,6 +532,7 @@ test('a token without a grant id gets discussions-only access (fails closed)', (
 
 test('MCP requests carry attachments up to the per-file limit; a larger file gets the service\'s size message', async (t) => {
   const app = await start(t);
+  app.deps.store.setSwitch(DISCUSSIONS_SWITCH, 'on');
   const f = await loggedInFetch(app);
   const { accessToken } = await connectClient(app.baseUrl, f, 'Claude Code');
   const open = (content: string) => mcp(app, accessToken, {
@@ -625,4 +627,68 @@ test('two connections of one app keep their own names, and each one\'s saves car
   const by = (content: string) => app.deps.store.list({ project: 'brainai' }).find((m) => m.content === content)?.createdBy;
   assert.equal(by('The home Codex saved this decision about tide tables'), 'Codex');
   assert.equal(by('The work Codex saved this decision about rota planning'), 'WorkCodex');
+});
+
+test('/inbox and /inbox/ redirect to /approvals for the owner and to sign-in otherwise', async (t) => {
+  const app = await start(t);
+  for (const path of ['/inbox', '/inbox/']) {
+    const anon = await get(app, path);
+    assert.equal(anon.status, 302, path);
+    assert.match(anon.headers.get('location') ?? '', /^\/login\?next=/, path);
+  }
+  const cookie = await loggedIn(app);
+  for (const path of ['/inbox', '/inbox/']) {
+    const res = await get(app, path, cookie);
+    assert.equal(res.status, 302, path);
+    assert.equal(res.headers.get('location'), '/approvals', path);
+  }
+});
+
+test('unknown path gives 404 with shell and back link for owner, bare 404 with link only when signed out, and plain text for app paths on the public door', async (t) => {
+  const app = await start(t);
+  // Signed out: bare page, no menu, only link to /
+  const anon = await get(app, '/does-not-exist');
+  assert.equal(anon.status, 404);
+  const anonBody = await anon.text();
+  assert.match(anonBody, /<h1>Not found<\/h1>/);
+  assert.match(anonBody, /<a href="\/">Back to Projects<\/a>/);
+  assert.doesNotMatch(anonBody, /<nav class="tabs"|<nav class="side"|nothing at this address/i);
+
+  // Signed in: full shell (sidebar + phone tabs), explanation and back link
+  const cookie = await loggedIn(app);
+  const own = await get(app, '/does-not-exist', cookie);
+  assert.equal(own.status, 404);
+  const ownBody = await own.text();
+  assert.match(ownBody, /<nav class="tabs"/);
+  assert.match(ownBody, /<nav class="side"/);
+  assert.match(ownBody, /<h1>Not found<\/h1>/);
+  assert.match(ownBody, /There(?:&#39;|')s nothing at this address\./);
+  assert.match(ownBody, /<a href="\/">Back to Projects<\/a>/);
+  assert.equal(own.headers.get('cache-control'), 'no-store');
+
+  // A missing static file never gets the owner shell, and is never cacheable: a cache in front (Cloudflare) could hand it
+  // to the next visitor of that address.
+  for (const path of ['/static/nope.js', '/STATIC/nope.css']) {
+    const st = await get(app, path, cookie);
+    assert.equal(st.status, 404);
+    assert.equal(st.headers.get('cache-control'), 'no-store', path);
+    assert.doesNotMatch(await st.text(), /<nav class="side"|<nav class="tabs"/, path);
+  }
+
+  // Spanish
+  app.deps.store.setSwitch('ui_language', 'es');
+  const ownEs = await get(app, '/does-not-exist', cookie);
+  assert.equal(ownEs.status, 404);
+  const ownEsBody = await ownEs.text();
+  assert.match(ownEsBody, /No hay nada en esta dirección\./);
+  assert.match(ownEsBody, /<a href="\/">Volver a Proyectos<\/a>/);
+
+  // App path through the public door keeps plain-text 404
+  const local = await start(t, { localMode: true });
+  const doorPort = await local.deps.door!.open();
+  local.deps.reach!.set(new URL('https://brain.example.ts.net'), doorPort);
+  const appRes = await fetch(`http://127.0.0.1:${doorPort}/app/something`, { redirect: 'manual' });
+  assert.equal(appRes.status, 404);
+  assert.match(appRes.headers.get('content-type') ?? '', /^text\/plain/);
+  assert.equal(await appRes.text(), 'Not found');
 });

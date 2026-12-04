@@ -33,14 +33,21 @@ function row(s: OwnerSummary): SafeHtml {
   return html`<li><a class="row nolead" href="/discussions/${s.id}"><span class="txt"><b>${s.title}</b>${metaLine([s.project ? html`<span class="project">${s.project}</span>` : null, t('discussions.round', { round: s.round }), ...status])}</span><span class="chev"></span></a></li>`;
 }
 
-export function discussionsView(items: OwnerSummary[]): SafeHtml {
+const offNotice = (off?: boolean): SafeHtml | string => (off
+  ? html`<p class="notice">${tHtml('optDisc.offNotice', { link: html`<a href="/settings#discussions">${t('optDisc.offLink')}</a>` })}</p>`
+  : '');
+
+export function discussionsView(items: OwnerSummary[], opts: { off?: boolean } = {}): SafeHtml {
   const lede = html`<p class="lede">${t('discussions.lede')}</p>`;
+  const notice = offNotice(opts.off);
   if (items.length === 0) return html`<div class="narrow"><h1>${t('discussions.title')}</h1>
 ${lede}
+${notice}
 <p class="quiet">${t('discussions.none')}</p></div>`;
   const closed = items.filter((s) => s.closedAt);
   return html`<div class="narrow"><h1>${t('discussions.title')}</h1>
 ${lede}
+${notice}
 <ul class="group">${items.filter((s) => !s.closedAt).map(row)}${closed.length > 0 ? html`<li><details class="fold"><summary class="row nolead">${t('discussions.closed')} <span class="n">${closed.length}</span><span class="chev"></span></summary><ul class="fold-list">${closed.map(row)}</ul></details></li>` : ''}</ul></div>`;
 }
 
@@ -161,7 +168,7 @@ function deletePanel(v: OwnerDiscussionView): SafeHtml {
 </section>`;
 }
 
-export function discussionView(v: OwnerDiscussionView, projects: string[], error?: string, drafts: Drafts = {}): SafeHtml {
+export function discussionView(v: OwnerDiscussionView, projects: string[], error?: string, drafts: Drafts = {}, opts: { off?: boolean } = {}): SafeHtml {
   const base = `/discussions/${v.id}`;
   const repliedNames = new Set(v.replies.filter((p) => p.round === v.round).map((p) => lower(p.author)));
   const rounds = Array.from({ length: v.round }, (_, i) => v.round - i);
@@ -177,6 +184,7 @@ export function discussionView(v: OwnerDiscussionView, projects: string[], error
   return html`<div class="discussion wide narrow">
 ${metaLine([v.project ? html`<span class="project">${v.project}</span>` : null, t('discussions.round', { round: v.round })])}
 <h1>${v.title}</h1>
+${offNotice(opts.off)}
 ${errorBlock(error)}
 ${v.closedAt ? decision : ''}
 ${question}

@@ -19,6 +19,8 @@ export const common_es: Record<keyof typeof common, Entry> = {
   'copy.failedSpoken': 'No se pudo copiar. El texto está seleccionado en un cuadro después del botón: cópialo desde ahí.',
   'copy.boxLabel': 'Texto para copiar',
   'common.notFound': 'No encontrado',
+  'common.notFoundBody': 'No hay nada en esta dirección.',
+  'common.backToProjects': 'Volver a Proyectos',
   'common.badRequest': 'Solicitud no válida',
   'common.forbidden': 'Prohibido',
   'common.forbiddenBody': 'Este formulario no se envió desde este sitio.',

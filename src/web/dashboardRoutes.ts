@@ -1,5 +1,6 @@
 import { WEEK_NOTICE_SWITCH, weekNoticeOn } from './weekNote.js';
 import { COACHING_SWITCH, coachingOn } from '../learning/coaching.js';
+import { DISCUSSIONS_SWITCH, SKILLS_SWITCH, discussionsOn, sharedSkillsOn } from '../features/switches.js';
 import { t } from '../i18n/core.js';
 import { errorField, errorText, type FactField } from './errorText.js';
 import { isUiLanguage, storedChoice, UI_LANGUAGE_SWITCH, writeUiLanguageFile } from '../i18n/uiLanguage.js';
@@ -188,6 +189,8 @@ export function dashboardRoutes(d: AppDeps): Router {
       language: { choice: storedChoice(d.store.switchValue(UI_LANGUAGE_SWITCH)) },
       appearance: { choice: currentTheme() ?? 'auto' },
       coaching: { on: coachingOn(d.store) },
+      discussions: { on: discussionsOn(d.store) },
+      sharedSkills: { on: sharedSkillsOn(d.store) },
       weekNotice: d.localMode ? { on: weekNoticeOn(d.store) } : undefined,
       said: { backupNow: takeSettingsSaid('backup-now'), copy: takeSettingsSaid('backup-copy') },
       copy: d.localMode && d.backupCopy ? { keep: d.backupKeep ?? DEFAULT_BACKUP_KEEP, folder: d.backupCopy.folder(), last: d.backupCopy.lastResult(), ask, ...(pickedFolder(req) ? { picked: pickedFolder(req)! } : {}) } : undefined,
@@ -306,6 +309,8 @@ export function dashboardRoutes(d: AppDeps): Router {
     res.redirect(301, view === 'map' || view === 'globe' ? '/graph' : '/settings');
   });
 
+  router.get('/inbox', owner, (_req, res) => res.redirect(302, '/approvals'));
+
   router.get('/approvals', owner, (req, res) => {
     inbox.approvalsPage(req, res);
   });
@@ -412,7 +417,18 @@ export function dashboardRoutes(d: AppDeps): Router {
     const factsSend = (body: SafeHtml) => send(res, 200, 'facts', t('shell.nav.facts'), body, factsBack);
     const now = d.now();
     const counts = { all: d.store.countCurrent(), profile: d.store.countCurrent({ kind: 'profile' }), replaced: d.store.supersessions.replacedCount({}) };
-    const common = { counts, tidy: tidySentence(tidySummary(tidyItems())), from: req.originalUrl };
+    const tidy = tidyItems();
+    const disagree = new Map<string, string>();
+    for (const x of d.service.openDisagreements()) {
+      if (!disagree.has(x.factA.id)) disagree.set(x.factA.id, x.id);
+      if (!disagree.has(x.factB.id)) disagree.set(x.factB.id, x.id);
+    }
+    const duplicate = new Set<string>();
+    for (const p of tidy.duplicates) {
+      duplicate.add(p.a.id);
+      duplicate.add(p.b.id);
+    }
+    const common = { counts, tidy: tidySentence(tidySummary(tidy)), from: req.originalUrl, signals: { disagree, duplicate } };
     /** A replaced search hit as a card: the fact, the one that replaced it, and whether that one was replaced too. */
     const asItem = (m: Memory): ReplacedItem | undefined => {
       const rep = d.service.replacement(m.id);
@@ -775,6 +791,18 @@ export function dashboardRoutes(d: AppDeps): Router {
   router.post('/settings/coaching', owner, (req: Request, res) => {
     d.store.setSwitch(COACHING_SWITCH, str(req, 'coaching') === 'on' ? 'on' : null);
     res.redirect(303, '/settings#coaching');
+  });
+
+  // Settings › Discussions: a brain-wide switch (brain_switches). Off hides discussion tools on Full connections; nothing is deleted.
+  router.post('/settings/discussions', owner, (req: Request, res) => {
+    d.store.setSwitch(DISCUSSIONS_SWITCH, str(req, 'discussions') === 'on' ? 'on' : null);
+    res.redirect(303, '/settings#discussions');
+  });
+
+  // Settings › Shared skills in conversations: a brain-wide switch (brain_switches). Off hides skill tools in conversations; nothing is deleted.
+  router.post('/settings/skills', owner, (req: Request, res) => {
+    d.store.setSwitch(SKILLS_SWITCH, str(req, 'sharedSkills') === 'on' ? 'on' : null);
+    res.redirect(303, '/settings#skills');
   });
 
   // Settings › Appearance (desktop app only): the Monday notification switch. Stored as 'off'; no row means on.

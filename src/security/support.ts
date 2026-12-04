@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import sharp from 'sharp';
 import type { DB } from '../db.js';
 import type { AppDeps } from '../web/app.js';
+import { DISCUSSIONS_SWITCH, SKILLS_SWITCH } from '../features/switches.js';
 import { TEST_PASSWORD } from '../testing/helpers.js';
 
 /** The tables an assistant's saves land in. Usage counts, sessions, tokens and derived indexes are not content. */
@@ -124,7 +125,9 @@ export interface World { fact: string; fact2: string; fact3: string; page: strin
 
 /** The owner's own data an assistant's write could touch: two projects, two facts, a page with a note, a discussion. */
 export async function seedWorld(app: { deps: AppDeps }): Promise<World> {
-  const { service, pages, notes, discussions, registry } = app.deps;
+  const { service, store, pages, notes, discussions, registry } = app.deps;
+  store.setSwitch(DISCUSSIONS_SWITCH, 'on');
+  store.setSwitch(SKILLS_SWITCH, 'on');
   registry.create('brainai', { state: 'open', area: 'apps' }, 'owner');
   const a = await service.remember({ kind: 'decision', project: 'brainai', content: 'Use SQLite for the activity feed' }, OWNER);
   const b = await service.remember({ kind: 'decision', project: 'brainai', content: 'Deploy through the Cloudflare tunnel only' }, OWNER);

@@ -68,7 +68,9 @@ issue. Say what you found, how to reproduce it and what it allows.
 - Revoking a grant revokes all its tokens in one statement (`src/auth/provider.ts:514`); a refresh-token revocation ends the grant (`:331`).
 - One-use picture upload links re-check the grant (live, `full`), the pause switch and "saves wait" both when the link is used and again after the body arrives (`src/web/imageRoutes.ts:70-100`).
 
-### MCP tool table (34 tools for a `full` grant; 9 for `projects`; 4 for `discussions`)
+### MCP tool table (up to 34 tools for a `full` grant; 9 for `projects`; 4 for `discussions`)
+
+Three brain-wide opt-in switches in Settings (`Developer coaching`: 3 tools; `Discussions`: 5 tools; `Shared skills in conversations`: 3 tools) control whether a `full` grant is offered those groups (23 tools with all three off, 26 with Discussions and Shared skills off, 34 with all on). A `discussions`-only grant always keeps its 4 tools regardless of the Discussions switch.
 
 "Pause" = refused while Pause all saves is on (`WRITE_TOOLS`, `src/mcp/server.ts:128`). "Saves wait" = effect of the per-grant setting (`:134-148`, `:388`).
 "Instruction check" = what happens to instruction-like text the assistant supplies. Revocation applies to every tool equally (the bearer check runs before the tool).

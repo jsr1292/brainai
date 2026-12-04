@@ -752,6 +752,23 @@ ALTER TABLE discussions ADD COLUMN opened_grant TEXT;
 ALTER TABLE discussion_posts ADD COLUMN grant_id TEXT;
 `;
 
+/**
+ * Discussions and Shared skills in conversations are opt-in (brain_switches 'discussions' = 'on' and
+ * 'shared_skills' = 'on'). Existing brains that already use either keep it: discussions when any live discussion exists,
+ * and shared_skills when any skill has been loaded, any live skill is enabled, or any non-built-in proposal exists.
+ * New brains start with both off.
+ */
+const MIGRATION_46 = `
+INSERT OR IGNORE INTO brain_switches(name, value, set_at)
+  SELECT 'discussions', 'on', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE EXISTS (SELECT 1 FROM discussions WHERE deleted_at IS NULL);
+INSERT OR IGNORE INTO brain_switches(name, value, set_at)
+  SELECT 'shared_skills', 'on', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE EXISTS (SELECT 1 FROM skills WHERE last_loaded_at IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM skills WHERE enabled = 1 AND deleted_at IS NULL)
+    OR EXISTS (SELECT 1 FROM skill_proposals WHERE builtin = 0);
+`;
+
 const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] = [
   { version: 1, sql: MIGRATION_1 },
   { version: 2, sql: MIGRATION_2 },
@@ -799,6 +816,7 @@ const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] 
   { version: 43, sql: MIGRATION_43 },
   { version: 44, sql: MIGRATION_44 },
   { version: 45, sql: MIGRATION_45 },
+  { version: 46, sql: MIGRATION_46 },
 ];
 
 /**

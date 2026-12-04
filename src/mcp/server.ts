@@ -36,7 +36,7 @@ import { isDay } from '../memory/timeRange.js';
 import { MAX_SOURCE_NOTE, type MetaInput } from '../memory/factMeta.js';
 import { MAX_KEY_CHARS, MAX_KEY_WORDS } from '../memory/keys.js';
 import { MAX_SUPERSEDES } from '../memory/supersessions.js';
-import { DISCUSSIONS_ONLY_INSTRUCTIONS, operatingRulesBlock, readOnlyInstructions, SERVER_INSTRUCTIONS } from './instructions.js';
+import { DISCUSSIONS_ONLY_INSTRUCTIONS, operatingRulesBlock, readOnlyInstructions, serverInstructions } from './instructions.js';
 import { WEAK_SCORE } from '../memory/reranker.js';
 
 export type ToolResult = { content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]; isError?: boolean };
@@ -263,10 +263,17 @@ export function buildMcpServer(
     /** C2: whether a connection's saves wait for the owner (Settings › Assistants). Read at every call. */
     savesWait?: (grantId: string) => boolean;
     /** Developer coaching (Settings): off leaves out the growth and learning tools and parts and the two coaching rules. Left out, it counts as on. */
-    coaching?: boolean },
+    coaching?: boolean;
+    /** Discussions (Settings): off leaves out the discussion tools and rule on Full connections (discussions-only keeps them). Left out, it counts as on. */
+    discussionsEnabled?: boolean;
+    /** Shared skills in conversations (Settings): off leaves out the skill tools, rule and load_profile's skills block. Left out, it counts as on. */
+    sharedSkills?: boolean },
 ): McpServer {
   const { registry } = opts;
   const coaching = opts.coaching ?? true;
+  const discussionsEnabled = opts.discussionsEnabled ?? true;
+  const sharedSkills = opts.sharedSkills ?? true;
+  const groups = { coaching, discussions: discussionsEnabled, sharedSkills };
   const learningSvc = coaching ? opts.learning : undefined;
   const actor: Actor = { type: 'ai', name: actorName };
   /** After a decision with a project: the same-turn status reminder (never after a status, a roadmap or a fact without a project). */
@@ -280,7 +287,7 @@ export function buildMcpServer(
   const readOnly = readable !== undefined;
   const growthHint = (m: Memory): string => (coaching && !readOnly && isStatus(m) && !opts.growth.notedRecently(actorName, opts.clientId, GROWTH_QUIET_HOURS) ? GROWTH_HINT : '');
   const visible = (project: string | null) => readable === undefined || (project !== null && readable.includes(project));
-  const instructions = readOnly ? readOnlyInstructions(readable) : limited ? DISCUSSIONS_ONLY_INSTRUCTIONS : SERVER_INSTRUCTIONS;
+  const instructions = readOnly ? readOnlyInstructions(readable) : limited ? DISCUSSIONS_ONLY_INSTRUCTIONS : serverInstructions(groups);
   const server = new McpServer({ name: 'brainai', version: '1.0.0' }, { instructions });
   const WEAK_MATCH = 'None of these facts matches the question closely: they are the nearest ones and may be unrelated. ';
   const saveNudge = readOnly ? '' : SAVE_NUDGE;
@@ -451,7 +458,7 @@ export function buildMcpServer(
     };
   };
 
-  if (opts.discussions && !readOnly) {
+  if (opts.discussions && !readOnly && (limited || discussionsEnabled)) {
     registerDiscussionTools(server, opts.discussions, (model) => ({ name: actorName, model, access, grantId: opts.grantId }), guard,
       { commands: opts.askCommands?.() ?? {}, memory: opts.localMode ? 'brainai' : 'shared-memory' });
   }
@@ -460,7 +467,7 @@ export function buildMcpServer(
   if (!readOnly) server.registerTool('load_profile', {
     title: 'Load profile',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    description: "Returns the BrainAI operating rules (from the server, as the first block), the owner's approved profile memories, the names and descriptions of the skills the owner turned on (load one with load_skill when the task matches), with project nicknames and open notes on pages without a project. Call it at the start of every conversation. setup: the setup number from the owner's setup text, when it gives one; passing it records that setup version and the time on this connection.",
+    description: `Returns the BrainAI operating rules (from the server, as the first block), the owner's approved profile memories,${sharedSkills ? ' the names and descriptions of the skills the owner turned on (load one with load_skill when the task matches),' : ''} with project nicknames and open notes on pages without a project. Call it at the start of every conversation. setup: the setup number from the owner's setup text, when it gives one; passing it records that setup version and the time on this connection.`,
     inputSchema: { setup: z.number().int().min(1).max(1000).optional() },
   }, guard('load_profile', (a: { setup?: number }) => {
     if (a.setup !== undefined) opts.onSetup?.(a.setup);
@@ -482,7 +489,7 @@ export function buildMcpServer(
     // Notes on pages without a project have no brief to appear in, so every conversation hears of them here.
     // B4: the everyday names of open projects, so an assistant searches and saves under the real name.
     const named = registry.list().filter((p) => p.nicknames.length > 0 && p.state !== 'archived').map((p) => `${p.nicknames.join(', ')} → ${p.name}`);
-    const skillList = opts.skills && access === 'full' ? skillListBlock(opts.skills) : null;
+    const skillList = sharedSkills && opts.skills && access === 'full' ? skillListBlock(opts.skills) : null;
     const profileBlock = `${profile}${disagreements}${skillList === null ? '' : `\n${skillList}`}`;
     const withNames = named.length === 0 ? profileBlock : `${profileBlock}\n${wrapData("Project nicknames (use the project's name in recall and saves)", 'nicknames', named)}`;
     const loose = opts.notes.openWithoutProject();
@@ -491,7 +498,7 @@ export function buildMcpServer(
         id: note.id, page_id: p.id, page_title: p.title, ...noteSection(opts.pages, note), text: note.text, created_at: note.createdAt,
       })))}`;
     // The operating rules come from the server, never from stored data: their own block, before and outside every data envelope.
-    return { content: [{ type: 'text', text: operatingRulesBlock(coaching) }, { type: 'text', text: data }] };
+    return { content: [{ type: 'text', text: operatingRulesBlock(groups) }, { type: 'text', text: data }] };
   }));
 
   server.registerTool('recall', {
@@ -1102,7 +1109,7 @@ export function buildMcpServer(
     registerReviewTools(server, opts.reviews, { actorName, scope: readable === undefined ? { kind: 'full' } : { kind: 'read', projects: readable }, health: opts.health, canStore: () => service.savesPausedSince() === null && !isRemoving(), coaching }, guard);
   }
 
-  if (opts.skills && !readOnly && access === 'full') registerSkillTools(server, opts.skills, actorName, guard);
+  if (sharedSkills && opts.skills && !readOnly && access === 'full') registerSkillTools(server, opts.skills, actorName, guard);
   if (opts.tidy && !readOnly && access === 'full') registerTidyTools(server, opts.tidy, actorName, guard);
   registerPageTools(server, { pages: opts.pages, notes: opts.notes, memories: service, images: opts.images, diagramChecks: opts.diagramChecks, uploadLinks: opts.uploadLinks, grantId: opts.grantId, publicUrl: opts.publicUrl }, { readable, actorName }, guard);
 

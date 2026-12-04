@@ -78,9 +78,9 @@ export function healthReason(r: HealthReason, now: Date): string {
  * the lines beside it on the project page). "On track" has no reasons and is drawn quietly (no fill). Nothing for a project
  * that has no health (not open).
  */
-export function healthChip(h: ProjectHealth | null, now: Date): SafeHtml {
+export function healthChip(h: ProjectHealth | null, now: Date, opts: { waitsOnYou?: boolean } = {}): SafeHtml {
   if (h === null) return html``;
-  const label = tKey(`projects.health.${h.state}`);
+  const label = h.state === 'on_track' && opts.waitsOnYou ? t('projects.health.waitsOnYou') : tKey(`projects.health.${h.state}`);
   if (h.reasons.length === 0) return html`<span class="hl ${HEALTH_CLASS[h.state]}" data-health="${h.state}">${label}</span>`;
   const why = h.reasons.map((r) => healthReason(r, now));
   return html`<span class="chip hl ${HEALTH_CLASS[h.state]}" data-health="${h.state}" title="${why.join('\n')}">${label}</span>`;
@@ -106,7 +106,7 @@ function tile(c: ProjectCard, now: Date, selected: string | undefined): SafeHtml
   const p = c.project;
   const why = healthWhy(c, now);
   return html`<li><a class="pcard ptile${selected === p.name ? ' is-selected' : ''}" href="${panelHref(p.name)}"${selected === p.name ? html` aria-current="true"` : ''}${why.attr}>
-  <span class="ptile-head">${stateDot(c)}<span class="pcard-name">${p.name}</span>${healthChip(c.health, now)}${waitShown(c, now, true)}${markShown(c)}</span>${why.node}
+  <span class="ptile-head">${stateDot(c)}<span class="pcard-name">${p.name}</span>${healthChip(c.health, now, { waitsOnYou: c.dot === 'wait' })}${waitShown(c, now, true)}${markShown(c)}</span>${why.node}
   ${p.oneLiner ? html`<span class="pcard-one">${p.oneLiner}</span>` : ''}
   ${c.next ? html`<span class="pcard-line">${c.next}</span>` : ''}
 </a></li>`;
@@ -121,7 +121,7 @@ function row(c: ProjectCard, now: Date, selected: string | undefined, one = fals
   const note = c.newActivity ? html`<span class="row-note">${t('projects.newActivity')}</span>`
     : c.quietDays !== null ? html`<span class="row-note">${c.quietDays < 21 ? t('projects.quietDays', { count: c.quietDays }) : t('projects.quietWeeks', { count: Math.floor(c.quietDays / 7) })}</span>` : html``;
   // The waiting chip and the work-not-safe mark side by side: the mark is the one signal never dropped (unless the health chip already says it).
-  const chip = html`${healthChip(c.health, now)}${waitShown(c, now)}${markShown(c)}`;
+  const chip = html`${healthChip(c.health, now, { waitsOnYou: c.dot === 'wait' })}${waitShown(c, now)}${markShown(c)}`;
   const why = healthWhy(c, now);
   return html`<li><a class="row prow${selected === p.name ? ' is-selected' : ''}" href="${panelHref(p.name)}"${selected === p.name ? html` aria-current="true"` : ''}${why.attr}>${why.node}${stateDot(c)}<span class="prow-name">${p.name}</span>${one ? html`<span class="prow-one" hidden>${p.oneLiner ?? ''}</span>` : ''}<span class="prow-next">${c.next ?? p.oneLiner ?? (c.roadmap ? '' : html`<span class="quiet">${t('projects.noRoadmap')}</span>`)}${note}</span><span class="prow-chip">${chip}</span><span class="prow-when">${pastLabel(c.lastTouched, now)}</span></a></li>`;
 }

@@ -4,6 +4,27 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.11.0 (2026-12-04)
+
+Nothing to do when updating.
+
+- **Optional tool groups: Discussions and Shared skills in conversations.** Two new brain-wide switches in Settings (next to Developer coaching) let you keep every conversation lighter without deleting anything:
+  - **Settings › Discussions:** hides the 5 discussion tools (`open_discussion`, `list_discussions`, `read_discussion`, `reply_to_discussion`, `close_discussion`) and the Discussions rule on Full connections when off. Discussions-only connections keep working, and the Discussions page stays readable with a notice linking to the switch.
+  - **Settings › Shared skills in conversations:** hides the 3 skill tools (`list_skills`, `load_skill`, `propose_skill`), the Skills rule, the skills list in `load_profile`, and the `harvest-session` skill hint when off. The Skills page and syncing skills to your computers keep working, with a notice linking to the switch.
+  - Changes apply to new conversations. Existing brains keep what they already use (migration 46 turns Discussions on when there is any live discussion, and Shared skills on when any skill has been loaded, any live skill is enabled, or any non-built-in proposal exists); new brains start with both off.
+  - Measured Full-connection sizes: with all groups on (34 tools), `tools/list` is 39,211 characters of JSON and the operating rules are 7,196 characters; with Discussions and Shared skills off (26 tools), `tools/list` drops to 33,663 characters and the operating rules to 6,473 characters (23 tools / 29,698 characters / 5,426 characters with Developer coaching off too).
+- **Dashboard fixes from a UI review.**
+  - A project card with something waiting on you now says "Waiting on you" instead of "On track" next to the waiting dot.
+  - In Facts, a fact that contradicts another is tagged "Contradicts another", and a likely copy "Possible duplicate"; each tag opens the place to settle it.
+  - The "not found" page has the menu and a link back to Projects when you are signed in, and `/inbox` opens the Inbox. A missing file under `/static/` gets a plain page that no cache keeps.
+  - "New page" and "New skill" sit next to the page title in the same outlined style as "New fact", and "Add idea" on the phone matches the desktop.
+  - "Hide these steps", "Graph" and "Discussions" on the home page are easier to tap on a phone.
+  - With Shared skills off, a skill waiting in the Inbox says what that means, with a link to the switch.
+- **Projects home puts your projects first.**
+  - On a phone or tablet, the projects come right after For you. The week card, First steps and the dot legend follow the list; the week card's Undo line stays at the top.
+  - On a computer, project cards are wider (two across, three on a 1,920 px screen) and show the one-liner on up to two lines, so names and one-liners are no longer cut. First steps lines up with the cards.
+  - Beside an open project, the week card shows its sentence and buttons without the three numbers, which wrapped to four lines there.
+
 ## 1.10.9 (2026-12-04)
 
 Nothing to do when updating.

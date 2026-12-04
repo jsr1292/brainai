@@ -255,6 +255,7 @@ export const projects = {
   'projects.health.at_risk': 'At risk',
   'projects.health.stuck': 'Stuck',
   'projects.health.on_track': 'On track',
+  'projects.health.waitsOnYou': 'Waiting on you',
   'projects.health.r.late': '“{text}” is late (due {date}).',
   'projects.health.r.due': '“{text}” is due {date}.',
   'projects.health.r.unpushed': { one: '{count} commit is only on your Mac.', other: '{count} commits are only on your Mac.' },

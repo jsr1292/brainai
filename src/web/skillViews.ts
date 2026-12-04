@@ -24,8 +24,8 @@ ${d.items.length === 0 ? html`<p class="quiet">${t('skills.allShared')}</p>` : h
   ? html`<form method="post" action="/skills/share"><input type="hidden" name="device" value="${d.deviceId}"><input type="hidden" name="name" value="${x.name}"><button type="submit" class="secondary">${t('skills.share')}</button></form>` : ''}</li>`)}</ul>`}
 </div></details></li></ul>`;
 
-/** What the Skills page also shows: a skill just deleted or brought back, the deleted ones, and how many proposals wait. */
-export interface SkillsExtras { deleted?: (Skill & { deletedAt: string })[]; justDeleted?: Skill; restored?: Skill; waiting?: number }
+/** What the Skills page also shows: a skill just deleted or brought back, the deleted ones, how many proposals wait, and whether the switch is off. */
+export interface SkillsExtras { deleted?: (Skill & { deletedAt: string })[]; justDeleted?: Skill; restored?: Skill; waiting?: number; off?: boolean }
 
 /** The fold of deleted skills, each with Undo. */
 const deletedFold = (list: (Skill & { deletedAt: string })[]): SafeHtml => (list.length === 0 ? html`` : html`<ul class="group nopage-group"><li><details class="fold nopage"><summary class="row nolead">${t('skills.deletedFold')}<span class="n">${list.length}</span><span class="chev"></span></summary>
@@ -41,11 +41,14 @@ export function skillsListView(skills: Skill[], devices: DeviceFold[] = [], erro
   const notice = extra.justDeleted
     ? html`<div class="notice notice-undo" role="status"><span>${t('skills.deletedNotice', { name: extra.justDeleted.name })}</span>${undoForm(extra.justDeleted.id)}</div>`
     : extra.restored ? html`<p class="notice" role="status">${t('skills.restoredNotice', { name: extra.restored.name })}</p>` : '';
+  const offNotice = extra.off
+    ? html`<p class="notice">${tHtml('optSkills.offNotice', { link: html`<a href="/settings#skills">${t('optSkills.offLink')}</a>` })}</p>`
+    : '';
   const empty = waiting > 0 ? html`<p class="quiet"><a href="/approvals">${t('skills.waiting', { count: waiting })}</a></p>` : html`<p class="quiet">${t('skills.none')}</p>`;
-  return html`<div class="pages-wrap solo"><div class="pmain">${pagesSubnav('/skills')}<h1>${t('shell.nav.skills')}</h1>
+  return html`<div class="pages-wrap solo"><div class="pmain">${pagesSubnav('/skills')}<div class="fhead"><h1>${t('shell.nav.skills')}</h1><a class="button new-fact" href="/skills/new">${t('skills.new')}</a></div>
 <p class="lede">${t('skills.lede')}</p>
-${errorBlock(error)}${notice}
-<section><div class="panel-head"><h2>${t('skills.count', { count: skills.length })}</h2><a class="button primary" href="/skills/new">${t('skills.new')}</a></div>
+${offNotice}${errorBlock(error)}${notice}
+<section><div class="panel-head"><h2>${t('skills.count', { count: skills.length })}</h2></div>
 ${skills.length === 0 ? empty : html`<ul class="group">${rows}</ul>`}</section>
 ${devices.map(deviceFold)}
 ${deletedFold(extra.deleted ?? [])}
@@ -138,12 +141,15 @@ function fileChanges(before: SkillFile[], after: SkillFile[]): SafeHtml {
  * A proposal in Approvals: a new skill with its text and every file in full, or a change with a diff of the text and of
  * each file, so the owner never approves instructions they haven't seen. `changed`: the apply was refused, ask again.
  */
-export function proposalCard(p: SkillProposal, current: Skill | undefined, o: { changed?: string; back?: '/approvals'; next?: string | null } = {}): SafeHtml {
+export function proposalCard(p: SkillProposal, current: Skill | undefined, o: { changed?: string; back?: '/approvals'; next?: string | null; sharedSkillsOff?: boolean } = {}): SafeHtml {
+  const offLine = o.sharedSkillsOff
+    ? html`<p class="meta">${tHtml('skills.prop.sharedOff', { link: html`<a href="/settings#skills">${t('skills.prop.sharedOffLink')}</a>` })}</p>`
+    : '';
   if (p.skillId === null || !current) {
     const files = p.files.length === 0 ? html`<p class="meta">${t('skills.noFiles')}</p>` : html`${p.files.map((f) => html`<p class="label"><b>${f.path}</b></p><pre class="sk-text">${f.text}</pre>`)}`;
     return html`<article class="card suggestion approval-card"><p class="approval-head">${tHtml('skills.prop.new', { who: writer(p.proposedBy), name: html`<b>${p.name}</b>` })}</p>
 ${metaLine([when(p.proposedAt), t('skills.prop.skill'), t('skills.prop.newTag')])}
-${p.builtin ? html`<p class="meta">${t('skills.prop.builtin')}</p>` : ''}
+${p.builtin ? html`<p class="meta">${t('skills.prop.builtin')}</p>` : ''}${offLine}
 <p class="label">${t('skills.prop.whenToUse')}</p><blockquote class="proposed">${p.description}</blockquote>
 <p class="label">${t('skills.prop.whatItSays')}</p><pre class="sk-text">${p.body}</pre>
 ${files}
@@ -156,7 +162,7 @@ ${files}
   const desc = p.description !== current.description ? html`<p class="label">${t('skills.prop.whenNew')}</p><blockquote class="proposed">${p.description}</blockquote>` : '';
   const text = p.body !== current.body ? html`<p class="label">${t('skills.prop.change')}</p><div class="dlist">${diffBodies(current.body, p.body).map(line)}</div>` : html`<p class="meta">${t('skills.prop.unchanged')}</p>`;
   return html`<article class="card suggestion approval-card"><p class="approval-head">${tHtml('skills.prop.changeTo', { who: writer(p.proposedBy), name: html`<b>${current.name}</b>` })}</p>
-${metaLine([when(p.proposedAt), t('skills.prop.skillState', { state: current.enabled ? t('skills.on') : t('skills.off') })])}
+${metaLine([when(p.proposedAt), t('skills.prop.skillState', { state: current.enabled ? t('skills.on') : t('skills.off') })])}${offLine}
 ${o.changed ? html`<p class="held">${t('skills.prop.applyAnyway', { message: o.changed })}</p>` : ''}
 ${rename}${desc}${text}
 ${fileChanges(current.files, p.files)}

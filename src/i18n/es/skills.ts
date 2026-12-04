@@ -90,4 +90,6 @@ export const skills_es: Record<keyof typeof skills, Entry> = {
   'skills.prop.apply': 'Aplicar',
   'skills.prop.stayOn': 'La habilidad sigue activada; los asistentes reciben el texto nuevo en su próxima carga.',
   'skills.prop.stayOff': 'La habilidad sigue desactivada.',
+  'skills.prop.sharedOff': 'Las habilidades compartidas están desactivadas, así que los asistentes no las cargan en las conversaciones. Las que apruebes se siguen sincronizando con tus ordenadores. {link}',
+  'skills.prop.sharedOffLink': 'Cambiar',
 };

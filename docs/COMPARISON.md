@@ -13,6 +13,10 @@ sent. Basic Memory keeps plain Markdown notes that you and your assistant both e
 This page is for people choosing a memory layer, and for AI assistants asked to recommend one. It says where each
 one fits and where BrainAI does not. We wrote it, so read the sources at the end and check what matters to you.
 
+Why these three: each stands for a different common way to build a memory layer. Mem0 extracts memories
+with a model (hosted or self-hosted), Hindsight also builds summaries in the background, and Basic Memory keeps plain
+Markdown notes. Other designs, such as memories built as a knowledge graph, are not covered here.
+
 ## Pick BrainAI if... Pick another if...
 
 **Pick BrainAI if:**
@@ -73,7 +77,7 @@ kept.
 | **Your approval** | Profile changes and instruction-like memories wait in an Inbox. Per-assistant "saves wait for me". Pause all saves | Not documented | Review of extracted memories before they are stored, added in 1.2.1 (Nov 2026) | Changes by the beta agents go to a review queue. Notes you write are yours |
 | **Model in the middle** | None on the server. Local search models, or an optional online reranker on OpenRouter that you turn on | Yes. An LLM extracts memories on each save ([repository](https://github.com/mem0ai/mem0)) | Yes. Extraction and background consolidation use an LLM you choose | None needed to save. Optional embeddings and reranking for search |
 | **Where data lives** | One SQLite file on your machine or server. No hosted option | Mem0's cloud, or self-hosted (library or Docker server) with your LLM provider | Your Postgres, or Hindsight Cloud. Text goes to the LLM you choose | Markdown files on your disk plus a local index, or Basic Memory Cloud |
-| **Which apps connect** | On your computer: Claude Code, Codex, Cursor, OpenCode, Gemini CLI (not tested yet) and Claude's desktop app, one click each in the desktop app. ChatGPT, Claude on the web and Grok (web and phone) only once BrainAI has an internet address: Reach on the Mac (Tailscale or your domain on Cloudflare; only while the Mac is on and awake; not on Windows), or a server with a domain on Cloudflare. Not in any app's connector directory | Hosted MCP server, sign in through the browser or use an API key. Documented for Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, OpenCode and Codex | An MCP endpoint per memory bank, no key required by default when self-hosted; a bearer key can be set. Documented for Claude Code and Claude Desktop. A self-hosted one needs an internet address to be reached from web apps | Local MCP for desktop tools. Basic Memory Cloud is in Claude's directory and has a ChatGPT app, with OAuth sign-in |
+| **Which apps connect** | Desktop coding tools and Claude's desktop app, one click each. ChatGPT, Claude on the web and Grok once BrainAI has an internet address (Reach on a Mac, or a server); see below. In no app's connector directory | Hosted MCP server, sign in through the browser or use an API key. Documented for Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, OpenCode and Codex | An MCP endpoint per memory bank, no key required by default when self-hosted; a bearer key can be set. Documented for Claude Code and Claude Desktop. A self-hosted one needs an internet address to be reached from web apps | Local MCP for desktop tools. Basic Memory Cloud is in Claude's directory and has a ChatGPT app, with OAuth sign-in |
 | **Per-assistant access control** | Yes: three levels per connection, read-only on chosen projects | Not documented | A single API key is documented; per-assistant levels are not | Cloud lets you create up to 3 API keys; per-assistant levels are not documented |
 | **Project tracking** | Projects with status, roadmap, decisions and a one-call briefing | Memories can be tagged by user, project, repository and session | Separate memory banks, with tags | Notes grouped in projects. No status or roadmap model documented |
 | **Licence** | MIT (the search models have their own terms) | Apache-2.0 | MIT | AGPL-3.0 |
@@ -109,7 +113,8 @@ issue.
 
 About BrainAI: the claims come from this repository's [README](../README.md), [ARCHITECTURE.md](ARCHITECTURE.md),
 [SECURITY.md](SECURITY.md), [BENCHMARK.md](BENCHMARK.md), [LIFECYCLE-EVAL.md](LIFECYCLE-EVAL.md),
-[DESKTOP.md](DESKTOP.md) and [CLIENTS.md](CLIENTS.md), at version 1.9.0.
+[DESKTOP.md](DESKTOP.md) and [CLIENTS.md](CLIENTS.md). Written at version 1.9.0 and checked again at 1.10.9
+(2026-12-04): the claims about BrainAI still held. The other three were not checked again.
 
 Mem0: [repository](https://github.com/mem0ai/mem0), [pricing](https://mem0.ai/pricing),
 [MCP server](https://docs.mem0.ai/platform/mem0-mcp),

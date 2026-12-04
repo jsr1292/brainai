@@ -7,6 +7,7 @@ import type { Access } from '../discussions/types.js';
 import { buildMcpServer } from '../mcp/server.js';
 import type { AppDeps } from './app.js';
 import { coachingOn } from '../learning/coaching.js';
+import { discussionsOn, sharedSkillsOn } from '../features/switches.js';
 import { healthOf } from './healthData.js';
 
 export function mcpServerFor(d: AppDeps, o: { actorName: string; access: Access; projects?: string[]; clientId?: string; grantId?: string; publicUrl?: URL; onSetup?: (n: number) => void }): McpServer {
@@ -36,7 +37,9 @@ export function mcpServerFor(d: AppDeps, o: { actorName: string; access: Access;
     health: () => healthOf(d, d.now()),
     projectHealth: (name) => d.projects.healthFor(name, d.now()),
     allProjectHealth: () => d.projects.healthAll(d.now()),
-    // Read for each connection, so flipping the switch applies to the next one without a restart.
+    // Read for each connection, so flipping a switch applies to the next one without a restart.
     coaching: coachingOn(d.store),
+    discussionsEnabled: discussionsOn(d.store),
+    sharedSkills: sharedSkillsOn(d.store),
   });
 }

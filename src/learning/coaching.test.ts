@@ -55,7 +55,8 @@ test('migration 44: a brain with only growth observations stays off', (t) => {
 });
 
 test('the rules: coaching off leaves out Growth and Learning and numbers stay continuous', () => {
-  const on = operatingRules(true).split('\n'), off = operatingRules(false).split('\n');
+  const on = operatingRules({ coaching: true, discussions: true, sharedSkills: true }).split('\n');
+  const off = operatingRules({ coaching: false, discussions: true, sharedSkills: true }).split('\n');
   assert.equal(on.length, 17);
   assert.equal(off.length, 15);
   off.forEach((l, i) => assert.ok(l.startsWith(`${i + 1}. `), l.slice(0, 20)));
@@ -67,15 +68,15 @@ test('the rules: coaching off leaves out Growth and Learning and numbers stay co
   }
   assert.match(off[12]!, /^13\. Pages:/);
   assert.match(off[14]!, /^15\. Skills/);
-  assert.equal(OPERATING_RULES, operatingRules(true));
-  assert.match(operatingRulesBlock(false), /^BrainAI operating rules/);
-  assert.doesNotMatch(operatingRulesBlock(false), /note_observation/);
+  assert.equal(OPERATING_RULES, operatingRules({ coaching: true, discussions: true, sharedSkills: true }));
+  assert.match(operatingRulesBlock({ coaching: false }), /^BrainAI operating rules/);
+  assert.doesNotMatch(operatingRulesBlock({ coaching: false }), /note_observation/);
   assert.doesNotMatch(SERVER_INSTRUCTIONS, /growth|five areas|handbook|learning/i);
 });
 
 test('rule on pages: language of the owner, no career sentence, work pages keep their limits', () => {
   for (const c of [true, false]) {
-    const r = operatingRules(c);
+    const r = operatingRules({ coaching: c, discussions: true, sharedSkills: true });
     assert.match(r, /in the owner's language/);
     assert.match(r, /unless their profile says otherwise; quote UI text in its own language as it is/);
     assert.doesNotMatch(r, /Career plans/);

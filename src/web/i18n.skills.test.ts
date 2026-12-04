@@ -55,7 +55,7 @@ test('proposal cards have no English left under the pseudo-locale', async (t) =>
   try {
     runWithLocale('xx', () => {
       const allow = [...FIXTURE, 'Use when shipping.', 'Ship', 'Go'];
-      assertNoEnglishLeft(proposalCard(skills.proposal(fresh.id)!, undefined).value, 'a new-skill card', { allow });
+      assertNoEnglishLeft(proposalCard(skills.proposal(fresh.id)!, undefined, { sharedSkillsOff: true }).value, 'a new-skill card', { allow });
       assertNoEnglishLeft(proposalCard(skills.proposal(change.id)!, skills.get(s.id), {}).value, 'a change card', { allow });
       assertNoEnglishLeft(proposalCard(skills.proposal(change.id)!, skills.get(s.id), { changed: 'This changed.' }).value, 'a change card, stale', { allow: [...allow, 'This changed.'] });
     });
@@ -74,7 +74,8 @@ test('the skill pages in Spanish, through the real app', async (t) => {
   assert.match(es, /<span class="chip">Activada<\/span>/);
   assert.match(es, /escrita aquí/);
   assert.match(es, /nunca cargada/);
-  assert.match(es, /<h2>1 habilidad<\/h2><a class="button primary" href="\/skills\/new">Nueva habilidad<\/a>/);
+  assert.match(es, /<div class="fhead"><h1>Habilidades<\/h1><a class="button new-fact" href="\/skills\/new">Nueva habilidad<\/a><\/div>/);
+  assert.match(es, /<div class="panel-head"><h2>1 habilidad<\/h2><\/div>/);
   const lit = (h: string) => /<nav class="tabs"[^>]*>.*?<\/nav>/s.exec(h)![0].replace(/>[^<]+</g, '><').replace(/aria-label="[^"]*"/, '');
   assert.equal(lit(es), lit(en));
   const one = await (await f(`/skills/${s.id}`)).text();

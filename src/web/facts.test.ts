@@ -587,3 +587,62 @@ test('a save from a form without the search-words field keeps the fact\'s search
   assert.equal((await f(`/memories/${id}`, form({ content: 'vino-db prints three label sizes', project: m.project ?? '', tags: '', base: m.updatedAt }))).status, 303);
   assert.equal(app.deps.store.get(id)!.keys, 'Grapevine cellar');
 });
+
+test('Facts lists mark facts in open disagreements and possible duplicates, with links, in all list modes and both languages', async (t) => {
+  const app = await start(t);
+  const add = async (content: string, project = 'homelab') =>
+    ((await app.deps.service.remember({ kind: 'decision', content, project, allowDuplicate: true, newProject: true }, code)) as { memory: Memory }).memory;
+  const c1 = await add('The server listens on port 3000');
+  const c2 = await add('The server listens on port 3100');
+  const dg = app.deps.service.flagDisagreement(c1.id, c2.id, 'Two different ports', code).disagreement;
+  const d1 = await add('Prefer dark theme for dashboard');
+  const d2 = await add('Prefer dark theme for dashboard');
+  const plain = await add('Backups run at midnight');
+  const f = await loggedIn(app);
+
+  const rowOf = (body: string, id: string): string => {
+    const hrefAt = body.indexOf(`/memories/${id}`);
+    assert.ok(hrefAt >= 0, `link for ${id} not found`);
+    const start = body.lastIndexOf('<li ', hrefAt);
+    assert.ok(start >= 0, `row for ${id} not found`);
+    const isCard = body.startsWith('<li class="card', start);
+    const endTag = isCard ? '</ul>\n</li>' : '</p></li>';
+    const end = body.indexOf(endTag, hrefAt);
+    assert.ok(end >= 0, `end of row for ${id} not found`);
+    return body.slice(start, end + endTag.length);
+  };
+
+  // Grouped (/facts), flat (/facts?project=homelab), and search (/facts?q=...)
+  for (const path of ['/facts', '/facts?project=homelab']) {
+    const body = await (await f(path)).text();
+    for (const id of [c1.id, c2.id]) {
+      const r = rowOf(body, id);
+      assert.match(r, new RegExp(`<a class="chip plain" href="/disagreements\\?id=${dg.id}">Contradicts another</a>`), `${path} ${id}`);
+      assert.doesNotMatch(r, /Possible duplicate/, `${path} ${id}`);
+    }
+    for (const id of [d1.id, d2.id]) {
+      const r = rowOf(body, id);
+      assert.match(r, /<a class="chip plain" href="\/facts\/tidy">Possible duplicate<\/a>/, `${path} ${id}`);
+      assert.doesNotMatch(r, /Contradicts another/, `${path} ${id}`);
+    }
+    const rPlain = rowOf(body, plain.id);
+    assert.doesNotMatch(rPlain, /Contradicts another|Possible duplicate/, path);
+  }
+  const searchPort = await (await f('/facts?q=port')).text();
+  assert.match(rowOf(searchPort, c1.id), new RegExp(`<a class="chip plain" href="/disagreements\\?id=${dg.id}">Contradicts another</a>`));
+  const searchTheme = await (await f('/facts?q=dashboard')).text();
+  assert.match(rowOf(searchTheme, d1.id), /<a class="chip plain" href="\/facts\/tidy">Possible duplicate<\/a>/);
+
+  // Spanish
+  app.deps.store.setSwitch('ui_language', 'es');
+  const es = await (await f('/facts')).text();
+  assert.match(rowOf(es, c1.id), new RegExp(`<a class="chip plain" href="/disagreements\\?id=${dg.id}">Choca con otro</a>`));
+  assert.match(rowOf(es, d1.id), /<a class="chip plain" href="\/facts\/tidy">¿Duplicado\?<\/a>/);
+
+  // Settled disagreement shows no chip
+  app.deps.store.setSwitch('ui_language', 'en');
+  app.deps.service.settleDisagreement(dg.id, 'both', owner);
+  const after = await (await f('/facts')).text();
+  assert.doesNotMatch(rowOf(after, c1.id), /Contradicts another/);
+  assert.doesNotMatch(rowOf(after, c2.id), /Contradicts another/);
+});

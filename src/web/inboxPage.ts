@@ -18,6 +18,7 @@ import { inboxView } from './approvalsViews.js';
 import { proposalCard } from './skillViews.js';
 import { tidyProposalCard } from './tidyProposalViews.js';
 import { isFlagged } from '../memory/service.js';
+import { sharedSkillsOn } from '../features/switches.js';
 import { factsOf, lineStyle, sectionTitle } from '../memory/tidyService.js';
 import { splitSections } from '../pages/markdown.js';
 import { makeTidyItems } from './tidyItems.js';
@@ -137,7 +138,7 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
       } else if (item.kind === 'proposal') {
         crumb = t('inbox.group.approvals');
         const p = d.skills.pendingProposals().find((x) => x.id === item!.id);
-        if (p) pane = html`<div class="approvals">${proposalCard(p, p.skillId ? d.skills.get(p.skillId) : undefined, { back: '/approvals', next })}</div>`;
+        if (p) pane = html`<div class="approvals">${proposalCard(p, p.skillId ? d.skills.get(p.skillId) : undefined, { back: '/approvals', next, sharedSkillsOff: !sharedSkillsOn(d.store) })}</div>`;
       } else if (item.kind === 'tidyProposal') {
         crumb = t('inbox.group.tidyProposals');
         pane = tidyProposalPane(item.id, next);

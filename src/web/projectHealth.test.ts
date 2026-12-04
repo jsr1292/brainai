@@ -213,3 +213,41 @@ test('MCP: a restricted connection sees the health of the projects it may read, 
   const other = await call('project_brief', { project: 'quillbox' });
   assert.doesNotMatch(other, /"state":\s*"stuck"|Nothing finished/);
 });
+
+test('a card with a waiting item and on_track health shows "Waiting on you" instead of "On track" in tiles and rows, while project header stays unchanged', async (t) => {
+  const { app, f, language } = await world(t);
+  await app.deps.service.remember({ kind: 'roadmap', project: 'seed-swap', newProject: true, content: 'Now: plan spring swap\nWaiting on you: pick a date' }, ai);
+  app.deps.registry.setInfo('seed-swap', { area: 'apps' }, 'owner');
+
+  // Home tile
+  const home = await (await f('/')).text();
+  assert.match(home, /<span class="pcard-name">seed-swap<\/span><span class="hl hl-ok" data-health="on_track">Waiting on you<\/span>/);
+  const seedTile = home.slice(home.indexOf('<span class="pcard-name">seed-swap'), home.indexOf('</a>', home.indexOf('<span class="pcard-name">seed-swap')));
+  assert.doesNotMatch(seedTile, /On track/);
+  // on_track with no waiting still shows "On track", needs_you unchanged
+  assert.match(home, /<span class="pcard-name">calm<\/span><span class="hl hl-ok" data-health="on_track">On track<\/span>/);
+  assert.match(home, /<span class="pcard-name">wildlog<\/span><span class="chip hl hl-needs" data-health="needs_you"/);
+
+  // List rows (both pane and beside an open project)
+  for (const path of ['/?pane=projects', '/?project=calm']) {
+    const rows = await (await f(path)).text();
+    const seedRow = rows.slice(rows.indexOf('<span class="prow-name">seed-swap'), rows.indexOf('</a>', rows.indexOf('<span class="prow-name">seed-swap')));
+    assert.match(seedRow, /<span class="prow-chip"><span class="hl hl-ok" data-health="on_track">Waiting on you<\/span>/, path);
+    assert.doesNotMatch(seedRow, /On track/, path);
+  }
+
+  // Project page header (healthLines) is unchanged
+  const panel = await (await f('/?project=seed-swap')).text();
+  assert.match(panel, /<div class="phealth"><span class="hl hl-ok" data-health="on_track">On track<\/span><\/div>/);
+
+  // Spanish
+  language('es');
+  const homeEs = await (await f('/')).text();
+  assert.match(homeEs, /<span class="pcard-name">seed-swap<\/span><span class="hl hl-ok" data-health="on_track">Esperando algo de ti<\/span>/);
+  const seedTileEs = homeEs.slice(homeEs.indexOf('<span class="pcard-name">seed-swap'), homeEs.indexOf('</a>', homeEs.indexOf('<span class="pcard-name">seed-swap')));
+  assert.doesNotMatch(seedTileEs, /Va bien/);
+  assert.match(homeEs, /<span class="pcard-name">calm<\/span><span class="hl hl-ok" data-health="on_track">Va bien<\/span>/);
+  const rowsEs = await (await f('/?pane=projects')).text();
+  const seedRowEs = rowsEs.slice(rowsEs.indexOf('<span class="prow-name">seed-swap'), rowsEs.indexOf('</a>', rowsEs.indexOf('<span class="prow-name">seed-swap')));
+  assert.match(seedRowEs, /<span class="prow-chip"><span class="hl hl-ok" data-health="on_track">Esperando algo de ti<\/span>/);
+});

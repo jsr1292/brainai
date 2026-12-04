@@ -103,6 +103,8 @@ export const inbox = {
   'inbox.facts.delete': 'Delete',
   'inbox.facts.deleteNote': 'It leaves search for you and your assistants. Assistants that try to save it again will ask you first. You can bring it back from its History.',
   'inbox.facts.replacedChip': 'replaced',
+  'inbox.facts.contradictsChip': 'Contradicts another',
+  'inbox.facts.duplicateChip': 'Possible duplicate',
   'inbox.facts.savedBy': 'Saved by {who}',
   'inbox.facts.editedBy': 'edited by {who}',
   'inbox.facts.tags': 'Tags: {tags}',

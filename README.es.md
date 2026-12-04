@@ -30,11 +30,18 @@ directamente a la app de escritorio de BrainAI. ChatGPT, Claude en la web y Grok
 OpenAI, Anthropic y xAI, así que solo pueden llegar a BrainAI cuando tiene una dirección de internet: *Acceso desde el
 móvil y la web* en el Mac (solo mientras el Mac está encendido y despierto), o BrainAI en un servidor.
 
-**Compruébalo tú mismo.** Una evaluación de extremo a extremo con asistentes reales, con sus fallos publicados, está en
-[docs/es/LIFECYCLE-EVAL.md](docs/es/LIFECYCLE-EVAL.md); el banco de pruebas solo de recuperación, en
-[docs/es/BENCHMARK.md](docs/es/BENCHMARK.md); [docs/es/REPRODUCE.md](docs/es/REPRODUCE.md) tiene los comandos para
-comprobar cada afirmación. Cómo se compara con Mem0, Hindsight y Basic Memory:
-[docs/es/COMPARISON.md](docs/es/COMPARISON.md).
+**Compruébalo tú mismo.**
+
+- **Encontrar las cosas:** en LoCoMo (1.536 preguntas sobre conversaciones largas), la parte correcta de la
+  conversación sale la primera en el 57% de las preguntas y entre los 8 primeros resultados en el 87%. Son cifras solo
+  de recuperación (ningún modelo escribe ni puntúa una respuesta), así que no se pueden comparar con las puntuaciones
+  de extremo a extremo que publican los productos de memoria: [docs/es/BENCHMARK.md](docs/es/BENCHMARK.md).
+- **El ciclo completo con asistentes reales** (guardar, sustituir, olvidar y responder; 10 escenarios, 3 ejecuciones
+  cada uno): Claude Code superó 9 de los 10 en todas las ejecuciones, y Codex 5 de 10. El principal problema abierto:
+  un asistente aún puede mezclar su propia sugerencia en un dato marcado como tuyo. Todos los fallos están en
+  [docs/es/LIFECYCLE-EVAL.md](docs/es/LIFECYCLE-EVAL.md).
+- [docs/es/REPRODUCE.md](docs/es/REPRODUCE.md) tiene los comandos para comprobar cada afirmación. Cómo se compara
+  BrainAI con Mem0, Hindsight y Basic Memory, y en qué va por detrás: [docs/es/COMPARISON.md](docs/es/COMPARISON.md).
 
 > **Una versión temprana.** BrainAI gestiona a diario la memoria de una persona y se ensayó desde una instalación
 > limpia, pero es joven.

@@ -60,12 +60,13 @@ export function pagesHomeView(v: {
   stale?: { page: PageHeader; flag: Flag; noteOpen: boolean }[];
 }): SafeHtml {
   const subnav = pagesSubnav('/pages');
+  const head = html`<div class="fhead"><h1>${t('projects.pages')}</h1><a class="button new-fact" href="/pages/new">${t('pages.newPage')}</a></div>`;
   const main = v.recent.length === 0
-    ? html`<h1>${t('projects.pages')}</h1><p class="lede">${t('pages.noneYet')}</p><p><a class="button primary" href="/pages/new">${t('pages.newPage')}</a></p>`
-    : html`<h1>${t('projects.pages')}</h1>
+    ? html`${head}<p class="lede">${t('pages.noneYet')}</p>`
+    : html`${head}
 <p class="lede">${t('pages.lede')}</p>
 <div class="pg-home">
-<section><div class="panel-head"><h2>${t('pages.recent')}</h2><a class="button primary" href="/pages/new">${t('pages.newPage')}</a></div>
+<section><div class="panel-head"><h2>${t('pages.recent')}</h2></div>
 <ul class="group">${v.recent.map((r) => html`<li><a class="row nolead" href="/pages/${r.page.id}"><span class="txt"><b>${r.page.title}</b>${metaLine([html`${areaRing(r.area)} ${areaLabel(r.area)}`, writer(r.page.updatedBy), day(r.page.updatedAt), r.summary, r.stale ? staleChip() : null])}</span><span class="chev"></span></a></li>`)}</ul></section>
 <section><div class="panel-head"><h2>${t('pages.area.start')}</h2></div>
 ${v.start.length === 0 ? html`<p class="quiet">${t('pages.noStart')}</p>` : html`<ul class="group">${v.start.map((p) => html`<li><a class="row nolead" href="/pages/${p.id}"><span class="txt"><b>${p.title}</b></span><span class="chev"></span></a></li>`)}</ul>`}</section>

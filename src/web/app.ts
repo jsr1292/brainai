@@ -647,8 +647,16 @@ export function createApp(d: AppDeps): express.Express {
   app.use(dashboardRoutes(d));
   app.use(discussionRoutes(d));
 
-  app.use((_req, res) => {
-    res.status(404).type('html').send(page(t('common.notFound'), html`<h1>${t('common.notFound')}</h1>`, { tab: null }));
+  app.use((req, res) => {
+    // A missing static file falls through to here with no no-store header (securityHeaders exempts /static): never the
+    // owner shell there, and never cacheable, or a cache in front could serve the owner's shell to the next visitor.
+    const signedIn = !/^\/static(\/|$)/i.test(req.path) && d.sessions.isValid(readCookie(req, SESSION_COOKIE));
+    res.set('Cache-Control', 'no-store');
+    const back = html`<p><a href="/">${t('common.backToProjects')}</a></p>`;
+    const body = signedIn
+      ? html`<div class="narrow"><h1>${t('common.notFound')}</h1><p>${t('common.notFoundBody')}</p>${back}</div>`
+      : html`<h1>${t('common.notFound')}</h1>${back}`;
+    res.status(404).type('html').send(page(t('common.notFound'), body, signedIn ? { nav: true, tab: null } : { tab: null }));
   });
   app.use(errorHandler);
   return app;

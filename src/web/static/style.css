@@ -905,6 +905,9 @@ details.earlier > summary { cursor: pointer; color: var(--muted); font-weight: 6
 .banner .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .phome form.idea { display: flex; width: 100%; }
 .idea input { flex: 1; min-width: 0; }
+/* One loud thing per screen: Add idea is a white pill until the field holds text, then the black one. */
+.phome .idea button.primary { background: var(--surface); border-color: var(--line-strong); color: var(--fg); }
+.phome .idea:has(input:not(:placeholder-shown)) button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
 /* A button that cannot be pressed (or is sending) looks it: dimmed, no press. A button only held while another posts (data-held) is not dimmed. */
 button:disabled:not([data-held]), button[aria-busy="true"] { opacity: 0.45; cursor: not-allowed; transform: none; }
 button[aria-busy="true"] { cursor: progress; }
@@ -920,6 +923,17 @@ details.fold.fy-more > summary { color: var(--muted); font-weight: 400; }
 /* The plain home's blocks are grouped for the desktop grid; on a phone the list's own gap spaces their children. */
 .pleft, .pnotes { display: contents; }
 @media (max-width: 1099px) { .phome:not(.has-panel) > .plist { gap: var(--s4); } }
+/* Phone and tablet (UI review 2026-12-04), once there are projects: they come right after For you. The week card, First
+   steps, Not in the brain yet and the links follow the areas, and the dot key closes the list. The week card's Undo line
+   stays at the top, where the page opens after Not now. Keyboard and screen-reader order still follow the page (week card
+   first): one page order can't match both this and the desktop grid, and it follows the desktop. */
+@media (max-width: 1099px) {
+  .phome:not(.has-panel) > .plist:has(> .pleft > .pareas) > .monday-card { order: 1; }
+  .phome:not(.has-panel) > .plist:has(> .pleft > .pareas) > .pleft > .first-steps { order: 2; }
+  .phome:not(.has-panel) > .plist:has(> .pleft > .pareas) > .pextra { order: 3; }
+  .phome:not(.has-panel) > .plist:has(> .pleft > .pareas) > .home-links { order: 4; }
+  .phome:not(.has-panel) .pareas > .dot-key { order: 1; margin: 0; }
+}
 .mc-text { margin: 0 0 0.875rem; color: var(--fg); font-size: var(--t-body); }
 .mc-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin: 0 0 1rem; }
 .mc-stat { display: flex; flex-direction: column-reverse; justify-content: flex-end; margin: 0; min-width: 0; }
@@ -1033,7 +1047,7 @@ details.fold.fy-more > summary { color: var(--muted); font-weight: 400; }
 /* With a name on two lines, the dot sits on the first. */
 .ptile-head > .pdot { margin-top: 0.55em; }
 .ptile .pcard-name { flex: 1; font-size: var(--t-body); }
-.ptile .pcard-one { margin-top: 0; }
+.ptile .pcard-one { margin-top: 0; -webkit-line-clamp: 2; line-clamp: 2; }
 .ptile .pcard-line { -webkit-line-clamp: 1; line-clamp: 1; }
 .pdot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
 .pdot.d-on { background: var(--added); }
@@ -2208,12 +2222,13 @@ section.danger-zone h2 { color: var(--error); }
 .first-steps-list .fs-item.is-done .fs-do { display: none; }
 .fs-do { flex: none; font-weight: 600; }
 @media (max-width: 520px) { .first-steps-list .fs-item { flex-wrap: wrap; } .first-steps-list .fs-text { flex-basis: calc(100% - 40px); } .first-steps-list .fs-do { margin-left: 40px; } }
-.first-steps-hide { margin: 0.5rem 0 0; }
-.first-steps-hide .linklike { background: none; border: 0; padding: 0; min-height: 0; font: inherit; font-size: var(--t-sub); color: var(--muted); text-decoration: underline; cursor: pointer; }
+.first-steps-hide { margin: 0; }
+.first-steps-hide .linklike { display: inline-flex; align-items: center; background: none; border: 0; padding: 0; min-height: 44px; font: inherit; font-size: var(--t-sub); color: var(--muted); text-decoration: underline; cursor: pointer; }
 .key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 0.75rem; color: var(--muted); font-size: var(--t-sub); }
 .key .pdot { vertical-align: baseline; }
 .area-intro { margin: 0 0 0.5rem; color: var(--ink2); }
-.home-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 1rem 0 0; font-size: var(--t-sub); }
+.home-links { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0.375rem 0 0; font-size: var(--t-sub); }
+.home-links a { display: inline-flex; align-items: center; min-height: 44px; }
 @media (min-width: 600px) and (max-width: 1099px) { .ptiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .pareas > .dot-key { margin: 0 0 -1.25rem; }
 

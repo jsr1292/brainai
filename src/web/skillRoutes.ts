@@ -8,6 +8,7 @@ import { requireOwner } from './authRoutes.js';
 import { nextHref, type BackTarget } from './back.js';
 import { errorText } from './errorText.js';
 import { t } from '../i18n/index.js';
+import { sharedSkillsOn } from '../features/switches.js';
 import { noteDecision } from './inboxUndo.js';
 import { invalidateSideStatus } from './sideStatus.js';
 import { html, page, type SafeHtml } from './html.js';
@@ -49,6 +50,7 @@ export function skillRoutes(d: AppDeps): Router {
     send(res, code, t('skills.title'), skillsListView(d.skills.list(), folds(), error, {
       deleted, waiting: d.skills.pendingProposals().length,
       justDeleted: deleted.find((x) => x.id === just), restored: restoredOff(restored),
+      off: !sharedSkillsOn(d.store),
     }));
   };
   router.get('/skills', owner, (req, res) => listPage(res, 200, undefined, str(req.query.deleted) || undefined, str(req.query.restored) || undefined));
@@ -180,7 +182,7 @@ export function skillRoutes(d: AppDeps): Router {
       const p = d.skills.proposal(req.params.id as string);
       if (e.code !== 'changed' || !p || !p.skillId) return answered(res, e);
       // The skill moved on since: the same card again, saying so, with Apply it confirming.
-      send(res, 409, t('shell.nav.inbox'), html`<div class="narrow approvals"><h1>${t('shell.nav.inbox')}</h1>${proposalCard(p, d.skills.get(p.skillId), { changed: errorText(e) })}</div>`, { href: '/approvals', labelKey: 'shell.nav.inbox' });
+      send(res, 409, t('shell.nav.inbox'), html`<div class="narrow approvals"><h1>${t('shell.nav.inbox')}</h1>${proposalCard(p, d.skills.get(p.skillId), { changed: errorText(e), sharedSkillsOff: !sharedSkillsOn(d.store) })}</div>`, { href: '/approvals', labelKey: 'shell.nav.inbox' });
     }
   });
   router.post('/skill-proposals/:id/reject', owner, (req, res) => {

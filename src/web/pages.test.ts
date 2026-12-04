@@ -52,7 +52,9 @@ test('/pages shows recently updated pages, Start here, and the projects without 
   assert.ok(recent.indexOf(page.id) < recent.indexOf(sp.id), 'newest first');
   assert.match(recent, /<li><span class="ring a-apps" aria-hidden="true"><\/span> Apps<\/li><li><span class="writer w-you">You<\/span><\/li>/);
   assert.match(recent, /created/);
-  assert.match(body, /<a class="button primary" href="\/pages\/new">New page<\/a>/);
+  assert.match(body, /<div class="fhead"><h1>Pages<\/h1><a class="button new-fact" href="\/pages\/new">New page<\/a><\/div>/);
+  assert.match(body, /<div class="panel-head"><h2>Recently updated<\/h2><\/div>/);
+  assert.doesNotMatch(recent, /href="\/pages\/new"/);
   assert.doesNotMatch(body, /<ul class="(prow|plist)"/, 'the Pages tab does not borrow another screen\'s list layout');
   assert.match(recent, /<ul class="group">/);
   assert.match(body.slice(body.indexOf('<h2>Start here', from)), new RegExp(`href="/pages/${sp.id}">Start page<`));
@@ -63,7 +65,9 @@ test('the empty Pages tab says no pages yet', async (t) => {
   const app = await startTestApp();
   t.after(() => app.close());
   const f = await loggedIn(app);
-  assert.match(await (await f('/pages')).text(), /No pages yet\. Assistants write them as you work; New page to start one\./);
+  const emptyBody = await (await f('/pages')).text();
+  assert.match(emptyBody, /No pages yet\. Assistants write them as you work; New page to start one\./);
+  assert.match(emptyBody, /<div class="fhead"><h1>Pages<\/h1><a class="button new-fact" href="\/pages\/new">New page<\/a><\/div>/);
 });
 
 test('Pages starts with Pages | Skills | Facts and ends with a quiet Moved link', async (t) => {

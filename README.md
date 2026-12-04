@@ -30,10 +30,17 @@ the BrainAI desktop app directly. ChatGPT, Claude on the web and Grok run on Ope
 so they can only reach BrainAI once it has an internet address: *Reach from phone and web* on the Mac (only while the
 Mac is on and awake), or BrainAI on a server.
 
-**Check it yourself.** An end-to-end eval with real assistants, failures published, is in
-[docs/LIFECYCLE-EVAL.md](docs/LIFECYCLE-EVAL.md); the retrieval-only benchmark is in
-[docs/BENCHMARK.md](docs/BENCHMARK.md); [docs/REPRODUCE.md](docs/REPRODUCE.md) has the commands to check each claim
-yourself. How it compares with Mem0, Hindsight and Basic Memory: [docs/COMPARISON.md](docs/COMPARISON.md).
+**Check it yourself.**
+
+- **Finding things:** on LoCoMo (1,536 questions about long conversations), the right part of the conversation comes
+  first for 57% of questions and is in the top 8 results for 87%. These are retrieval-only numbers (no model writes or
+  grades an answer), so they can't be compared with the end-to-end scores memory products publish:
+  [docs/BENCHMARK.md](docs/BENCHMARK.md).
+- **The whole loop with real assistants** (saving, replacing, forgetting and answering; 10 scenarios, 3 runs each):
+  Claude Code passed 9 of the 10 in every run, Codex 5 of 10. The main open problem: an assistant can still mix its own
+  suggestion into a fact marked as yours. Every failure is in [docs/LIFECYCLE-EVAL.md](docs/LIFECYCLE-EVAL.md).
+- [docs/REPRODUCE.md](docs/REPRODUCE.md) has the commands to check each claim yourself. How BrainAI compares with Mem0,
+  Hindsight and Basic Memory, and where it is behind: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 > **An early release.** BrainAI runs one person's brain every day, and it was rehearsed from a clean install, but it is
 > young.

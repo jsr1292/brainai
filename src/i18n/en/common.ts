@@ -17,6 +17,8 @@ export const common = {
   'copy.failedSpoken': 'Could not copy. The text is selected in a box after the button: copy it from there.',
   'copy.boxLabel': 'Text to copy',
   'common.notFound': 'Not found',
+  'common.notFoundBody': "There's nothing at this address.",
+  'common.backToProjects': 'Back to Projects',
   'common.badRequest': 'Bad request',
   'common.forbidden': 'Forbidden',
   'common.forbiddenBody': 'This form was not sent from this site.',

@@ -36,7 +36,7 @@ function unguarded(router: Router): { guarded: number; open: string[] } {
 
 /** The owner's pages and actions that are meant to work through the public door (the dashboard is the same one there). */
 const DASHBOARD_OPEN = [
-  'get /settings', 'post /settings/devices', 'post /settings/devices/:id/revoke', 'get /overview', 'get /approvals',
+  'get /settings', 'post /settings/devices', 'post /settings/devices/:id/revoke', 'get /overview', 'get /inbox', 'get /approvals',
   'post /suggestions/:id/approve', 'post /suggestions/:id/reject', 'post /harvest/:batch/approve', 'post /harvest/:batch/reject',
   'post /inbox/undo', 'get /memories', 'get /facts', 'get /memories/new', 'post /memories', 'get /memories/:id',
   'post /memories/:id/supersede', 'post /supersessions/:id/undo', 'post /memories/:id', 'post /memories/:id/delete',
@@ -45,7 +45,7 @@ const DASHBOARD_OPEN = [
   'post /tidy/statuses/keep', 'post /tidy/projects/move', 'post /tidy/projects/different', 'post /duplicates/merge',
   'post /duplicates/keep-both', 'get /clients', 'post /clients/:grantId/access', 'post /clients/:grantId/saves-wait',
   'post /settings/pause', 'post /settings/pause/resume', 'post /settings/language', 'post /settings/theme',
-  'post /settings/coaching', 'post /settings/week-notice', 'post /clients/:grantId/name', 'post /clients/:grantId/revoke',
+  'post /settings/coaching', 'post /settings/discussions', 'post /settings/skills', 'post /settings/week-notice', 'post /clients/:grantId/name', 'post /clients/:grantId/revoke',
   'post /sessions/:id/revoke',
 ];
 /** Reach is set up from the dashboard too (password, authenticator, on and off); only the Tailscale status is local. */

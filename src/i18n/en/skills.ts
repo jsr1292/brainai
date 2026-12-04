@@ -87,4 +87,6 @@ export const skills = {
   'skills.prop.apply': 'Apply it',
   'skills.prop.stayOn': 'The skill stays On; assistants get the new text from their next load.',
   'skills.prop.stayOff': 'The skill stays Off.',
+  'skills.prop.sharedOff': "Shared skills are off, so assistants don't load skills in conversations. Approved skills still sync to your computers. {link}",
+  'skills.prop.sharedOffLink': 'Change',
 } as const;

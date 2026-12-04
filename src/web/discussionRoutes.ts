@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { t } from '../i18n/index.js';
+import { discussionsOn } from '../features/switches.js';
 import { MemoryError } from '../memory/service.js';
 import type { AppDeps } from './app.js';
 import { requireOwner } from './authRoutes.js';
@@ -32,7 +33,7 @@ export function discussionRoutes(d: AppDeps): Router {
       const projects = d.service.listProjects().map((p) => p.project);
       const discussion = d.discussions.ownerView(id);
       const name = discussion.project ? d.service.projectNamed(discussion.project) : undefined;
-      send(res, status, 'one', discussionView(discussion, projects, error, drafts), name ? { href: `/?project=${encodeURIComponent(name)}#panel`, label: name } : { href: '/discussions', labelKey: 'discussions.title', mark: 'discussions' });
+      send(res, status, 'one', discussionView(discussion, projects, error, drafts, { off: !discussionsOn(d.store) }), name ? { href: `/?project=${encodeURIComponent(name)}#panel`, label: name } : { href: '/discussions', labelKey: 'discussions.title', mark: 'discussions' });
     } catch (e) {
       if (e instanceof MemoryError && e.code === 'not_found') return notFound(res);
       throw e;
@@ -54,7 +55,7 @@ export function discussionRoutes(d: AppDeps): Router {
     res.redirect(303, to ?? `/discussions/${id}`);
   };
 
-  router.get('/discussions', owner, (_req, res) => send(res, 200, 'list', discussionsView(d.discussions.ownerList())));
+  router.get('/discussions', owner, (_req, res) => send(res, 200, 'list', discussionsView(d.discussions.ownerList(), { off: !discussionsOn(d.store) })));
 
   router.get('/discussions/:id', owner, (req, res) => {
     const id = req.params.id as string;
