@@ -14,7 +14,7 @@ export const WORK_THRESHOLD = 12;
 export const NUDGE = 'Shared memory check: if decisions were made or the status changed in this session and are not saved yet, '
   + 'save them now with remember (update the project\'s status rather than adding another), or run the harvest-session skill '
   + 'to suggest them for the owner\'s approval. If nothing lasting happened, carry on.';
-const SAVE = /(?:^|__|[.:/])(?:remember|update_memory|suggest_memories)$/;
+const SAVE = /(?:^|__|[.:/])(?:remember|update_memory|suggest_memories|write_page|edit_page_section)$/;
 /** Calls that change nothing: reading, searching, planning. Everything else counts as work. */
 const QUIET = /read|grep|glob|search|list|view|fetch|find|^ls$|todo|plan|think/i;
 const STATE_DAYS = 7;

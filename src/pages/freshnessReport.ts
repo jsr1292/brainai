@@ -119,9 +119,9 @@ export function freshnessReport(
       line: `would flag ${flagged.length} of ${live.length} (main ${flagged.filter((r) => r.d.main).length}, other ${flagged.filter((r) => !r.d.main).length}); decisions only ${flagged.filter((r) => byD(r) && !byL(r)).length}, linked only ${flagged.filter((r) => !byD(r) && byL(r)).length}, both ${flagged.filter((r) => byD(r) && byL(r)).length}`,
     };
   };
-  const at3 = flagLine(NEWER_DECISIONS);
-  out.push(at3.line);
-  const all = at3.flagged.map((r) => r.d.reasons);
+  const atThreshold = flagLine(NEWER_DECISIONS);
+  out.push(atThreshold.line);
+  const all = atThreshold.flagged.map((r) => r.d.reasons);
   const n = (f: (r: Reasons) => number) => all.reduce((s, r) => s + f(r), 0);
   out.push(`reasons: new ${n((r) => r.decisions.filter((x) => x.why === 'new').length)}, changed ${n((r) => r.decisions.filter((x) => x.why === 'changed').length)}; linked changed ${n((r) => r.linked.filter((x) => x.why === 'changed').length)}, replaced ${n((r) => r.linked.filter((x) => x.why === 'replaced').length)}, removed ${n((r) => r.linked.filter((x) => x.why === 'removed').length)}`);
   for (const k of [2, 4, 5]) out.push(`at ${k} / ${LINKED_CHANGES}: ${flagLine(k).line}`);

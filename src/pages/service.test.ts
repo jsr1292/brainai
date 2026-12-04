@@ -4,6 +4,7 @@ import { createFakeEmbedder } from '../memory/fakeEmbedder.js';
 import { ProjectStore } from '../projects/store.js';
 import { makePages, makeService } from '../testing/helpers.js';
 import { freshnessWorld } from '../testing/freshnessWorld.js';
+import { NEWER_DECISIONS } from './freshness.js';
 import { PageService } from './service.js';
 import { PageStore } from './store.js';
 import { PageError } from './types.js';
@@ -460,9 +461,7 @@ test('Still true on a page already still true is a no-op only while it is not fl
   w.at(T2);
   w.pages.stillTrue(p.id);
   assert.equal(count(w.db, 'page_checks'), 1);
-  w.decision('2026-11-03T12:10:00.000Z', 'a', 'wildlog');
-  w.decision('2026-11-03T12:20:00.000Z', 'b', 'wildlog');
-  w.decision('2026-11-03T12:30:00.000Z', 'c', 'wildlog');
+  for (let i = 1; i <= NEWER_DECISIONS; i++) w.decision(`2026-11-03T12:${String(i * 5).padStart(2, '0')}:00.000Z`, `decision ${i}`, 'wildlog');
   assert.notEqual(w.pages.freshness.forPage(w.pages.get(p.id)!), null);
   w.at(T3);
   assert.deepEqual(w.pages.stillTrue(p.id).caughtUp, { at: T3, how: 'still_true', by: 'owner' });

@@ -225,7 +225,7 @@ test('list_projects is wrapped as data and shows each project\'s other names', a
   await call('remember', { kind: 'decision', content: 'Coyote plays from Jellyfin', project: 'inflow' });
   service.addAlias('coyote', 'inflow', { type: 'owner' });
   const r = await call('list_projects');
-  assert.deepEqual(dataOf(r.text), [{ project: 'inflow', count: 1, aliases: ['coyote'], nicknames: [] }]);
+  assert.deepEqual(dataOf(r.text), [{ project: 'inflow', count: 1, aliases: ['coyote'], nicknames: [], state: 'open', area: null, one_liner: null }]);
 });
 
 test('recall marks a status that is not its project\'s newest with the newer one', async () => {
@@ -406,7 +406,7 @@ test('a read-only connection is not told about profile memories filed under its 
   assert.doesNotMatch((await call('recall', { query: 'leave trellis club' })).text, /plans to leave/);
   assert.doesNotMatch((await call('recall', { query: 'leave trellis club', kind: 'profile' })).text, /plans to leave/);
   assert.doesNotMatch((await call('project_brief', { project: 'trellis' })).text, /plans to leave/);
-  assert.deepEqual(dataOf((await call('list_projects')).text), [{ project: 'trellis', count: 1, aliases: [], nicknames: [] }]);
+  assert.deepEqual(dataOf((await call('list_projects')).text), [{ project: 'trellis', count: 1, aliases: [], nicknames: [], state: 'open', area: null, one_liner: null }]);
 });
 
 test('project_brief includes the project\'s state, area and one-liner', async () => {

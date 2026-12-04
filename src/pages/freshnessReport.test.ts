@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshnessWorld } from '../testing/freshnessWorld.js';
 import { freshnessReport, sectionVerdict } from './freshnessReport.js';
+import { NEWER_DECISIONS } from './freshness.js';
 
 test('the verdict turns matching off with too few pairs, or when most decisions clear the floor, and says which', () => {
   const few = sectionVerdict(Array(10).fill({ nearest: 0.95, second: 0.5, main: true }));
@@ -55,7 +56,7 @@ test('the report prints counts and ids, never titles or fact text, unless asked 
   const w = freshnessWorld('2026-10-01T09:00:00.000Z');
   w.registry.create('wildlog', { state: 'open', area: 'apps' }, 'owner');
   const p = await w.page('2026-10-21T09:00:00.000Z', 'wildlog — SECRETTITLE', 'wildlog', BODY);
-  for (const i of [1, 2, 3]) w.decision(`2026-10-2${i + 4}T10:00:00.000Z`, `SECRETTEXT ${i}`, 'wildlog');
+  for (let i = 0; i < NEWER_DECISIONS; i++) w.decision(new Date(Date.parse('2026-10-25T10:00:00.000Z') + i * 86_400_000).toISOString(), `SECRETTEXT ${i + 1}`, 'wildlog');
   const lines = freshnessReport({ pages: w.pages, memoryStore: w.store, memories: w.service }, {});
   const all = lines.join('\n');
   assert.doesNotMatch(all, /SECRETTITLE|SECRETTEXT|wildlog/);
@@ -68,7 +69,7 @@ test('the report prints counts and ids, never titles or fact text, unless asked 
 
 test('timings are printed for the page view and the Pages tab when asked', async () => {
   const w = await world();
-  for (const i of [1, 2, 3]) w.decision(`2026-10-2${i + 4}T10:00:00.000Z`, `wildlog ${i}`, 'wildlog');
+  for (let i = 0; i < NEWER_DECISIONS; i++) w.decision(new Date(Date.parse('2026-10-25T10:00:00.000Z') + i * 86_400_000).toISOString(), `wildlog ${i + 1}`, 'wildlog');
   let pages = 0, homes = 0;
   const lines = w.report({ time: true, render: { page: () => { pages++; return ''; }, home: () => { homes++; return ''; } } });
   assert.ok(lines.some((l) => /^page view: median [\d.]+ ms, max [\d.]+ ms$/.test(l)), lines.join('\n'));

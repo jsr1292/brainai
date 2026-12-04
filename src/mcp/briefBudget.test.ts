@@ -75,7 +75,7 @@ test('a big project brief stays within the budget, with roadmap and latest statu
   assert.ok(cut.every((m: any) => m.id && m.date && m.content.length <= 160));
   assert.ok(full.some((m: any) => m.content.startsWith('DECISION39')));
   assert.ok(cut.some((m: any) => m.content.startsWith('DECISION')));
-  assert.match(text, /older decisions shown as excerpts; call project_brief with all_decisions: true for them in full, or recall for one/);
+  assert.match(text, /older decisions shown as excerpts; call project_brief with all_decisions: true for them in full, or recall with ids for one in full/);
   assert.equal(d.shortened.decisions_as_excerpts, cut.length);
   assert.equal(d.shortened.statuses_as_excerpts, 4);
   assert.equal(full.length + cut.length + (d.shortened.decisions_not_listed ?? 0), 40, 'every decision is shown or counted');
@@ -331,4 +331,51 @@ test('many long dated facts in one project leave the brief within the budget', a
   const d = dataOf(text);
   assert.equal(d.coming_up.length, 10);
   assert.equal(d.shortened.coming_up_not_listed, 30);
+});
+
+test('decisions become full before other projects\' handbook topics take room', async () => {
+  const s = setup();
+  s.registry.create('big', { state: 'open', area: 'apps' }, 'owner');
+  s.registry.create('other', { state: 'open', area: 'apps' }, 'owner');
+  await s.save('decision', 'other project starter', 'other');
+  // 20 decisions of ~500 chars each all fit in full; 30 other-project topics (~2,800 chars) must not push any into excerpts.
+  for (let i = 0; i < 20; i++) await s.save('decision', pad(`DEC${String(i).padStart(2, '0')}`, 500), 'big');
+  const c = await s.connect();
+  const withoutTopics = dataOf(await c('project_brief', { project: 'big' }));
+  const fullWithout = withoutTopics.decisions.filter((m: any) => !m.excerpt).length;
+  assert.equal(fullWithout, 20, 'all 20 decisions fit in full without other-project topics');
+
+  // Add 30 other-project handbook topics: they must not steal room from this project's decisions.
+  for (let i = 0; i < 30; i++) {
+    await c('record_lesson', { title: `Other project handbook topic number ${String(i).padStart(2, '0')} about architecture`, level: 'helped', project: 'other' });
+  }
+  const withTopics = dataOf(await c('project_brief', { project: 'big' }));
+  const fullWith = withTopics.decisions.filter((m: any) => !m.excerpt).length;
+  assert.equal(fullWith, 20, 'all 20 decisions stay full before other-project topics take room');
+});
+
+test('project_brief marks shown facts recalled and leaves dropped decisions untouched', async () => {
+  const s = setup();
+  s.registry.create('big', { state: 'open', area: 'apps' }, 'owner');
+  const rm: any = await s.save('roadmap', roadmap);
+  const st: any = await s.save('summary', pad('STATUS0', 1000));
+  const keys = Array(15).fill('abcdefghijkl').join(' ');
+  const ids: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    const r: any = await s.save('decision', pad(`DECISION${String(i).padStart(2, '0')}`, 1000), 'big', keys);
+    ids.push(r.memory.id);
+  }
+  const c = await s.connect();
+  s.tick();
+  const d = dataOf(await c('project_brief', { project: 'big' }));
+  const shownIds = new Set<string>(d.decisions.map((m: any) => m.id));
+  const dropped = ids.filter((id) => !shownIds.has(id));
+  assert.ok(dropped.length > 0, 'some decisions were dropped by fitBrief');
+  assert.notEqual(s.service.get(rm.memory.id)!.lastRecalledAt, null, 'roadmap is marked recalled');
+  assert.notEqual(s.service.get(st.memory.id)!.lastRecalledAt, null, 'status is marked recalled');
+  const shownFull = d.decisions.find((m: any) => !m.excerpt);
+  const shownExcerpt = d.decisions.find((m: any) => m.excerpt);
+  assert.notEqual(s.service.get(shownFull.id)!.lastRecalledAt, null, 'shown full decision is marked recalled');
+  if (shownExcerpt) assert.notEqual(s.service.get(shownExcerpt.id)!.lastRecalledAt, null, 'shown excerpt decision is marked recalled');
+  for (const id of dropped) assert.equal(s.service.get(id)!.lastRecalledAt, null, `dropped decision ${id} was not marked recalled`);
 });

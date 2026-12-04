@@ -13,7 +13,7 @@ import type { CaughtUp, Page, PageHeader } from './types.js';
  * time a page, a page list or a tool asks, against the page's caught-up time. Code constants, not settings.
  */
 /** A page is flagged at this many decisions of its project saved or changed since it was last brought up to date. */
-export const NEWER_DECISIONS = 3;
+export const NEWER_DECISIONS = 6;
 /** ...or at this many facts it links to changed, replaced or removed since. */
 export const LINKED_CHANGES = 1;
 /**

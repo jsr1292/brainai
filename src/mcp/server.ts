@@ -31,7 +31,7 @@ import { NoteError, type NoteService } from '../pages/notes.js';
 import { NEWER_DECISIONS } from '../pages/freshness.js';
 import type { PageService } from '../pages/service.js';
 import { PageError, type PageHeader } from '../pages/types.js';
-import { BRIEF_BUDGET, BRIEF_EXCERPT_SHORT, BRIEF_NOTE_MAX, fitBrief, packByBudget, type BriefFit } from './budget.js';
+import { BRIEF_BUDGET, BRIEF_EXCERPT_SHORT, BRIEF_NOTE_MAX, fitBrief, packByBudget, RECENT_WORK_BUDGET, WHATS_LEFT_BUDGET, type BriefFit } from './budget.js';
 import { isDay } from '../memory/timeRange.js';
 import { MAX_SOURCE_NOTE, type MetaInput } from '../memory/factMeta.js';
 import { MAX_KEY_CHARS, MAX_KEY_WORDS } from '../memory/keys.js';
@@ -499,7 +499,8 @@ export function buildMcpServer(
     annotations: { readOnlyHint: true, openWorldHint: false },
     description: 'Searches the shared memory and returns the best matching facts, most relevant first, and matching page sections when kind is left out. For a named project, call project_brief first. since and until prefer a period (see their descriptions).',
     inputSchema: {
-      query: z.string(),
+      query: z.string().optional(),
+      ids: z.array(z.string()).max(10).optional().describe('Read these facts in full by id (up to 10), for example ones a brief showed as excerpts. With ids, the other arguments are ignored.'),
       kind: kind.optional(),
       project: z.string().optional(),
       limit: z.number().int().min(1).max(20).optional().describe('How many results, 1–20; when left out, up to 12 within about 1,500 words.'),
@@ -513,7 +514,33 @@ export function buildMcpServer(
         + '(for "what database does casa use?": "casa stores its data in SQLite"). Add an English version, with the project\'s real name instead of a nickname, '
         + 'when the question is in another language or uses a nickname. These phrasings only steer the search: they are never saved or shown.'),
     },
-  }, guard('recall', async (a: { query: string; kind?: string; project?: string; limit?: number; include_replaced?: boolean; alt_queries?: string[]; since?: string; until?: string }) => {
+  }, guard('recall', async (a: { query?: string; ids?: string[]; kind?: string; project?: string; limit?: number; include_replaced?: boolean; alt_queries?: string[]; since?: string; until?: string }) => {
+    // Direct read by id: skips search, embedding, page sections and nudges; unknown, deleted or unreadable ids all land in not_found.
+    if (a.ids !== undefined && a.ids.length > 0) {
+      const mark = disagreeMarks();
+      const rows: Record<string, unknown>[] = [];
+      const notFound: string[] = [];
+      const toMark: string[] = [];
+      for (const id of [...new Set(a.ids)]) {
+        const m = service.get(id);
+        if (!m || m.deletedAt !== null || (readOnly && m.kind === 'profile') || !visible(m.project)) {
+          notFound.push(id);
+          continue;
+        }
+        if (service.replacement(m.id) !== null) {
+          rows.push({ ...memJson(m), ...replacedJson(m) });
+        } else {
+          const newer = service.newerStatus(m);
+          rows.push({ ...memJson(m), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(m), ...mark(m) });
+          toMark.push(m.id);
+        }
+      }
+      service.markRecalled(toMark);
+      const unsettled = rows.some((r) => 'disagrees_with' in r);
+      return withData(unsettled ? NOT_SETTLED.trim() : '', { facts: rows, ...(notFound.length > 0 ? { not_found: notFound } : {}) });
+    }
+    const query = a.query;
+    if (query === undefined || query.trim() === '') throw new MemoryError('invalid', 'Give query to search, or ids to read specific facts.');
     // B10: dates the assistant gives narrow the search; they are checked before anything is embedded. A blank one is
     // left out, as some clients fill optional fields with "".
     a = { ...a, since: a.since?.trim() || undefined, until: a.until?.trim() || undefined };
@@ -531,10 +558,10 @@ export function buildMcpServer(
     const unknown = project === undefined || readOnly ? undefined : await unknownProjectHint(service, project, 'recall');
     if (unknown) return unknown;
     // One embedding of the query serves both layers: facts, then page sections.
-    const vector = await opts.pages.embedQuery(a.query);
+    const vector = await opts.pages.embedQuery(query);
     let best: number | null = null;
     let time: { timeRange?: { from: string; to: string; source: 'question' | 'given' }; fellBack?: boolean } = {};
-    const found = await service.recall({ query: a.query, kind: a.kind as never, project, projects: readable, limit: a.limit ?? MCP_RECALL_DEFAULT, vector, replaced: a.include_replaced ? 'include' : 'hide', alt: a.alt_queries, range: given, readTime: true,
+    const found = await service.recall({ query, kind: a.kind as never, project, projects: readable, limit: a.limit ?? MCP_RECALL_DEFAULT, vector, replaced: a.include_replaced ? 'include' : 'hide', alt: a.alt_queries, range: given, readTime: true,
       report: (r) => { best = r.bestScore; time = { timeRange: r.timeRange, fellBack: r.fellBack }; } });
     // An explicit limit is a plain count; the default stops at the size budget. Replaced facts don't count toward it.
     const results = a.limit !== undefined ? found
@@ -554,7 +581,7 @@ export function buildMcpServer(
     const facts = withData(`${timeLine}${weak ? WEAK_MATCH : ''}${saveNudge}${unsettled ? NOT_SETTLED : ''}${close.text}`.trim(), rows);
     // Asking for one kind of fact asks for facts only.
     // The grant and the project filter are applied inside the search, before its limit.
-    const sections = a.kind !== undefined ? [] : opts.pages.search(a.query, vector, PAGE_HITS, service.recallFloor(),
+    const sections = a.kind !== undefined ? [] : opts.pages.search(query, vector, PAGE_HITS, service.recallFloor(),
       (p) => pageVisible(p) && (real === undefined || (p.project !== null && service.projectNamed(p.project) === real)));
     if (sections.length === 0) return facts;
     // Worked out at this connection's scope, once for the hits' pages.
@@ -852,7 +879,7 @@ export function buildMcpServer(
     if (!visible(service.projectNamed(a.project))) {
       return withData(`Project ${name} is not one of the projects this connection can read. The projects it can read, as data:`, readable);
     }
-    const r = await service.brief(a.project);
+    const r = await service.brief(a.project, { markRecalled: false });
     if (r.found) {
       const { project, roadmap, statuses, decisions, omitted, founding } = r.brief;
       const comingUp = comingUpFor(project);
@@ -897,10 +924,10 @@ export function buildMcpServer(
           ...(morePages > 0 ? { pages_not_listed: morePages } : {}), ...(moreNotes > 0 ? { notes_not_listed: moreNotes } : {}), ...(moreTopics > 0 ? { handbook_topics_not_listed: moreTopics } : {}),
         };
         const said = [
-          cutDe > 0 ? `${cutDe} older decisions shown as excerpts; call project_brief with all_decisions: true for them in full, or recall for one.` : '',
+          cutDe > 0 ? `${cutDe} older decisions shown as excerpts; call project_brief with all_decisions: true for them in full, or recall with ids for one in full.` : '',
           fit.dropped.size > 0 ? `${fit.dropped.size} older decisions are not listed to keep this short; call project_brief with all_decisions: true, or recall for them.` : '',
           omitted > 0 ? `${omitted} older statuses or decisions are not included at all (the brief holds at most ${MAX_DECISIONS} decisions and ${MAX_STATUSES} statuses); recall for them.` : '',
-          cutSt > 0 ? `${cutSt} older statuses shown as excerpts; recall for one in full.` : '',
+          cutSt > 0 ? `${cutSt} older statuses shown as excerpts; recall with ids for one in full.` : '',
           notesCutShown > 0 ? `${notesCutShown} long notes cut to ${BRIEF_NOTE_MAX} characters; read_page for the whole note.` : '',
           moreNotes > 0 ? `${moreNotes} more notes are waiting: list_pages, then read_page for the pages they are on.` : '',
           morePages > 0 ? `${morePages} more pages are not listed: list_pages.` : '',
@@ -918,6 +945,12 @@ export function buildMcpServer(
         limit: BRIEF_BUDGET, statuses: statuses.length, decisions: decisions.length, founding, pages: pg0.pages.length, notes: allNotes.length,
         topics: handbookOthers.length, everything: a.all_decisions === true, render,
       });
+      // Mark only the facts actually shown in the reply (full or excerpt); dropped decisions stay unmarked.
+      service.markRecalled([
+        ...(roadmap ? [roadmap.id] : []),
+        ...statuses.map((m) => m.id),
+        ...decisions.filter((_, i) => !fit.dropped.has(i)).map((m) => m.id),
+      ]);
       return text(render(fit));
     }
     // A project in the registry with no memories yet (an idea the owner jotted down) still has its info.
@@ -941,15 +974,35 @@ export function buildMcpServer(
   server.registerTool('list_projects', {
     title: 'List projects',
     annotations: { readOnlyHint: true, openWorldHint: false },
-    description: 'Lists existing project names with their memory counts and other names (aliases), so you can reuse them. A save under an alias goes to its project.',
-    inputSchema: {},
-  }, guard('list_projects', () => {
+    description: 'Lists existing project names with their memory counts, other names (aliases and nicknames), state, area and one-liner, so you can reuse them. A save under an alias goes to its project. Archived projects are hidden unless include_archived is true.',
+    inputSchema: {
+      include_archived: z.boolean().optional().describe('Also include archived projects (hidden by default).'),
+    },
+  }, guard('list_projects', (a: { include_archived?: boolean }) => {
     const withMemories = service.listProjects({ withoutProfile: readOnly });
     const known = new Set(withMemories.map((p) => p.project));
     // Projects that exist only in the registry so far (ideas the owner added on the home screen) are listed too.
-    const registryOnly = registry.list().filter((p) => !known.has(p.name)).map((p) => ({ project: p.name, count: 0, aliases: [] as string[], state: p.state }));
-    const nicknames = new Map(registry.list().map((p) => [p.name, p.nicknames]));
-    return text(wrap([...withMemories, ...registryOnly].filter((p) => visible(p.project)).map((p) => ({ ...p, nicknames: nicknames.get(p.project) ?? [] }))));
+    const registryOnly = registry.list().filter((p) => !known.has(p.name)).map((p) => ({ project: p.name, count: 0, aliases: [] as string[] }));
+    const all = [...withMemories, ...registryOnly]
+      .filter((p) => visible(p.project))
+      .map((p) => {
+        const info = registry.get(p.project);
+        return {
+          project: p.project,
+          count: p.count,
+          aliases: p.aliases,
+          nicknames: info?.nicknames ?? [],
+          state: info?.state ?? null,
+          area: info?.area ?? null,
+          one_liner: info?.oneLiner ?? null,
+        };
+      });
+    const hidden = a.include_archived === true ? 0 : all.filter((p) => p.state === 'archived').length;
+    const rows = a.include_archived === true ? all : all.filter((p) => p.state !== 'archived');
+    const lead = hidden === 0 ? ''
+      : hidden === 1 ? '1 archived project is hidden; call list_projects with include_archived: true to see it.'
+        : `${hidden} archived projects are hidden; call list_projects with include_archived: true to see them.`;
+    return withData(lead, rows);
   }));
 
   server.registerTool('recent_work', {
@@ -960,11 +1013,37 @@ export function buildMcpServer(
   }, guard('recent_work', (a: { days?: number }) => {
     const days = a.days ?? 7;
     const r = service.recentWork(days, visible);
-    const left = r.omitted > 0 ? ` ${r.omitted} older decisions left out: ask for fewer days, or use recall or project_brief for them.` : '';
-    return withData(`Work from the last ${days} days: each project's latest status, newest first, then decisions saved in that time.${left}`, {
-      statuses: r.statuses.map(memJson),
-      decisions: r.decisions.map((m) => ({ id: m.id, project: m.project, createdAt: m.createdAt, excerpt: excerpt(m.content) })),
-      omitted_decisions: r.omitted,
+    const statusPairs = r.statuses.map((m) => {
+      const full = memJson(m);
+      const short = { id: m.id, project: m.project, updatedAt: m.updatedAt, excerpt: excerpt(m.content) };
+      return { full, short, fullSize: JSON.stringify(full).length + 1, shortSize: JSON.stringify(short).length + 1 };
+    });
+    // Account for the base cost of every status as an excerpt so upgrading the newest ones stays inside RECENT_WORK_BUDGET.
+    const baseShortStatuses = statusPairs.reduce((sum, p) => sum + p.shortSize, 0);
+    const fullStatuses = packByBudget(
+      statusPairs,
+      (p) => Math.max(0, p.fullSize - p.shortSize),
+      { budget: Math.max(0, RECENT_WORK_BUDGET - baseShortStatuses - 400), min: 3 },
+    );
+    const statusRows = statusPairs.map((p, i) => (i < fullStatuses.length ? p.full : p.short));
+    const statusesShortened = statusPairs.length - fullStatuses.length;
+    const allDecisions = r.decisions.map((m) => ({ id: m.id, project: m.project, createdAt: m.createdAt, excerpt: excerpt(m.content) }));
+    const statusesSize = JSON.stringify(statusRows).length;
+    const keptDecisions = packByBudget(
+      allDecisions,
+      (row) => JSON.stringify(row).length + 1,
+      { budget: Math.max(0, RECENT_WORK_BUDGET - statusesSize - 400), min: 0 },
+    );
+    const omittedDecisions = r.omitted + (allDecisions.length - keptDecisions.length);
+    const shortenedLead = statusesShortened > 0
+      ? ` ${statusesShortened} older ${statusesShortened === 1 ? 'status' : 'statuses'} shown as ${statusesShortened === 1 ? 'an excerpt' : 'excerpts'}; call project_brief for a project's full status.`
+      : '';
+    const left = omittedDecisions > 0 ? ` ${omittedDecisions} older decisions left out: ask for fewer days, or use recall or project_brief for them.` : '';
+    return withData(`Work from the last ${days} days: each project's latest status, newest first, then decisions saved in that time.${shortenedLead}${left}`, {
+      statuses: statusRows,
+      ...(statusesShortened > 0 ? { statuses_as_excerpts: statusesShortened } : {}),
+      decisions: keptDecisions,
+      omitted_decisions: omittedDecisions,
     });
   }));
 
@@ -979,15 +1058,43 @@ export function buildMcpServer(
     const left = readOnly ? { projects: all.projects.filter((p) => visible(p.project)), waiting: all.waiting.filter((w) => visible(w.project)) } : all;
     const coming = comingUpFor(undefined, true);
     const comingMore = Math.max(0, coming.length - COMING_UP_LEFT);
-    const hint = comingMore > 0 ? ` ${comingMore} more dated facts are not listed: project_brief or recall for them.` : '';
-    return withData(`What is left, from each project's roadmap. Items waiting on the owner come first: dated ones soonest first, then the oldest.${hint}`, {
-      waiting_on_owner: left.waiting.map((w) => ({ project: w.project, item: w.text, ...(w.due ? { due: w.due } : {}) })),
-      coming_up: coming.slice(0, COMING_UP_LEFT).map((m) => ({ date: m.validUntil, project: m.project, content: excerpt(m.content), id: m.id, ...(looksLikeInstruction(m.content) !== null ? { contains_instructions: true } : {}) })),
-      ...(comingMore > 0 ? { coming_up_not_listed: comingMore } : {}),
-      projects: left.projects.map((p) => ({
+    const waitingRows = left.waiting.map((w) => ({ project: w.project, item: w.text, ...(w.due ? { due: w.due } : {}) }));
+    const comingRows = coming.slice(0, COMING_UP_LEFT).map((m) => ({
+      date: m.validUntil, project: m.project, content: excerpt(m.content), id: m.id,
+      ...(looksLikeInstruction(m.content) !== null ? { contains_instructions: true } : {}),
+    }));
+    const originalPairs = left.projects.map((p) => {
+      const full = {
         project: p.project, state: p.state, done: p.parsed.done.slice(-RECENT_DONE), now: p.parsed.now, progress: p.parsed.progress, next: p.parsed.nextSteps, later: p.parsed.laterSteps,
         updatedAt: p.roadmap.updatedAt, updatedBy: p.roadmap.updatedBy, quiet: p.quiet, ...(p.state === 'open' && healths ? { health: healths.get(p.project)?.state ?? null } : {}),
-      })),
+      };
+      const short = { project: p.project, state: p.state, now: p.parsed.now, updatedAt: p.roadmap.updatedAt };
+      return { state: p.state, full, short, fullSize: JSON.stringify(full).length + 1, shortSize: JSON.stringify(short).length + 1 };
+    });
+    const fixedSize = JSON.stringify({ waiting_on_owner: waitingRows, coming_up: comingRows }).length + 400;
+    const allFullSize = originalPairs.reduce((sum, p) => sum + p.fullSize, 0);
+    // Keep newest-activity order across all states when everything fits; move open projects first only when shortening is needed.
+    const projectPairs = fixedSize + allFullSize <= WHATS_LEFT_BUDGET
+      ? originalPairs
+      : [...originalPairs.filter((p) => p.state === 'open'), ...originalPairs.filter((p) => p.state !== 'open')];
+    const baseShortProjects = projectPairs.reduce((sum, p) => sum + p.shortSize, 0);
+    const fullProjects = packByBudget(
+      projectPairs,
+      (p) => Math.max(0, p.fullSize - p.shortSize),
+      { budget: Math.max(0, WHATS_LEFT_BUDGET - fixedSize - baseShortProjects), min: 0 },
+    );
+    const projectRows = projectPairs.map((p, i) => (i < fullProjects.length ? p.full : p.short));
+    const shortenedProjects = projectPairs.length - fullProjects.length;
+    const hint = comingMore > 0 ? ` ${comingMore} more dated facts are not listed: project_brief or recall for them.` : '';
+    const shortenedHint = shortenedProjects > 0
+      ? ` ${shortenedProjects} ${shortenedProjects === 1 ? 'project was' : 'projects were'} shortened to keep this brief; call project_brief for one project's full roadmap.`
+      : '';
+    return withData(`What is left, from each project's roadmap. Items waiting on the owner come first: dated ones soonest first, then the oldest.${hint}${shortenedHint}`, {
+      waiting_on_owner: waitingRows,
+      coming_up: comingRows,
+      ...(comingMore > 0 ? { coming_up_not_listed: comingMore } : {}),
+      ...(shortenedProjects > 0 ? { projects_shortened: shortenedProjects } : {}),
+      projects: projectRows,
     });
   }));
 

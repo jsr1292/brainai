@@ -26,11 +26,15 @@ export function packByBudget<T>(rows: T[], size: (row: T) => number, opts: { bud
  *      so a brief that flags a page out of date never lists none;
  *   2. one-line excerpts of the other statuses and decisions (80 characters when 160 do not fit; then the older
  *      decisions are left out, counted, oldest non-founding first, the founding ones last);
- *   3. open notes, other projects' handbook topics, then pages (a share of the budget, most relevant first, the rest counted with a pointer);
+ *   3. open notes, then pages (a share of the budget, most relevant first, the rest counted with a pointer);
  *   4. more decisions in full (newest first), then the founding decisions, then the other statuses in full;
- *   5. any further notes and pages that still fit.
+ *   5. any further notes, other projects' handbook topics and pages that still fit.
  */
 export const BRIEF_BUDGET = 16_000;
+/** recent_work keeps statuses and decisions within this many characters; older statuses become excerpts and excess decisions are counted. */
+export const RECENT_WORK_BUDGET = 10_000;
+/** whats_left keeps waiting_on_owner and coming_up complete, and shortens projects past this many characters. */
+export const WHATS_LEFT_BUDGET = 12_000;
 /** An open owner note on a page asks the assistant to act, so it is kept, but each note's text is cut to this. */
 export const BRIEF_NOTE_MAX = 300;
 /** This many open owner notes are part of the floor (each cut to BRIEF_NOTE_MAX); any more are listed if they fit. */
@@ -95,7 +99,6 @@ export function fitBrief(opts: {
     }
   };
   grow('notes', opts.notes, BRIEF_PAGES_SHARE);
-  grow('topics', opts.topics, BRIEF_PAGES_SHARE);
   grow('pages', opts.pages, BRIEF_PAGES_SHARE);
   if (opts.everything === true) return fit;
   const upgrade = (set: Set<number>, order: number[]) => {

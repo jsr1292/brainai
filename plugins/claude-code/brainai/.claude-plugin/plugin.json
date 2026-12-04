@@ -1,7 +1,7 @@
 {
   "name": "brainai",
   "displayName": "BrainAI",
-  "version": "1.10.8",
+  "version": "1.10.9",
   "description": "Connects Claude Code to your own BrainAI shared memory: MCP server, save reminders and the harvest-session skill.",
   "author": {
     "name": "BrainAI"

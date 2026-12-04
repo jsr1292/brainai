@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { seedMoved, type MovedDoc } from '../testing/movedFixtures.js';
 import { loggedIn, startTestApp } from '../testing/helpers.js';
 import { seedFlaggedWildlog } from '../testing/staleFixtures.js';
+import { NEWER_DECISIONS } from '../pages/freshness.js';
 
 const owner = { type: 'owner' } as const;
 const doc = (id: string, collection: string, title: string, text: string): MovedDoc => ({ id, collection, title, text, updatedAt: '2026-11-03T11:00:00Z' });
@@ -433,7 +434,7 @@ test('a flagged page shows one closed line under its title, with the reasons ins
     ['30 Oct', 'New', `/memories/${decisions[1]!.id}`],
     ['28 Oct', 'New', `/memories/${decisions[0]!.id}`],
   ]);
-  assert.match(line(body), /<p class="meta">Since 1 Nov\. Assistants that work on wildlog see this too\.<\/p>/);
+  assert.match(line(body), /<p class="meta">Since 2 Nov\. Assistants that work on wildlog see this too\.<\/p>/);
   assert.match(line(body), new RegExp(`<form method="post" action="/pages/${page.id}/still-true"><button type="submit">Still true</button></form>`));
 });
 
@@ -469,7 +470,7 @@ test('with a note open the line says an AI was asked, and offers no actions', as
   app.deps.notes.add(page.id, { text: 'Please bring this page up to date.', anchor: 'key-decisions' });
   const l = line(await (await f(`/pages/${page.id}`)).text());
   assert.match(l, /You asked an AI to bring it up to date · waiting for an assistant/);
-  assert.match(l, /<p class="meta">Since 1 Nov · <a href="#ai_notes">see the note<\/a><\/p>/);
+  assert.match(l, /<p class="meta">Since 2 Nov · <a href="#ai_notes">see the note<\/a><\/p>/);
   assert.doesNotMatch(l, /Still true|ask_ai_line/);
 });
 
@@ -480,7 +481,7 @@ test('Still true hides the line, says so with Undo, and the meta line remembers 
   assert.equal(res.headers.get('location'), `/pages/${page.id}`);
   const body = await (await f(`/pages/${page.id}`)).text();
   assert.doesNotMatch(body, /class="stale"/);
-  assert.match(body, new RegExp(`<div class="checked-line" role="status"><span>Marked as still true\\. The flag comes back when 3 more decisions are saved, or a fact it links to changes\\.</span><form method="post" action="/pages/${page.id}/still-true/undo"><button type="submit" class="ghost">Undo</button></form></div>`));
+  assert.match(body, new RegExp(`<div class="checked-line" role="status"><span>Marked as still true\\. The flag comes back when ${NEWER_DECISIONS} more decisions are saved, or a fact it links to changes\\.</span><form method="post" action="/pages/${page.id}/still-true/undo"><button type="submit" class="ghost">Undo</button></form></div>`));
   assert.match(body, /you checked it: still true, 3 Nov/);
 });
 
@@ -561,10 +562,10 @@ test('when Key decisions is not a timeline, the decisions saved since are a plai
   const { deps } = app;
   deps.registry.create('inflow', { state: 'open', area: 'apps' }, 'owner');
   const p = await deps.pages.create({ title: 'inflow — player', project: 'inflow', body: 'A player.\n\n## Key decisions\nWe chose Jellyfin because it is free.\n\n## Gotchas and lessons\nNone.' }, 'Claude Code');
-  for (const i of [1, 2, 3]) { app.advance(60_000); deps.store.insert({ kind: 'decision', content: `inflow decision ${i}`, project: 'inflow', tags: [], embedding: new Float32Array(384), by: 'Grok' }); }
+  for (let i = 1; i <= NEWER_DECISIONS; i++) { app.advance(60_000); deps.store.insert({ kind: 'decision', content: `inflow decision ${i}`, project: 'inflow', tags: [], embedding: new Float32Array(384), by: 'Grok' }); }
   const k = kd(await (await f(`/pages/${p.id}`)).text());
   assert.match(k, /<p>We chose Jellyfin because it is free\.<\/p>\s*<div class="decided-since"><p class="meta">Saved after this page was last brought up to date \(3 Nov\):<\/p><ul class="newer-list">/);
-  assert.equal((k.match(/<li class="newer">/g) ?? []).length, 3);
+  assert.equal((k.match(/<li class="newer">/g) ?? []).length, Math.min(NEWER_DECISIONS, 5));
 });
 
 test('a page without Key decisions shows the decisions only in its line', async (t) => {
@@ -572,7 +573,7 @@ test('a page without Key decisions shows the decisions only in its line', async 
   const { deps } = app;
   deps.registry.create('minipc', { state: 'open', area: 'home' }, 'owner');
   const p = await deps.pages.create({ title: 'minipc — the home server', project: 'minipc', body: 'A box.\n\n## Setup\nProxmox.' }, 'Claude Code');
-  for (const i of [1, 2, 3]) { app.advance(60_000); deps.store.insert({ kind: 'decision', content: `minipc decision ${i}`, project: 'minipc', tags: [], embedding: new Float32Array(384), by: 'Grok' }); }
+  for (let i = 1; i <= NEWER_DECISIONS; i++) { app.advance(60_000); deps.store.insert({ kind: 'decision', content: `minipc decision ${i}`, project: 'minipc', tags: [], embedding: new Float32Array(384), by: 'Grok' }); }
   const body = await (await f(`/pages/${p.id}`)).text();
   assert.match(body, /<details class="stale">/);
   assert.doesNotMatch(body, /class="newer|Saved after|\+\d+ saved since|decided-since/);

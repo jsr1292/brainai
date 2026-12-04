@@ -22,12 +22,12 @@ function linkedPart(linked: LinkedChange[]): string | null {
   return tKey(`pages.fresh.link.many.${whys.size === 1 ? [...whys][0]! : 'mixed'}`, { count: linked.length });
 }
 
-/** Why a page may be out of date, in parts: "3 newer decisions", "a decision it links to was changed". */
+/** Why a page may be out of date, in parts: "6 newer decisions", "a decision it links to was changed". */
 export function reasonParts(f: Flag): string[] {
   return [f.decisions.length > 0 ? t('pages.fresh.newer', { count: f.decisions.length }) : null, linkedPart(f.linked)].filter((x): x is string => x !== null);
 }
 
-/** The parts as one sentence: "3 newer decisions, and a decision it links to was changed." */
+/** The parts as one sentence: "6 newer decisions, and a decision it links to was changed." */
 export function reasonSentence(f: Flag): SafeHtml {
   const parts = reasonParts(f);
   const s = parts.length === 2 ? tHtml('pages.fresh.and', { first: parts[0]!, second: parts[1]! }).value : html`${parts.join(', and ')}`.value;

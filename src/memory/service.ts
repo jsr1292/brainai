@@ -1370,14 +1370,19 @@ export class MemoryService {
     this.store.logToolCall(actorLabel(actor), tool);
   }
 
+  /** Marks these facts as recalled, unless the service is in observe-only mode. */
+  markRecalled(ids: string[]): void {
+    if (!this.observeOnly && ids.length > 0) this.store.markRecalled(ids);
+  }
+
   /**
    * One project's statuses and decisions. For a name with no memories, the closest project names instead:
    * names that contain it (or that it contains) first, then projects whose memories match it in meaning.
    */
-  async brief(project: string): Promise<{ found: true; brief: Brief } | { found: false; closest: string[] }> {
+  async brief(project: string, opts: { markRecalled?: boolean } = {}): Promise<{ found: true; brief: Brief } | { found: false; closest: string[] }> {
     const brief = projectBrief(this.store, this.lookup(project));
     if (brief) {
-      if (!this.observeOnly) this.store.markRecalled([...(brief.roadmap ? [brief.roadmap] : []), ...brief.statuses, ...brief.decisions].map((m) => m.id));
+      if (opts.markRecalled !== false) this.markRecalled([...(brief.roadmap ? [brief.roadmap] : []), ...brief.statuses, ...brief.decisions].map((m) => m.id));
       return { found: true, brief };
     }
     return { found: false, closest: await this.closestProjects(project) };

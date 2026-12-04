@@ -4,6 +4,17 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.10.9 (2026-12-04)
+
+Nothing to do when updating.
+
+- **Read facts by id with `recall`.** Assistants can pass `ids` (up to 10) to `recall` to fetch full facts directly instead of searching, such as ones a project brief showed as excerpts. Unknown, deleted or unreadable ids are returned together in `not_found`.
+- **Richer project list, archived hidden.** `list_projects` now includes every project's state, area and one-liner (or null when it has no registry entry), and hides archived projects by default unless called with `include_archived: true`.
+- **Quieter save reminders.** Save reminders for Claude Code, Codex and Cursor now count `write_page` and `edit_page_section` as saves, and Claude Code's hook no longer counts read-only shell commands (like `git status`, `ls`, `rg` or `cat`) as unsaved work.
+- **Less eager "may be out of date" page flag.** A project's main page is now flagged after 6 newer decisions instead of 3, so active projects stop staying flagged continuously (a changed, replaced or removed linked fact still flags right away).
+- **Project briefs prioritise this project's decisions and mark only shown facts.** Other projects' handbook topics now wait until after this project's decisions and statuses have expanded to full text, and decisions dropped to fit the budget are no longer marked as recalled.
+- **Size limits on `recent_work` and `whats_left`.** Both tools now stay within a character budget when you have many active projects: `recent_work` keeps the newest statuses in full and turns older ones into excerpts, and `whats_left` keeps every waiting and coming-up item complete while shortening extra projects past open ones (pointing to `project_brief` for full details).
+
 ## 1.10.8 (2026-11-30)
 
 Nothing to do when updating.

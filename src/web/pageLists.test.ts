@@ -69,7 +69,7 @@ test('the Pages tab gathers flagged pages in one closed fold, before Projects wi
   const rows = [...fold.matchAll(/<a class="row nolead" href="\/pages\/([^"]+)"><span class="txt"><b>[^<]+<\/b><ul class="meta-line">(.*?)<\/ul>/g)].map((m) => [m[1], m[2]]);
   // By when the flag went up, oldest first.
   assert.deepEqual(rows, [
-    [page.id, '<li>3 newer decisions</li><li>a decision it links to was changed</li><li>since 1 Nov</li><li>you asked an AI</li>'],
+    [page.id, '<li>3 newer decisions</li><li>a decision it links to was changed</li><li>since 2 Nov</li><li>you asked an AI</li>'],
     [energy.id, '<li>a fact it links to was changed</li><li>since 3 Nov</li>'],
   ]);
 });

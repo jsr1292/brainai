@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { Access } from '../discussions/types.js';
 import { NoteService } from '../pages/notes.js';
+import { NEWER_DECISIONS } from '../pages/freshness.js';
 import { ProjectStore } from '../projects/store.js';
 import { makeGrowth, makePages, makeService } from '../testing/helpers.js';
 import { buildMcpServer } from './server.js';
@@ -538,17 +539,22 @@ async function flagSetup(opts: { sectionMatch?: number | null } = {}) {
 }
 const briefPages = (text: string) => data(text, 'memories').pages as any[];
 const leadOf = (text: string) => text.slice(0, text.indexOf("Stored memory data"));
+const seedDecisions = (w: Awaited<ReturnType<typeof flagSetup>>, count = NEWER_DECISIONS, extra: { embedding?: Float32Array } = {}) => Array.from({ length: count }, (_, i) => w.fact(
+  new Date(Date.parse('2026-10-25T10:00:00Z') + i * 86_400_000).toISOString(),
+  `wildlog decision ${i + 1}`,
+  extra,
+));
 
 test('project_brief gives each page its out-of-date reasons with text and dates inline', async () => {
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
   const runbook = await w.page('2026-10-22T09:00:00Z', 'wildlog — TestFlight runbook', 'Steps.\n\n## Upload\nOrganizer.');
-  const ds = ['2026-10-28', '2026-10-30', '2026-11-01'].map((d, i) => w.fact(`${d}T10:00:00Z`, `wildlog decision ${i + 1}`));
+  const ds = seedDecisions(w);
   const { call } = await w.connect('Claude Code');
   const r = await call('project_brief', { project: 'wildlog' });
   const m = briefPages(r.text).find((p) => p.id === main.id);
   assert.deepEqual(m.may_be_out_of_date, {
-    since: '2026-11-01T10:00:00.000Z', caught_up_at: '2026-10-21T09:00:00.000Z',
+    since: ds[NEWER_DECISIONS - 1]!.createdAt, caught_up_at: '2026-10-21T09:00:00.000Z',
     newer_decisions: [...ds].reverse().map((d) => ({ id: d.id, why: 'new', date: d.createdAt.slice(0, 10), near_section: null, excerpt: d.content })),
     more_decisions: 0, linked_facts_changed: [],
   });
@@ -586,7 +592,7 @@ test('read_page puts the reasons and when they clear at the top, inside the page
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
   const runbook = await w.page('2026-10-22T09:00:00Z', 'wildlog — TestFlight runbook', 'Steps.\n\n## Upload\nOrganizer.');
-  for (const d of ['2026-10-28', '2026-10-30', '2026-11-01']) w.fact(`${d}T10:00:00Z`, `wildlog decision ${d}`);
+  seedDecisions(w);
   const ha = w.fact('2026-10-14T10:00:00Z', 'x', { kind: 'summary' });
   w.at('2026-11-02T00:00:00Z');
   const rb = await w.pages.save(runbook.id, { base: 1, body: `Steps. [[fact:${ha.id}]]\n\n## Upload\nOrganizer.` }, 'Claude Code');
@@ -609,7 +615,7 @@ test('list_pages says per page whether it may be out of date', async () => {
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
   const runbook = await w.page('2026-10-22T09:00:00Z', 'wildlog — TestFlight runbook', 'Steps.\n\n## Upload\nOrganizer.');
-  for (const d of ['2026-10-28', '2026-10-30', '2026-11-01']) w.fact(`${d}T10:00:00Z`, `wildlog decision ${d}`);
+  seedDecisions(w);
   const { call } = await w.connect('Claude Code');
   for (const args of [{}, { project: 'wildlog' }]) {
     const list = data((await call('list_pages', args)).text);
@@ -622,7 +628,7 @@ test('recall marks page sections of a flagged page', async () => {
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
   const runbook = await w.page('2026-10-22T09:00:00Z', 'wildlog — TestFlight runbook', 'Steps in the garage.\n\n## Upload\nOrganizer.');
-  for (const d of ['2026-10-28', '2026-10-30', '2026-11-01']) w.fact(`${d}T10:00:00Z`, `wildlog decision ${d}`);
+  seedDecisions(w);
   const { call } = await w.connect('Claude Code');
   const hits = data((await call('recall', { query: 'garage' })).text);
   assert.equal(hits.find((h: any) => h.page_id === main.id).page_may_be_out_of_date, true);
@@ -691,20 +697,20 @@ test('project_brief and read_page name the closest section when meaning matching
     const w = await flagSetup({ sectionMatch });
     const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
     const stack = w.pages.sections(main.id).find((s) => s.anchor === 'stack-and-where-it-lives')!.embedding;
-    for (const d of ['2026-10-28', '2026-10-30', '2026-11-01']) w.fact(`${d}T10:00:00Z`, `wildlog decision ${d}`, { embedding: stack });
+    seedDecisions(w, NEWER_DECISIONS, { embedding: stack });
     const { call } = await w.connect('Claude Code');
     const want = sectionMatch === null ? null : 'stack-and-where-it-lives';
     const b = briefPages((await call('project_brief', { project: 'wildlog' })).text).find((p) => p.id === main.id).may_be_out_of_date;
-    assert.deepEqual(b.newer_decisions.map((d: any) => d.near_section), [want, want, want]);
+    assert.deepEqual(b.newer_decisions.map((d: any) => d.near_section), Array(NEWER_DECISIONS).fill(want));
     const r = data((await call('read_page', { id: main.id })).text).may_be_out_of_date;
-    assert.deepEqual(r.newer_decisions.map((d: any) => d.near_section), [want, want, want]);
+    assert.deepEqual(r.newer_decisions.map((d: any) => d.near_section), Array(NEWER_DECISIONS).fill(want));
   }
 });
 
 test('discussions-only connections have no page tools and so no flags', async () => {
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
-  for (const d of ['2026-10-28', '2026-10-30', '2026-11-01']) w.fact(`${d}T10:00:00Z`, `wildlog decision ${d}`);
+  seedDecisions(w);
   const { call } = await w.connect('Grok', { access: 'discussions' });
   for (const [t, args] of [['project_brief', { project: 'wildlog' }], ['read_page', { id: main.id }], ['list_pages', {}], ['recall', { query: 'garage' }]] as const) {
     const r = await call(t, args);
@@ -716,7 +722,7 @@ test('discussions-only connections have no page tools and so no flags', async ()
 test('project_brief and read_page give the same flag', async () => {
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
-  for (const d of ['2026-10-28', '2026-10-30', '2026-11-01']) w.fact(`${d}T10:00:00Z`, `wildlog decision ${d}`);
+  seedDecisions(w);
   const full = await w.connect('Claude Code');
   const a = briefPages((await full.call('project_brief', { project: 'wildlog' })).text).find((p) => p.id === main.id).may_be_out_of_date;
   assert.notEqual(a, null);
@@ -736,15 +742,15 @@ test('the save that tips a page gets the nudge once, and the next save does not 
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
   const { call } = await w.connect('Claude Code');
   const saved: string[] = [];
-  for (const [i, content] of ['wildlog labels use the Avenir font', 'wildlog photos go to iCloud Drive', 'wildlog scans barcodes with VisionKit', 'wildlog exports a CSV each month'].entries()) {
-    w.at(`2026-10-2${5 + i}T10:00:00Z`);
-    const r = await call('remember', { kind: 'decision', content, project: 'wildlog' });
+  for (let i = 0; i < NEWER_DECISIONS + 1; i++) {
+    w.at(new Date(Date.parse('2026-10-25T10:00:00Z') + i * 86_400_000).toISOString());
+    const r = await call('remember', { kind: 'decision', content: `wildlog decision number ${i + 1}`, project: 'wildlog', allow_duplicate: true });
     assert.equal(r.isError, false, r.text);
     // The close facts of the same project (B1) may follow the nudge; this test is about the page nudge only.
     const d = memData(r.text).filter((x: any) => !('close_facts' in x));
     saved.push(d[0].id);
-    if (i === 2) {
-      assert.match(r.text, /^Saved\. Page [0-9a-f-]+ of this project may now be out of date: 3 decisions were saved after it was last brought up to date\. If this work changed the whole picture, add the decisions that matter to its Key decisions with edit_page_section, each linked with \[\[fact:id\]\], before you finish\.( If this finishes a step of work, .*)?\n/);
+    if (i === NEWER_DECISIONS - 1) {
+      assert.match(r.text, new RegExp(`^Saved\\. Page [0-9a-f-]+ of this project may now be out of date: ${NEWER_DECISIONS} decisions were saved after it was last brought up to date\\. If this work changed the whole picture, add the decisions that matter to its Key decisions with edit_page_section, each linked with \\[\\[fact:id\\]\\], before you finish\\.( If this finishes a step of work, .*)?\\n`));
       assert.ok(r.text.includes(`Page ${main.id} of this project`));
       assert.deepEqual(d[1], { page: main.id, decisions_to_consider: saved });
     } else {
@@ -768,10 +774,10 @@ test('update_memory on a fact a page links to nudges that page, even in another 
 test('update_memory that moves a decision into a project whose page is flagged already does not nudge again', async () => {
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
-  for (const d of ['2026-10-28', '2026-10-30', '2026-11-01']) w.fact(`${d}T10:00:00Z`, `wildlog decision ${d}`);
-  const inflow = w.fact('2026-11-02T10:00:00Z', 'the cellar list syncs over iCloud', { project: 'homeassistant' });
+  seedDecisions(w);
+  const inflow = w.fact('2026-11-05T10:00:00Z', 'the cellar list syncs over iCloud', { project: 'homeassistant' });
   assert.notEqual(w.pages.freshness.forPage(w.pages.get(main.id)!), null);
-  w.at('2026-11-03T10:00:00Z');
+  w.at('2026-11-06T10:00:00Z');
   const { call } = await w.connect('Claude Code');
   const r = await call('update_memory', { id: inflow.id, content: 'wildlog cellar list syncs over iCloud', project: 'wildlog' });
   assert.equal(r.isError, false, r.text);
@@ -795,10 +801,9 @@ test('a save that replaces a linked fact nudges the page that links to it', asyn
 test('a status, a roadmap or a profile save never nudges', async () => {
   const w = await flagSetup();
   await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
-  w.fact('2026-10-25T10:00:00Z', 'wildlog one');
-  w.fact('2026-10-26T10:00:00Z', 'wildlog two');
+  seedDecisions(w, NEWER_DECISIONS - 1);
   const { call } = await w.connect('Claude Code');
-  w.at('2026-10-27T10:00:00Z');
+  w.at('2026-11-05T10:00:00Z');
   for (const args of [
     { kind: 'summary', content: 'wildlog status: the rack map is drawn', project: 'wildlog' },
     { kind: 'roadmap', content: 'Now: rack map (3/7)\nNext: slot picker', project: 'wildlog' },
@@ -813,11 +818,10 @@ test('a status, a roadmap or a profile save never nudges', async () => {
 test('the nudge names the page id, never its title', async () => {
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
-  w.fact('2026-10-25T10:00:00Z', 'wildlog one');
-  w.fact('2026-10-26T10:00:00Z', 'wildlog two');
-  w.at('2026-10-27T10:00:00Z');
+  seedDecisions(w, NEWER_DECISIONS - 1);
+  w.at('2026-11-05T10:00:00Z');
   const { call } = await w.connect('Claude Code');
-  const r = await call('remember', { kind: 'decision', content: 'wildlog three is the charm', project: 'wildlog' });
+  const r = await call('remember', { kind: 'decision', content: 'wildlog tipping decision', project: 'wildlog', allow_duplicate: true });
   assert.ok(r.text.includes(main.id));
   assert.doesNotMatch(r.text, /wine cellar iPhone app/);
 });
@@ -851,11 +855,11 @@ test('saving Key decisions after a linked fact was removed says removed, not cha
 test('saving another section leaves the flag and says so', async () => {
   const w = await flagSetup();
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
-  for (const d of ['2026-10-28', '2026-10-30', '2026-11-01']) w.fact(`${d}T10:00:00Z`, `wildlog decision ${d}`);
-  w.at('2026-11-02T10:00:00Z');
+  seedDecisions(w);
+  w.at('2026-11-05T10:00:00Z');
   const { call } = await w.connect('Claude Code');
   const r = await call('edit_page_section', { id: main.id, section: 'run-build-and-deploy', base_version: 1, text: 'Xcode 17, then TestFlight.' });
-  assert.equal(r.text, `Saved section run-build-and-deploy of page ${main.id} as version 2. The page is still marked may be out of date: 3 decisions were saved after Key decisions was last brought up to date.`);
+  assert.equal(r.text, `Saved section run-build-and-deploy of page ${main.id} as version 2. The page is still marked may be out of date: ${NEWER_DECISIONS} decisions were saved after Key decisions was last brought up to date.`);
   const ha = w.fact('2026-10-14T10:00:00Z', 'h', { kind: 'summary' });
   const other = await w.page('2026-11-02T11:00:00Z', 'wildlog — notes', `Notes [[fact:${ha.id}]].\n\n## Key decisions\n- 2026-11-02 x\n\n## Misc\nx`);
   w.edit('2026-11-02T12:00:00Z', ha.id, 'h2');
@@ -875,16 +879,15 @@ test('a save on a page that was not flagged says nothing about it', async () => 
 test('if working out the nudge fails, the save still answers Saved, without the nudge', async () => {
   const w = await flagSetup();
   await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
-  w.fact('2026-10-25T10:00:00Z', 'wildlog one');
-  w.fact('2026-10-26T10:00:00Z', 'wildlog two');
-  w.at('2026-10-27T10:00:00Z');
+  seedDecisions(w, NEWER_DECISIONS - 1);
+  w.at('2026-11-05T10:00:00Z');
   (w.pages.freshness as { forPages: unknown }).forPages = () => { throw new Error('boom'); };
   const logged: string[] = [];
   const err = console.error;
   console.error = (m: string) => { logged.push(String(m)); };
   try {
     const { call } = await w.connect('Claude Code');
-    const r = await call('remember', { kind: 'decision', content: 'wildlog three is saved anyway', project: 'wildlog' });
+    const r = await call('remember', { kind: 'decision', content: 'wildlog saved anyway', project: 'wildlog', allow_duplicate: true });
     assert.equal(r.isError, false);
     assert.match(r.text, /^Saved\. If this finishes a step of work.*\n/);
     assert.equal(memData(r.text).length, 1);

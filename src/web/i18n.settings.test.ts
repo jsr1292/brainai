@@ -162,7 +162,7 @@ test('es: the pictures pages, their back link and the confirmation', async (t) =
   assert.match(esList, /<p class="crumb back"><a href="\/settings#health">‹ Ajustes<\/a><\/p>/);
   const confirm = await (await f(`/settings/pictures/${img.id}/delete`, { headers: ES })).text();
   assert.match(confirm, /<h1>¿Borrar esta imagen definitivamente\?<\/h1>/);
-  assert.match(confirm, /Las versiones 1 a 2 de la página mostrarán «Esta imagen se borró el \d+ nov 2026» en su lugar/);
+  assert.match(confirm, /Las versiones 1 a 2 de la página mostrarán «Esta imagen se borró el \d+ [a-zé]+ \d{4}» en su lugar/);
   assert.match(confirm, /<a class="button secondary" href="\/settings\/pictures">Conservarla<\/a>/);
   assert.match(confirm, /class="danger">Borrar definitivamente<\/button>/);
   assert.match(confirm, /<p class="crumb back"><a href="\/settings\/pictures">‹ Imágenes<\/a><\/p>/);

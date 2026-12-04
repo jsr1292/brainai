@@ -10,6 +10,7 @@ import { shortDay } from '../timezone.js';
 import { ProjectStore } from './store.js';
 import { ProjectError } from './types.js';
 import { freshnessWorld } from '../testing/freshnessWorld.js';
+import { NEWER_DECISIONS } from '../pages/freshness.js';
 
 // These tests are about the owner's calendar in Berlin; the app's own default zone is UTC.
 process.env.OWNER_TIMEZONE ??= 'Europe/Berlin';
@@ -459,7 +460,7 @@ test('the panel marks a project\'s flagged pages', async () => {
   w.registry.create('wildlog', { state: 'open', area: 'apps' }, 'owner');
   const main = await w.page('2026-10-21T09:00:00.000Z', 'wildlog — wine cellar iPhone app', 'wildlog', 'App.\n\n## Key decisions\n- 2026-10-12 Offline first.');
   const runbook = await w.page('2026-10-22T09:00:00.000Z', 'wildlog — TestFlight runbook', 'wildlog', 'Steps.\n\n## Upload\nx');
-  for (const i of [1, 2, 3]) w.decision(`2026-10-2${i + 4}T10:00:00.000Z`, `wildlog decision ${i}`, 'wildlog');
+  for (let i = 1; i <= NEWER_DECISIONS; i++) w.decision(`2026-10-25T${String(9 + i).padStart(2, '0')}:00:00.000Z`, `wildlog decision ${i}`, 'wildlog');
   const projects = new ProjectsService(w.registry, w.service, w.store, undefined, w.pages);
   const d = projects.detail('wildlog', w.now())!;
   assert.deepEqual(d.pages.map((p) => [p.id, p.mayBeOutOfDate]), [[runbook.id, false], [main.id, true]]);

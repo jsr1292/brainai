@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshnessWorld } from '../testing/freshnessWorld.js';
+import { NEWER_DECISIONS } from './freshness.js';
 
 const owner = { type: 'owner' } as const;
 const MAIN = 'wildlog — wine cellar iPhone app';
@@ -22,11 +23,11 @@ async function world(opts: { sectionMatch?: number | null } = {}) {
   const runbook = await w.page('2026-10-22T09:00:00.000Z', RUNBOOK, 'wildlog', RUNBOOK_BODY);
   return { ...w, main, runbook };
 }
-const three = (w: Awaited<ReturnType<typeof world>>) => [
-  w.decision('2026-10-28T10:00:00.000Z', 'wildlog labels use Avenir', 'wildlog'),
-  w.decision('2026-10-30T10:00:00.000Z', 'wildlog photos go to iCloud', 'wildlog'),
-  w.decision('2026-11-01T10:00:00.000Z', 'wildlog drinking windows are set by hand', 'wildlog'),
-];
+const enough = (w: Awaited<ReturnType<typeof world>>, count = NEWER_DECISIONS) => Array.from({ length: count }, (_, i) => w.decision(
+  new Date(Date.parse('2026-10-28T10:00:00.000Z') + i * 86_400_000).toISOString(),
+  i === 0 ? 'wildlog labels use Avenir' : `wildlog newer decision ${i + 1}`,
+  'wildlog',
+));
 
 test('the main page is the oldest "<project> — " page with Key decisions; a runbook never is', async () => {
   const w = await world();
@@ -50,16 +51,16 @@ test('a project with one page uses it, a project with two pages and no Key decis
   assert.equal(w.pages.freshness.mainPage('nothing'), null);
 });
 
-test('three decisions saved after the page flag it, since the third one\'s time', async () => {
+test('NEWER_DECISIONS decisions saved after the page flag it, since the threshold decision\'s time', async () => {
   const w = await world();
-  const ds = three(w);
+  const ds = enough(w);
   const f = w.pages.freshness.forPage(w.main)!;
-  assert.equal(f.decisions.length, 3);
-  assert.deepEqual(f.decisions.map((d) => d.why), ['new', 'new', 'new']);
+  assert.equal(f.decisions.length, NEWER_DECISIONS);
+  assert.deepEqual(f.decisions.map((d) => d.why), Array(NEWER_DECISIONS).fill('new'));
   assert.deepEqual(f.decisions.map((d) => d.id), ds.map((d) => d.id));
   assert.equal(f.decisions[0]!.text, 'wildlog labels use Avenir');
   assert.equal(f.decisions[0]!.by, 'Claude Code');
-  assert.equal(f.since, '2026-11-01T10:00:00.000Z');
+  assert.equal(f.since, ds[NEWER_DECISIONS - 1]!.createdAt);
   assert.equal(f.main, true);
   assert.equal(f.project, 'wildlog');
   assert.deepEqual(f.caughtUp, w.main.caughtUp);
@@ -74,19 +75,31 @@ test('two newer decisions do not flag the page', async () => {
   assert.equal(w.pages.freshness.reasons(w.main).decisions.length, 2);
 });
 
+test('5 newer decisions do not flag the main page, 6 do', async () => {
+  const w = await world();
+  for (let i = 1; i <= 5; i++) w.decision(`2026-10-${22 + i}T10:00:00.000Z`, `wildlog decision ${i}`, 'wildlog');
+  assert.equal(w.pages.freshness.forPage(w.main), null);
+  assert.equal(w.pages.freshness.reasons(w.main).decisions.length, 5);
+  w.decision('2026-10-28T10:00:00.000Z', 'wildlog decision 6', 'wildlog');
+  const f = w.pages.freshness.forPage(w.main);
+  assert.notEqual(f, null);
+  assert.equal(f!.decisions.length, 6);
+  assert.equal(f!.since, '2026-10-28T10:00:00.000Z');
+});
+
 test('a decision whose text changed counts as changed, from its first change', async () => {
   const w = await world();
   const old = w.decision('2026-10-15T10:00:00.000Z', 'wildlog stores photos on the phone', 'wildlog');
   w.edit('2026-10-27T10:00:00.000Z', old.id, 'wildlog stores photos in iCloud');
   w.edit('2026-10-29T10:00:00.000Z', old.id, 'wildlog stores photos in iCloud Drive');
-  w.decision('2026-10-28T10:00:00.000Z', 'a', 'wildlog');
-  w.decision('2026-10-30T10:00:00.000Z', 'b', 'wildlog');
+  const added = enough(w, NEWER_DECISIONS - 1);
   const f = w.pages.freshness.forPage(w.main)!;
-  assert.deepEqual(f.decisions.map((d) => [d.id === old.id ? 'old' : d.text, d.why, d.at]), [
-    ['old', 'changed', '2026-10-27T10:00:00.000Z'], ['a', 'new', '2026-10-28T10:00:00.000Z'], ['b', 'new', '2026-10-30T10:00:00.000Z'],
+  assert.deepEqual(f.decisions[0] && [f.decisions[0].id === old.id ? 'old' : f.decisions[0].text, f.decisions[0].why, f.decisions[0].at], [
+    'old', 'changed', '2026-10-27T10:00:00.000Z',
   ]);
+  assert.equal(f.decisions.length, NEWER_DECISIONS);
   assert.equal(f.decisions[0]!.text, 'wildlog stores photos in iCloud Drive');
-  assert.equal(f.since, '2026-10-30T10:00:00.000Z');
+  assert.equal(f.since, added[added.length - 1]!.createdAt);
 });
 
 test('A→B→A, a relabel, and a delete undone by a restore never count', async () => {
@@ -121,7 +134,7 @@ test('a replaced decision is not counted; the decision that replaced it counts a
 
 test('a decision the page links to is never counted as new', async () => {
   const w = await world();
-  const [a] = three(w);
+  const [a] = enough(w);
   await w.pages.saveSection(w.main.id, { base: 1, anchor: 'run-build-and-deploy', text: `## Run, build and deploy\nXcode, then TestFlight. [[fact:${a!.id}]]` }, 'Claude Code');
   const p = w.pages.get(w.main.id)!;
   assert.equal(p.caughtUp.at, w.main.caughtUp.at);
@@ -145,41 +158,41 @@ test('a decision moved to another project counts there, and no longer on the old
   w.registry.create('inflow', { state: 'open', area: 'apps' }, 'owner');
   const player = await w.page('2026-10-21T09:00:00.000Z', 'inflow — player', 'inflow', 'Player.\n\n## Key decisions\n- 2026-10-03 x');
   const before = w.decision('2026-10-15T10:00:00.000Z', 'saved before both pages', 'wildlog');
-  const ds = three(w);
-  w.relabel('2026-11-02T10:00:00.000Z', ds[2]!.id, { project: 'inflow' });
-  w.relabel('2026-11-02T11:00:00.000Z', before.id, { project: 'inflow' });
-  assert.deepEqual(w.pages.freshness.reasons(w.main).decisions.map((d) => d.id), [ds[0]!.id, ds[1]!.id]);
+  const ds = enough(w);
+  const moved = ds[ds.length - 1]!;
+  w.relabel('2026-11-10T10:00:00.000Z', moved.id, { project: 'inflow' });
+  w.relabel('2026-11-10T11:00:00.000Z', before.id, { project: 'inflow' });
+  assert.deepEqual(w.pages.freshness.reasons(w.main).decisions.map((d) => d.id), ds.slice(0, -1).map((d) => d.id));
   assert.equal(w.pages.freshness.forPage(w.main), null);
-  assert.deepEqual(w.pages.freshness.reasons(player).decisions.map((d) => [d.id, d.why]), [[ds[2]!.id, 'new']]);
+  assert.deepEqual(w.pages.freshness.reasons(player).decisions.map((d) => [d.id, d.why]), [[moved.id, 'new']]);
 });
 
 test('after a merge, decisions saved under the alias count on the real project\'s main page', async () => {
   const w = await world();
   w.registry.create('cellar', { state: 'open', area: 'apps' }, 'owner');
-  w.decision('2026-10-28T10:00:00.000Z', 'cellar one', 'cellar');
-  w.decision('2026-10-29T10:00:00.000Z', 'cellar two', 'cellar');
-  w.at('2026-10-30T09:00:00.000Z');
+  const beforeMerge = Array.from({ length: NEWER_DECISIONS - 1 }, (_, i) => w.decision(new Date(Date.parse('2026-10-25T10:00:00.000Z') + i * 86_400_000).toISOString(), `cellar ${i + 1}`, 'cellar'));
+  w.at('2026-11-05T09:00:00.000Z');
   w.service.addAlias('cellar', 'wildlog', owner);
-  w.decision('2026-10-31T10:00:00.000Z', 'saved under the alias', 'cellar');
+  w.decision('2026-11-06T10:00:00.000Z', 'saved under the alias', 'cellar');
   const f = w.pages.freshness.forPage(w.main)!;
-  assert.deepEqual(f.decisions.map((d) => d.text), ['cellar one', 'cellar two', 'saved under the alias']);
-  assert.equal(f.since, '2026-10-31T10:00:00.000Z');
+  assert.deepEqual(f.decisions.map((d) => d.text), [...beforeMerge.map((d) => d.content), 'saved under the alias']);
+  assert.equal(f.since, '2026-11-06T10:00:00.000Z');
 });
 
 test('pages of an archived project never flag', async () => {
   const w = await world();
-  three(w);
+  enough(w);
   w.registry.setState('wildlog', 'archived', 'owner');
   assert.equal(w.pages.freshness.forPage(w.main), null);
 });
 
 test('forPages answers every page, and a deleted page is null', async () => {
   const w = await world();
-  three(w);
-  const start = await w.page('2026-11-02T09:00:00.000Z', 'How this brain is organised', null, 'Facts and pages.');
+  enough(w);
+  const start = await w.page('2026-11-10T09:00:00.000Z', 'How this brain is organised', null, 'Facts and pages.');
   const m = w.pages.freshness.forPages([w.main, w.runbook, start]);
   assert.deepEqual([...m.keys()], [w.main.id, w.runbook.id, start.id]);
-  assert.equal(m.get(w.main.id)!.decisions.length, 3);
+  assert.equal(m.get(w.main.id)!.decisions.length, NEWER_DECISIONS);
   assert.equal(m.get(w.runbook.id), null);
   assert.equal(m.get(start.id), null);
   w.pages.remove(w.main.id, 'owner');
@@ -310,13 +323,14 @@ test('with 2 decisions and a linked change, the flag is up from the linked chang
   assert.equal(f.since, '2026-11-02T10:00:00.000Z');
 });
 
-test('a read-only scope that can read only 2 of 3 newer decisions sees no flag at all', async () => {
+test('a read-only scope that can read fewer than NEWER_DECISIONS newer decisions sees no flag at all', async () => {
   const w = await world();
-  const [, , third] = three(w);
-  const canRead = (m: { id: string }) => m.id !== third!.id;
+  const ds = enough(w);
+  const last = ds[ds.length - 1]!;
+  const canRead = (m: { id: string }) => m.id !== last.id;
   assert.equal(w.pages.freshness.forPage(w.main, { canRead }), null);
-  assert.ok(!w.pages.freshness.reasons(w.main, { canRead }).decisions.some((d) => d.id === third!.id));
-  assert.equal(w.pages.freshness.forPage(w.main)!.since, '2026-11-01T10:00:00.000Z');
+  assert.ok(!w.pages.freshness.reasons(w.main, { canRead }).decisions.some((d) => d.id === last.id));
+  assert.equal(w.pages.freshness.forPage(w.main)!.since, last.createdAt);
 });
 
 test('a replaced linked fact shows what replaced it only when that fact is readable', async () => {
@@ -338,15 +352,17 @@ test('a replaced linked fact shows what replaced it only when that fact is reada
 
 const vectorOf = (w: Awaited<ReturnType<typeof world>>, pageId: string, anchor: string) => w.pages.sections(pageId).find((s) => s.anchor === anchor)!.embedding;
 
-test('a runbook flags on three decisions close in meaning to its sections, never on unrelated ones', async () => {
+test('a runbook flags on NEWER_DECISIONS decisions close in meaning to its sections, never on unrelated ones', async () => {
   const w = await world({ sectionMatch: 0.88 });
-  three(w);
+  enough(w);
   assert.deepEqual(w.pages.freshness.reasons(w.runbook).decisions, []);
   const upload = vectorOf(w, w.runbook.id, 'upload');
-  const close = ['a', 'b', 'c'].map((x, i) => w.decision(`2026-11-0${i + 1}T12:00:00.000Z`, `close ${x}`, 'wildlog', { embedding: upload }));
+  const close = Array.from({ length: NEWER_DECISIONS }, (_, i) => w.decision(
+    new Date(Date.parse('2026-11-01T12:00:00.000Z') + i * 86_400_000).toISOString(), `close ${i}`, 'wildlog', { embedding: upload },
+  ));
   const f = w.pages.freshness.forPage(w.runbook)!;
   assert.deepEqual(f.decisions.map((d) => d.id), close.map((d) => d.id));
-  assert.deepEqual(f.decisions.map((d) => d.nearSection), ['upload', 'upload', 'upload']);
+  assert.deepEqual(f.decisions.map((d) => d.nearSection), Array(NEWER_DECISIONS).fill('upload'));
   assert.equal(f.main, false);
 });
 
@@ -354,10 +370,12 @@ test('with meaning matching off, other pages flag only on linked facts and no hi
   const w = await world({ sectionMatch: null });
   assert.equal(w.pages.freshness.sectionMatch, null);
   const upload = vectorOf(w, w.runbook.id, 'upload');
-  for (const i of [1, 2, 3]) w.decision(`2026-11-0${i}T12:00:00.000Z`, `close ${i}`, 'wildlog', { embedding: upload });
+  for (let i = 0; i < NEWER_DECISIONS; i++) {
+    w.decision(new Date(Date.parse('2026-11-01T12:00:00.000Z') + i * 86_400_000).toISOString(), `close ${i}`, 'wildlog', { embedding: upload });
+  }
   assert.equal(w.pages.freshness.forPage(w.runbook), null);
   const f = w.pages.freshness.forPage(w.main, { hints: true })!;
-  assert.deepEqual(f.decisions.map((d) => d.nearSection), [null, null, null]);
+  assert.deepEqual(f.decisions.map((d) => d.nearSection), Array(NEWER_DECISIONS).fill(null));
 });
 
 test('each counted decision names its single closest section, never Key decisions or the lead', async () => {
@@ -366,23 +384,28 @@ test('each counted decision names its single closest section, never Key decision
   w.decision('2026-10-28T10:00:00.000Z', 'near the stack', 'wildlog', { embedding: stack });
   w.decision('2026-10-29T10:00:00.000Z', 'near Key decisions', 'wildlog', { embedding: vectorOf(w, w.main.id, 'key-decisions') });
   w.decision('2026-10-30T10:00:00.000Z', 'near the lead', 'wildlog', { embedding: vectorOf(w, w.main.id, 'top') });
-  w.decision('2026-10-31T10:00:00.000Z', 'unrelated', 'wildlog');
+  const extras = Math.max(1, NEWER_DECISIONS - 3);
+  for (let i = 0; i < extras; i++) {
+    w.decision(new Date(Date.parse('2026-10-31T10:00:00.000Z') + i * 86_400_000).toISOString(), `unrelated ${i}`, 'wildlog');
+  }
   const f = w.pages.freshness.forPage(w.main, { hints: true })!;
-  assert.deepEqual(f.decisions.map((d) => [d.text, d.nearSection]), [
-    ['near the stack', 'stack-and-where-it-lives'], ['near Key decisions', null], ['near the lead', null], ['unrelated', null],
+  assert.deepEqual(f.decisions.slice(0, 4).map((d) => [d.text, d.nearSection]), [
+    ['near the stack', 'stack-and-where-it-lives'], ['near Key decisions', null], ['near the lead', null], ['unrelated 0', null],
   ]);
 });
 
 test('lists skip section hints on the main page', async () => {
   const w = await world({ sectionMatch: 0.88 });
   const stack = vectorOf(w, w.main.id, 'stack-and-where-it-lives');
-  for (const i of [1, 2, 3]) w.decision(`2026-11-0${i}T12:00:00.000Z`, `close ${i}`, 'wildlog', { embedding: stack });
+  for (let i = 0; i < NEWER_DECISIONS; i++) {
+    w.decision(new Date(Date.parse('2026-11-01T12:00:00.000Z') + i * 86_400_000).toISOString(), `close ${i}`, 'wildlog', { embedding: stack });
+  }
   assert.ok(w.pages.freshness.forPages([w.main]).get(w.main.id)!.decisions.every((d) => d.nearSection === null));
 });
 
 test('flaggedIds names only flagged pages', async () => {
   const w = await world();
-  three(w);
+  enough(w);
   assert.deepEqual([...w.pages.flaggedIds([w.main, w.runbook])], [w.main.id]);
   assert.deepEqual([...w.pages.flaggedIds([])], []);
 });

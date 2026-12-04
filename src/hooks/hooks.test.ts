@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createServer as createTcp } from 'node:net';
 import { brainaiUrl, downNote, probeBrainai, projectNameFor, repoRoot, startContext } from './memoryStart.js';
-import { readToolUses, saveNudge, WORK_THRESHOLD, NUDGE, compactNote, COMPACT_NOTE } from './memorySave.js';
+import { readToolUses, saveNudge, WORK_THRESHOLD, NUDGE, compactNote, COMPACT_NOTE, isReadOnlyBash, type ToolUse } from './memorySave.js';
 import * as codexCursor from './memoryNudge.js';
 
 test('the project name comes from the git repository folder, else the current folder', () => {
@@ -56,40 +56,191 @@ test('a new session is told to load the profile and the briefing for its folder'
   assert.match(startContext('compact', 'wildlog'), /compacted/);
 });
 
-const entry = (...names: string[]) => JSON.stringify({ type: 'assistant', message: { content: names.map((name) => ({ type: 'tool_use', name, input: {} })) } });
+const entry = (...uses: (string | ToolUse)[]) => JSON.stringify({
+  type: 'assistant',
+  message: { content: uses.map((u) => (typeof u === 'string' ? { type: 'tool_use', name: u, input: {} } : { type: 'tool_use', name: u.name, input: u.command === undefined ? {} : { command: u.command } })) },
+});
+const tool = (name: string, command?: string): ToolUse => (command === undefined ? { name } : { name, command });
 
 test('tool uses are read from the transcript in order, skipping lines it does not understand', () => {
-  const transcript = [entry('Read', 'Edit'), 'not json', JSON.stringify({ type: 'user', message: { content: 'hi' } }), entry('mcp__memory__remember')].join('\n');
-  assert.deepEqual(readToolUses(transcript), ['Read', 'Edit', 'mcp__memory__remember']);
+  const transcript = [
+    entry('Read', 'Edit', tool('Bash', 'git status')),
+    'not json',
+    JSON.stringify({ type: 'user', message: { content: 'hi' } }),
+    entry('mcp__memory__remember'),
+  ].join('\n');
+  assert.deepEqual(readToolUses(transcript), [
+    { name: 'Read' },
+    { name: 'Edit' },
+    { name: 'Bash', command: 'git status' },
+    { name: 'mcp__memory__remember' },
+  ]);
 });
 
 test('after a stretch of work with no save, the stop is blocked once with a reminder', () => {
-  const work = Array<string>(WORK_THRESHOLD).fill('Edit');
-  const r = saveNudge({ tools: ['mcp__memory__load_profile', ...work], stopHookActive: false, nudgedAt: 0 });
+  const work = Array.from({ length: WORK_THRESHOLD }, () => tool('Edit'));
+  const r = saveNudge({ tools: [tool('mcp__memory__load_profile'), ...work], stopHookActive: false, nudgedAt: 0 });
   assert.equal(r.block, true);
   assert.equal(r.reason, NUDGE);
   assert.match(r.reason!, /remember/);
   assert.match(r.reason!, /harvest-session/);
   assert.equal(r.nudgedAt, WORK_THRESHOLD + 1);
 
-  assert.equal(saveNudge({ tools: ['mcp__memory__load_profile', ...work], stopHookActive: false, nudgedAt: r.nudgedAt }).block, false);
+  assert.equal(saveNudge({ tools: [tool('mcp__memory__load_profile'), ...work], stopHookActive: false, nudgedAt: r.nudgedAt }).block, false);
   assert.equal(saveNudge({ tools: [...work], stopHookActive: true, nudgedAt: 0 }).block, false);
 });
 
 test('no reminder when the work is small or was followed by a save', () => {
-  assert.equal(saveNudge({ tools: Array<string>(WORK_THRESHOLD - 1).fill('Bash'), stopHookActive: false, nudgedAt: 0 }).block, false);
-  const saved = [...Array<string>(WORK_THRESHOLD).fill('Write'), 'mcp__memory__update_memory', 'Edit'];
+  assert.equal(saveNudge({ tools: Array.from({ length: WORK_THRESHOLD - 1 }, () => tool('Bash')), stopHookActive: false, nudgedAt: 0 }).block, false);
+  const saved = [...Array.from({ length: WORK_THRESHOLD }, () => tool('Write')), tool('mcp__memory__update_memory'), tool('Edit')];
   assert.equal(saveNudge({ tools: saved, stopHookActive: false, nudgedAt: 0 }).block, false);
-  const reads = Array<string>(WORK_THRESHOLD * 2).fill('Read');
+  const reads = Array.from({ length: WORK_THRESHOLD * 2 }, () => tool('Read'));
   assert.equal(saveNudge({ tools: reads, stopHookActive: false, nudgedAt: 0 }).block, false);
 });
 
+test('read-only Bash calls do not trigger a reminder, while write commands and mixed calls do', () => {
+  const readOnlyCommands = [
+    'ls -la',
+    'cat package.json',
+    'head -n 20 src/index.ts',
+    'tail -f logs.txt',
+    'wc -l src/*.ts',
+    'grep "foo > bar" src/index.ts',
+    'rg TODO src/',
+    'pwd',
+    'echo hello',
+    'which node',
+    'stat package.json',
+    'file package.json',
+    'du -sh .',
+    'df -h',
+    'date',
+    'date -u +%Y-%m-%d',
+    'date -R',
+    'date -r package.json',
+    'jq .version package.json',
+    'sed -n "1,20p" package.json',
+    'sed -n "12p" package.json',
+    'sed -n "$p" package.json',
+    'sed -n "12,$p" package.json',
+    'sed -n "/version/p" package.json',
+    'sed -nE "/foo\\/bar/p" package.json',
+    'find . -name "*.ts"',
+    'git status',
+    'git diff --stat',
+    'git log -n 5',
+    'git show HEAD',
+    'git rev-parse --show-toplevel',
+    'git ls-files',
+    'git worktree list',
+    'git branch',
+    'git branch --show-current',
+    'git branch -a -v',
+    'git branch -vv --list',
+    'cd /tmp/repo && LC_ALL=C git status && git diff | head -n 10',
+    'git status\ngit log -1',
+    'ls missing 2>/dev/null',
+    'ls missing 2> /dev/null',
+    'git log --oneline -3 2>&1 | head',
+    'git branch 2>/dev/null',
+    'rg foo >/dev/null',
+    'rg foo > /dev/null',
+    'rg foo 1>/dev/null',
+    'rg foo >>/dev/null',
+    'rg foo >> /dev/null',
+    'grep -q x f &>/dev/null',
+    'grep -q x f &> /dev/null',
+    'ls 1>&2',
+    'ls >&2',
+  ];
+  for (const cmd of readOnlyCommands) assert.equal(isReadOnlyBash(cmd), true, `expected read-only: ${cmd}`);
+
+  const writeCommands = [
+    'git branch -D x',
+    'git branch new-branch',
+    "echo $'a\\'' ; rm -rf x #'",
+    "echo $'\\'' > out.txt #'",
+    'echo $"hello"',
+    'sed -i "s/a/b/" file.txt',
+    'sed -n -i "s/a/b/" file.txt',
+    "sed -n -I '' '1d' file.txt",
+    'sed -n --in-place "1,5p" file.txt',
+    'sed -n --in "1,5p" file.txt',
+    'sed -n "w out.txt" in.txt',
+    'sed -n "s/a/b/w file" in.txt',
+    'sed -n "1e touch x" in.txt',
+    'sed -n "/foo/w out" in.txt',
+    'sed -n "/foo/e" in.txt',
+    'sed -n "/foo/p;w out" in.txt',
+    'sed -n "/foo/{w out}" in.txt',
+    'sed -n -f script.sed in.txt',
+    'sed -n --file=script.sed in.txt',
+    'sed -n "1,20p" -i file.txt',
+    'sed "s/a/b/" file.txt',
+    "GIT_EXTERNAL_DIFF='touch ext' git diff",
+    'FOO=bar ls',
+    'rg --pre ./run.sh foo src/',
+    'rg --pre=./run.sh foo src/',
+    'file -C',
+    'file -kC foo',
+    'file --compile',
+    'date -s "2026-01-01"',
+    'date --set="2026-01-01"',
+    'date 12032200',
+    'find . -delete',
+    'find . -exec rm {} +',
+    'find . -execdir rm {} +',
+    'find . -ok rm {} \\;',
+    'ls > out.txt',
+    'echo x 2>err.log',
+    'cat a &>log',
+    'ls >| /dev/null',
+    'ls >&3',
+    'ls 3>/dev/null',
+    'ls >/dev/null2',
+    'echo hi >> out.txt',
+    'cat a | tee b',
+    'git worktree add ../wt',
+    'npm test',
+    'echo $(touch pwn)',
+    'grep "unclosed',
+  ];
+  for (const cmd of writeCommands) assert.equal(isReadOnlyBash(cmd), false, `expected work: ${cmd}`);
+
+  // 15 read-only Bash calls do not trigger.
+  const onlyReads = readOnlyCommands.slice(0, 15).map((cmd) => tool('Bash', cmd));
+  assert.equal(saveNudge({ tools: onlyReads, stopHookActive: false, nudgedAt: 0 }).block, false);
+
+  // 12 mixed calls with writes (Edit + non-read-only Bash) do trigger.
+  const mixed = [
+    ...Array.from({ length: 6 }, () => tool('Edit')),
+    tool('Bash', 'git branch -D x'),
+    tool('Bash', 'sed -i "s/a/b/" f'),
+    tool('Bash', 'find . -delete'),
+    tool('Bash', 'ls > out.txt'),
+    tool('Bash', 'cat a | tee b'),
+    tool('Bash', 'npm test'),
+  ];
+  assert.equal(mixed.length, WORK_THRESHOLD);
+  assert.equal(saveNudge({ tools: mixed, stopHookActive: false, nudgedAt: 0 }).block, true);
+});
+
+test('writing or editing a page resets the save reminder in both hooks', () => {
+  const work = Array.from({ length: WORK_THRESHOLD }, () => tool('Edit'));
+  for (const pageTool of ['mcp__brainai__write_page', 'mcp__brainai__edit_page_section']) {
+    assert.equal(saveNudge({ tools: [...work, tool(pageTool), tool('Edit')], stopHookActive: false, nudgedAt: 0 }).block, false);
+    assert.equal(compactNote([tool('Edit'), tool('Edit'), tool('Write'), tool(pageTool)]), '');
+    assert.equal(codexCursor.handle('codex', { hook_event_name: 'PostToolUse', tool_name: pageTool }, WORK_THRESHOLD).work, 0);
+  }
+});
+
 test('PreCompact: a note for the summary only after some unsaved work, and a save resets it', () => {
-  assert.equal(compactNote(['Edit', 'Edit', 'Bash']), COMPACT_NOTE);
+  assert.equal(compactNote([tool('Edit'), tool('Edit'), tool('Bash')]), COMPACT_NOTE);
   assert.match(COMPACT_NOTE, new RegExp(NUDGE.slice(0, 40)));
-  assert.equal(compactNote(['Edit', 'Edit']), '');
-  assert.equal(compactNote(['Edit', 'Edit', 'Bash', 'mcp__brainai__suggest_memories']), '');
-  assert.equal(compactNote(['Read', 'Read', 'Read', 'Read']), '');
+  assert.equal(compactNote([tool('Edit'), tool('Edit')]), '');
+  assert.equal(compactNote([tool('Edit'), tool('Edit'), tool('Bash', 'git status')]), '');
+  assert.equal(compactNote([tool('Edit'), tool('Edit'), tool('Bash'), tool('mcp__brainai__suggest_memories')]), '');
+  assert.equal(compactNote([tool('Read'), tool('Read'), tool('Read'), tool('Read')]), '');
 });
 
 test('the PreCompact hook script prints the note for the summary and nothing when little was done', (t) => {
