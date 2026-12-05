@@ -5,6 +5,8 @@
  * at run time by src/scripts/benchLocomo.ts and never kept in the repository.
  */
 import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { MemoryError, type MemoryService } from './service.js';
 
 /** The one version of the data this benchmark scores: its commit in snap-research/locomo and its SHA-256. */
@@ -19,8 +21,8 @@ export function checkPinned(bytes: Uint8Array, expected = LOCOMO_SHA256): void {
 }
 
 export interface Turn { diaId: string; speaker: string; date: string; text: string }
-export interface Question { id: string; question: string; evidence: string[]; category: number }
-export interface Conversation { id: string; turns: Turn[]; qa: Question[] }
+export interface Question { id: string; question: string; answer: string; evidence: string[]; category: number }
+export interface Conversation { id: string; speakers: [string, string]; turns: Turn[]; qa: Question[] }
 /** Hits as fractions; 8 is recall's default number of results and 20 its most. */
 export interface Score { questions: number; hit1: number; hit5: number; hit8: number; hit10: number; hit20: number; mrr: number }
 
@@ -48,8 +50,17 @@ export function parseLocomo(json: string): Conversation[] {
         turns.push({ diaId: cleanId(String(t.dia_id)), speaker: String(t.speaker), date, text: `${t.speaker} on ${date}: ${t.text}${photo}` });
       }
     }
-    const qa = (s.qa as any[]).map((q, i): Question => ({ id: `${String(s.sample_id)}:${i}`, question: String(q.question), evidence: (q.evidence ?? []).map((e: unknown) => cleanId(String(e))), category: Number(q.category) }));
-    return { id: String(s.sample_id), turns, qa };
+    const distinctSpeakers = [...new Set(turns.map((t) => t.speaker))];
+    const speakerA = typeof conv.speaker_a === 'string' && conv.speaker_a.trim() ? conv.speaker_a : (distinctSpeakers[0] ?? 'Speaker 1');
+    const speakerB = typeof conv.speaker_b === 'string' && conv.speaker_b.trim() ? conv.speaker_b : (distinctSpeakers[1] ?? 'Speaker 2');
+    const qa = (s.qa as any[]).map((q, i): Question => ({
+      id: `${String(s.sample_id)}:${i}`,
+      question: String(q.question),
+      answer: q.answer === undefined || q.answer === null ? '' : String(q.answer),
+      evidence: (q.evidence ?? []).map((e: unknown) => cleanId(String(e))),
+      category: Number(q.category),
+    }));
+    return { id: String(s.sample_id), speakers: [speakerA, speakerB], turns, qa };
   });
 }
 
@@ -127,14 +138,40 @@ export function sessionDay(date: string): Date | null {
   return m && month >= 0 ? new Date(Date.UTC(+m[3]!, month, +m[1]!, 12)) : null;
 }
 
+/** Fetches (once) and verifies a pinned LoCoMo download into `cacheDir`, returning its bytes. */
+export async function loadPinnedLocomoFile(
+  cacheDir: string,
+  name: string,
+  url: string,
+  sha256: string,
+  what: string,
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+): Promise<Buffer> {
+  const file = join(cacheDir, name);
+  if (!existsSync(file)) {
+    mkdirSync(cacheDir, { recursive: true });
+    console.log(`Downloading ${what} ...`);
+    const res = await fetchImpl(url);
+    if (!res.ok) throw new Error(`Could not download ${what}: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    checkPinned(bytes, sha256);
+    writeFileSync(file, bytes);
+  }
+  const bytes = readFileSync(file);
+  checkPinned(bytes, sha256);
+  return bytes;
+}
+
 /**
- * `dated` (B10): sets the brain's clock, so each turn is saved on its session's day and the questions are asked the
- * day after the last session, as if the conversation had just happened (time words then mean what they would).
+ * Saves every turn (or, with `pack`, each run of turns) of a LoCoMo conversation into `service` (owner-saved,
+ * skipping duplicate checks). When `dated` is given, sets the brain's clock to each session's day while saving and
+ * returns `lastDate` so the caller can set the asking clock to the day after the last session.
  */
-export async function benchConversation(c: Conversation, service: MemoryService, opts: { limit?: number; project?: string; pack?: number; dated?: (d: Date | null) => void } = {}): Promise<{
-  saved: number; skipped: { adversarial: number; noEvidence: number; unsaved: number }; results: { id: string; category: number; rank: number | null }[];
-}> {
-  const limit = opts.limit ?? 10;
+export async function saveConversation(
+  c: Conversation,
+  service: MemoryService,
+  opts: { project?: string; pack?: number; dated?: (d: Date | null) => void } = {},
+): Promise<{ diaOf: Map<string, string[]>; saved: number; unsaved: number; lastDate: Date | null }> {
   const project = opts.project ?? 'locomo';
   const diaOf = new Map<string, string[]>();
   let unsaved = 0;
@@ -150,7 +187,20 @@ export async function benchConversation(c: Conversation, service: MemoryService,
       unsaved++; // too long, or it looks like a secret
     }
   }
-  if (opts.dated && last) opts.dated(new Date(last.getTime() + 86_400_000));
+  return { diaOf, saved: diaOf.size, unsaved, lastDate: last };
+}
+
+/**
+ * `dated` (B10): sets the brain's clock, so each turn is saved on its session's day and the questions are asked the
+ * day after the last session, as if the conversation had just happened (time words then mean what they would).
+ */
+export async function benchConversation(c: Conversation, service: MemoryService, opts: { limit?: number; project?: string; pack?: number; dated?: (d: Date | null) => void } = {}): Promise<{
+  saved: number; skipped: { adversarial: number; noEvidence: number; unsaved: number }; results: { id: string; category: number; rank: number | null }[];
+}> {
+  const limit = opts.limit ?? 10;
+  const project = opts.project ?? 'locomo';
+  const { diaOf, saved, unsaved, lastDate } = await saveConversation(c, service, { project, pack: opts.pack, dated: opts.dated });
+  if (opts.dated && lastDate) opts.dated(new Date(lastDate.getTime() + 86_400_000));
   const skipped = { adversarial: 0, noEvidence: 0, unsaved };
   const results: { id: string; category: number; rank: number | null }[] = [];
   for (const q of c.qa) {
@@ -162,5 +212,5 @@ export async function benchConversation(c: Conversation, service: MemoryService,
     results.push({ id: q.id, category: q.category, rank: at < 0 ? null : at + 1 });
   }
   opts.dated?.(null);
-  return { saved: diaOf.size, skipped, results };
+  return { saved, skipped, results };
 }

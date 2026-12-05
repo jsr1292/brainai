@@ -34,6 +34,9 @@ npm run model        # downloads the local search models into ./models (about 27
 | Real assistants keep, recall, replace and forget facts properly, failures included | [docs/LIFECYCLE-EVAL.md](LIFECYCLE-EVAL.md) | `MODEL_DIR=./models npm run eval:lifecycle` | about 45 min, about $6 | `claude` and `codex`, signed in |
 | Retrieval on LongMemEval: the right conversation is found | [docs/BENCHMARK.md](BENCHMARK.md) | `npm run bench:longmemeval -- --sample 20` | about 2 hours the first time (140 questions), 1 to 2 min after that | the models, a download |
 | Retrieval on LoCoMo | [docs/BENCHMARK.md](BENCHMARK.md) | `npm run bench:locomo` | about 3 min | the models, a download |
+| Answers from memory on LongMemEval: 79.8% (gpt-4o) and 78.4% (gpt-4o-mini) | [docs/BENCHMARK.md](BENCHMARK.md) | `npm run bench:lme-answer -- --answer-model gpt-4o --max-dollars 6` | about 5 hours the first time (500 questions), then about 10 min | the models, a download, an OpenRouter key; about $4 (gpt-4o) or $1 (gpt-4o-mini) |
+| Answers from memory on LoCoMo: 77.1% (gpt-4o-mini) | [docs/BENCHMARK.md](BENCHMARK.md) | `npm run bench:locomo-answer -- --max-dollars 1` | about 25 min | the models, a download, an OpenRouter key; about $0.35 |
+| Replaying an assistant's own searches (step 2) | [docs/BENCHMARK.md](BENCHMARK.md) | `npm run bench:replay -- --from bench-results/<agent run>.json` | 30 to 60 min | an agent-mode run from the line above (`--mode agent`) |
 
 Results go to `bench-results/` (ignored by git) unless a command says otherwise.
 

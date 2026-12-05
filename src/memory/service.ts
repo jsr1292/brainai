@@ -376,6 +376,16 @@ export class MemoryService {
       closeNudge?: number;
       /** From the profile: how far below duplicateThreshold a save still matches a deleted fact that keeps its numbers (default 0.03). */
       deletedMargin?: number;
+      /** From the profile: weight of each assistant-supplied extra phrasing's scores in hybridSearch merge (default 1). */
+      altPoolWeight?: number;
+      /**
+       * From the profile: margin subtracted from each assistant-supplied extra phrasing's local reranker score
+       * (default 0; Infinity skips extra phrasings before calling the reranker). An online reranker ignores a finite
+       * margin (its scale is not the local logits') but honours Infinity.
+       */
+      altRerankMargin?: number;
+      /** From the profile: when reranking, how many top facts each damped extra phrasing (weight < 1) keeps in the pool (default 0). */
+      altPoolReserve?: number;
     },
   ) {}
 
@@ -500,9 +510,23 @@ export class MemoryService {
     const given = otherPhrasings(q.query, q.alt);
     const named = project === undefined ? this.namedProjects([q.query, ...given].join(' \n '), projects, false) : [];
     const unnamed = named.filter((p) => ![q.query, ...given].some((t) => words(t).includes(words(p))));
-    const alt = [...(unnamed.length > 0 ? [`${q.query} (${unnamed.join(', ')})`] : []), ...given].slice(0, MAX_PHRASINGS);
-    const variants: { text: string; vector: Float32Array }[] = [];
-    for (const text of alt) variants.push({ text, vector: await this.embedder.embed(text, 'query') });
+    const altPoolWeight = this.opts.altPoolWeight ?? 1;
+    const altRerankMargin = this.opts.altRerankMargin ?? 0;
+    const altPoolReserve = this.opts.altPoolReserve ?? 0;
+    const realName = unnamed.length > 0 ? [`${q.query} (${unnamed.join(', ')})`] : [];
+    const altSpecs = [
+      ...realName.map((text) => ({ text, isExtra: false })),
+      ...given.map((text) => ({ text, isExtra: true })),
+    ].slice(0, MAX_PHRASINGS);
+    const variants: { text: string; vector: Float32Array; weight: number; reserve: number }[] = [];
+    for (const { text, isExtra } of altSpecs) {
+      variants.push({
+        text,
+        vector: await this.embedder.embed(text, 'query'),
+        weight: isExtra ? altPoolWeight : 1,
+        reserve: isExtra ? altPoolReserve : 0,
+      });
+    }
     const rerank = this.rerankerOn() && q.rerank !== false;
     // B10: the time the question is about, from the caller or from its words.
     const now = this.store.nowDate();
@@ -535,7 +559,11 @@ export class MemoryService {
       pinned = [];
     }
     if (rerank) {
-      const reordered = await this.reordered([q.query, ...alt], current);
+      const rerankQueries = [
+        { text: q.query, margin: 0 },
+        ...altSpecs.map(({ text, isExtra }) => ({ text, margin: isExtra ? altRerankMargin : 0 })),
+      ];
+      const reordered = await this.reordered(rerankQueries, current, limit);
       bestScore = reordered.best;
       // A reranker that failed leaves the search's order, where the added facts would sit last: pin them as before.
       if (!reordered.ran && competing.length > 0) pinned = competing;
@@ -571,28 +599,35 @@ export class MemoryService {
   }
 
   /**
-   * The hits in the reranker's order (ties keep the search's order); each phrasing is scored and a hit keeps its best
-   * score; `best` is the highest score (null when the reranker did not run). On any reranker error, the search's order.
+   * The hits in the reranker's order (ties keep the search's order); each active phrasing is scored and a hit keeps
+   * max(score - margin) for ranking (question and nickname phrasings have margin 0; margin === Infinity skips the phrasing);
+   * `best` is the highest raw score (null when the reranker did not run). On any reranker error, the search's order.
    */
-  private async reordered(queries: string[], hits: SearchHit[]): Promise<{ hits: SearchHit[]; best: number | null; ran: boolean }> {
+  private async reordered(queries: { text: string; margin: number }[], hits: SearchHit[], keep = hits.length): Promise<{ hits: SearchHit[]; best: number | null; ran: boolean }> {
     // A single hit is scored too (a few milliseconds): only its score tells whether it matches the question at all.
     if (hits.length === 0 || !this.rerankerOn() || !this.opts.reranker) return { hits, best: null, ran: false };
     try {
-      const best = hits.map(() => -Infinity);
+      const active = queries.filter((q) => q.margin !== Infinity);
+      const rawBest = hits.map(() => -Infinity);
+      const rankBest = hits.map(() => -Infinity);
       const texts = hits.map((h) => h.memory.content);
       const r = this.opts.reranker;
       // One source for all phrasings: an online reranker answers them together (or falls back to the local one whole).
       let many: { scores: number[][]; online: boolean };
-      if (r.scoreMany) many = await r.scoreMany(queries, texts);
+      if (r.scoreMany) many = await r.scoreMany(active.map((q) => q.text), texts);
       else {
         const scores: number[][] = []; // one at a time: the local model's memory is bounded by its batch
-        for (const q of queries) scores.push(await r.score(q, texts));
+        for (const q of active) scores.push(await r.score(q.text, texts));
         many = { scores, online: false };
       }
-      for (const scores of many.scores) {
+      many.scores.forEach((scores, qIdx) => {
         if (scores.length !== hits.length || scores.some((x) => !Number.isFinite(x))) throw new Error(`${scores.length} scores for ${hits.length} facts`);
-        scores.forEach((x, i) => { best[i] = Math.max(best[i]!, x); });
-      }
+        const margin = many.online ? 0 : active[qIdx]!.margin;
+        scores.forEach((x, i) => {
+          rawBest[i] = Math.max(rawBest[i]!, x);
+          rankBest[i] = Math.max(rankBest[i]!, x - margin);
+        });
+      });
       // The rank prior (Gemma profile): log(1 / rank) favours the search's own order, so the reranker changes it only
       // where it clearly disagrees. `best` stays the reranker's raw score (the weak-match cut-off reads it). An online
       // reranker is the only voice (prior 0, as measured) and its scale is not the local one's: no weak-match note, and no
@@ -606,10 +641,13 @@ export class MemoryService {
         // assistant claims it, none past the fact's date. Never with an online reranker, RERANK=off or a failed reranker.
         const m = hit.memory;
         const bonus = m.source !== 'owner_said' || isPastDate(m.validUntil ?? null, now) ? 0 : m.sourceBy === OWNER ? weight : weight / 2;
-        return { hit, score: best[i]! + prior * Math.log(1 / (i + 1)) + bonus };
+        return { hit, score: rankBest[i]! + prior * Math.log(1 / (i + 1)) + bonus, raw: rawBest[i]! };
       });
       ranked.sort((a, b) => b.score - a.score);
-      return { hits: ranked.map(({ hit }) => hit), best: many.online ? null : Math.max(...best), ran: true };
+      // `best` only over the facts recall returns (the first `keep`): a fact an extra phrasing reserved in the pool that
+      // then lost its place must not hide the weak-match note for the ones that are returned.
+      const best = Math.max(...ranked.slice(0, keep).map((r) => r.raw));
+      return { hits: ranked.map(({ hit }) => hit), best: many.online ? null : best, ran: true };
     } catch (e) {
       console.error(`reranker failed: ${e instanceof Error ? e.message : String(e)}`);
       return { hits, best: null, ran: false };

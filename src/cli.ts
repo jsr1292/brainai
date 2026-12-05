@@ -159,7 +159,7 @@ async function recallTest({ db, args = [], embedder: given, reranker, dbPath }: 
     const i = args.indexOf(name);
     if (i < 0) return undefined;
     const v = args[i + 1];
-    if (v === undefined || v.startsWith('--')) throw new Error(`Usage: cli recall-test [file] [--json <out>] [--against <earlier json>] [--limit <1-20>] [--no-alt] [--reembed]`);
+    if (v === undefined || v.startsWith('--')) throw new Error(`Usage: cli recall-test [file] [--json <out>] [--against <earlier json>] [--limit <1-20>] [--no-alt] [--reembed] [--alt-pool-weight <n>] [--alt-rerank-margin <n|inf>] [--alt-pool-reserve <n>]`);
     return v;
   };
   const jsonOut = flag('--json');
@@ -168,7 +168,23 @@ async function recallTest({ db, args = [], embedder: given, reranker, dbPath }: 
   const limitArg = flag('--limit');
   const limit = limitArg === undefined ? DEFAULT_LIMIT : Number(limitArg);
   if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error(`recall-test --limit must be a whole number from 1 to 20; got ${limitArg}`);
-  const file = args.find((a, i) => !a.startsWith('--') && !['--json', '--against', '--limit'].includes(args[i - 1] ?? ''));
+  // Step 2 B1: try other weights for the assistant's extra phrasings without changing the defaults.
+  const num = (name: string, fallback: number, allowInf: boolean): number => {
+    const v = flag(name);
+    if (v === undefined) return fallback;
+    const trimmed = v.trim();
+    const n = allowInf && trimmed.toLowerCase() === 'inf' ? Infinity : Number(trimmed);
+    if (trimmed === '' || !(n >= 0) || (!allowInf && !Number.isFinite(n))) {
+      throw new Error(`recall-test ${name} must be a number from 0${allowInf ? ' (or inf)' : ''}; got ${v}`);
+    }
+    return n;
+  };
+  const altPoolWeight = num('--alt-pool-weight', config.embedModel.altPoolWeight, false);
+  const altRerankMargin = num('--alt-rerank-margin', config.embedModel.altRerankMargin, true);
+  const reserveArg = flag('--alt-pool-reserve');
+  const altPoolReserve = reserveArg === undefined ? config.embedModel.altPoolReserve : Number(reserveArg);
+  if (!Number.isInteger(altPoolReserve) || altPoolReserve < 0) throw new Error(`recall-test --alt-pool-reserve must be a whole number from 0; got ${reserveArg}`);
+  const file = args.find((a, i) => !a.startsWith('--') && !['--json', '--against', '--limit', '--alt-pool-weight', '--alt-rerank-margin', '--alt-pool-reserve'].includes(args[i - 1] ?? ''));
   const cases = parseCases(readFileSync(file ?? join(config.dataDir, 'recall-test.json'), 'utf8'));
   const embedder = given ?? await createLocalEmbedder({ modelDir: config.modelDir, allowRemote: false, model: config.embedModel });
   // The questions are asked with the configured model. A brain made by another one is never switched behind the
@@ -188,6 +204,9 @@ async function recallTest({ db, args = [], embedder: given, reranker, dbPath }: 
     ownerSaidWeight: config.ownerSaidWeight ?? config.embedModel.ownerSaidWeight,
     closeFacts: config.embedModel.closeFacts,
     deletedMargin: config.embedModel.deletedMargin,
+    altPoolWeight,
+    altRerankMargin,
+    altPoolReserve,
     // What assistants get: the server's reranker setting.
     reranker: reranker ?? await startReranker(config),
   });

@@ -32,10 +32,11 @@ móvil y la web* en el Mac (solo mientras el Mac está encendido y despierto), o
 
 **Compruébalo tú mismo.**
 
-- **Encontrar las cosas:** en LoCoMo (1.536 preguntas sobre conversaciones largas), la parte correcta de la
-  conversación sale la primera en el 57% de las preguntas y entre los 8 primeros resultados en el 87%. Son cifras solo
-  de recuperación (ningún modelo escribe ni puntúa una respuesta), así que no se pueden comparar con las puntuaciones
-  de extremo a extremo que publican los productos de memoria: [docs/es/BENCHMARK.md](docs/es/BENCHMARK.md).
+- **Responder desde la memoria:** un modelo responde cada pregunta con lo que devuelve la búsqueda de BrainAI y otro
+  la califica, con los protocolos publicados. LongMemEval (500 preguntas): **79,8%** con gpt-4o, frente al 71,2% de
+  Zep, una memoria en grafo. LoCoMo (1.540 preguntas): **77,1%** con gpt-4o-mini, frente al 68,4% de Mem0 con su grafo
+  y el 66,0% de Zep. Los números de los demás salen de sus propios artículos; cómo se ejecutó, las cifras por tipo, lo
+  que no ayudó y cada respuesta están en [docs/es/BENCHMARK.md](docs/es/BENCHMARK.md).
 - **El ciclo completo con asistentes reales** (guardar, sustituir, olvidar y responder; 10 escenarios, 3 ejecuciones
   cada uno): Claude Code superó 9 de los 10 en todas las ejecuciones, y Codex 5 de 10. El principal problema abierto:
   un asistente aún puede mezclar su propia sugerencia en un dato marcado como tuyo. Todos los fallos están en

@@ -4,6 +4,17 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.11.1 (2026-12-05)
+
+Nothing to do when updating.
+
+- **Recall copes better with how assistants search.** Measured on two public benchmarks, assistants searching by themselves often shortened the question into keywords and added vague extra phrasings that pushed good results out.
+  - The `recall` tool now asks for the question as the owner asked it, in full, and to search again for any part of a list or multi-part question the results don't cover. In the benchmark runs the first search used the question as asked 82% of the time on LongMemEval (was 18%) and 96% on LoCoMo (was 6%).
+  - An assistant's extra phrasings (`alt_queries`) now count a quarter as much as the question when picking candidates, and a little less in the final ranking, so they can't push out what the question found. Each still brings its own top 3 facts to the reranker, so a question in one language still finds a fact saved in another. On the author's own brain's recall test: 141 → 143 of 168 questions found first, none lost.
+  - The "weak match" warning is now judged only on the facts recall returns.
+- **End-to-end benchmark.** New `npm run bench:lme-answer`, `bench:locomo-answer` and `bench:replay`: a model answers from what recall returns and another grades it, under LongMemEval's and Mem0's published protocols (needs an OpenRouter key; about $5 for all runs). BrainAI scores 79.8% on LongMemEval with gpt-4o (Zep reports 71.2%) and 77.1% on LoCoMo with gpt-4o-mini (Mem0 with graph 68.4%, Zep 66.0%). Write-up in docs/BENCHMARK.md, every answer in docs/benchmarks/.
+- **README:** the headline numbers and new screenshots, taken from the demo brain.
+
 ## 1.11.0 (2026-12-04)
 
 Nothing to do when updating.

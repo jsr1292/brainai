@@ -42,5 +42,8 @@ export function memoryCutOffs(cut: () => EmbeddingProfile, extra: { reranker?: R
     get closeFacts() { return cut().closeFacts; },
     get closeNudge() { return cut().closeNudge; },
     get deletedMargin() { return cut().deletedMargin; },
+    get altPoolWeight() { return cut().altPoolWeight; },
+    get altRerankMargin() { return cut().altRerankMargin; },
+    get altPoolReserve() { return cut().altPoolReserve; },
   };
 }

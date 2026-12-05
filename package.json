@@ -1,6 +1,6 @@
 {
   "name": "brainai",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "scripts": {
     "test": "node --import tsx --import ./src/testing/cleanGitEnv.ts --test --test-concurrency=1 \"src/**/*.test.ts\"",
     "test:model": "RUN_MODEL_TESTS=1 node --import tsx --test src/memory/embedder.model.test.ts",
@@ -14,7 +14,10 @@
     "demo:code": "node --import tsx src/scripts/seedDemo.ts --code",
     "model": "node --import tsx src/scripts/warmModel.ts",
     "bench:locomo": "node --import tsx src/scripts/benchLocomo.ts",
+    "bench:locomo-answer": "node --import tsx src/scripts/benchLocomoAnswer.ts",
     "bench:longmemeval": "node --import tsx src/scripts/benchLongMemEval.ts",
+    "bench:lme-answer": "node --import tsx src/scripts/benchLmeAnswer.ts",
+    "bench:replay": "node --import tsx src/scripts/benchReplaySearches.ts",
     "eval:lifecycle": "node --import tsx src/eval/lifecycle/run.ts"
   },
   "type": "module",

@@ -48,7 +48,7 @@ export function hybridSearch(
     vector: Float32Array; text: string; kind?: Kind; project?: string; projects?: string[]; limit: number; pool?: number; minSimilarity: number; confidentSimilarity: number; window?: number; touch?: boolean;
     /** How much a keyword rank counts against a by-meaning rank (the embedding model's profile); default 0.5. */
     keywordWeight?: number;
-    variants?: { vector: Float32Array; text: string }[];
+    variants?: { vector: Float32Array; text: string; weight?: number; reserve?: number }[];
     replaced?: 'hide' | 'include'; replacedLimit?: number; replacedCut?: 'follow' | 'joint-top';
     /** B10: the facts dated in the time the question asks about; `strict` searches only them (see timeLane). */
     time?: { ids: ReadonlySet<string>; strict: boolean };
@@ -65,18 +65,39 @@ export function hybridSearch(
   if (!meaning) q = { ...q, keywordWeight: 1 };
   const live = meaning ? stored : [];
   // The question and each other phrasing (B4) are ranked on their own, each with its own keywords and floor; their
-  // fused scores add up, and a fact is sure when any of them would call it sure.
-  const merged = merge([
-    rank(live, ftsQuery ? fts(ftsQuery) : [], q),
-    ...(q.variants ?? []).map((v) => {
+  // fused scores add up (weighted per variant, question = 1), and a fact is sure when any active phrasing calls it sure.
+  const questionRanking = rank(live, ftsQuery ? fts(ftsQuery) : [], q);
+  const variantParts = (q.variants ?? [])
+    .filter((v) => (v.weight ?? 1) > 0)
+    .map((v) => {
       const vq = toFtsQuery(v.text);
-      return rank(live, vq ? fts(vq) : [], { ...q, vector: v.vector });
-    }),
-  ]);
+      return {
+        ranking: rank(live, vq ? fts(vq) : [], { ...q, vector: v.vector }),
+        weight: v.weight ?? 1,
+        reserve: v.reserve ?? 0,
+      };
+    });
+  const merged = merge([{ ranking: questionRanking, weight: 1 }, ...variantParts]);
   const current = q.time && meaning ? timeLane(merged, live, q.time.ids, q.vector, Math.max(q.minSimilarity, q.window === undefined ? -Infinity : merged.best - q.window)) : merged;
   const top = current.ranked.slice(0, Math.max(q.pool ?? q.limit, q.limit));
+  const selected: [string, number][] = [...top];
+  // When reranking (`pool` set), each damped extra phrasing (weight < 1) keeps its top `reserve` facts in the pool
+  // even when the weighted merge ranks them below the cut, so cross-language / alt-only hits still reach the reranker.
+  if (q.pool !== undefined) {
+    const seen = new Set(selected.map(([id]) => id));
+    const scoreMap = new Map(current.ranked);
+    for (const part of variantParts) {
+      if (part.weight >= 1 || part.reserve <= 0) continue;
+      const keep = Math.min(Math.trunc(part.reserve), q.pool);
+      for (const [id] of part.ranking.ranked.slice(0, keep)) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        selected.push([id, scoreMap.get(id)!]); // merged holds every fact of every phrasing with weight > 0
+      }
+    }
+  }
   const results: SearchHit[] = [];
-  for (const [id, score] of top) {
+  for (const [id, score] of selected) {
     const memory = store.get(id);
     if (memory) results.push({ memory, score, sure: current.ftsIds.has(id) || (current.sims.get(id) ?? 0) >= q.confidentSimilarity });
   }
@@ -90,8 +111,9 @@ export function hybridSearch(
   const joint = rank(meaning ? embeddings : [], ftsQuery ? store.ftsSearch(ftsQuery, all, CANDIDATES) : [], q, current.best);
   const pool = q.replacedCut === 'joint-top' ? joint.ranked.slice(0, q.limit) : joint.ranked;
   const max = q.replacedLimit ?? DEFAULT_REPLACED;
+  const currentCount = results.length;
   for (const [id, score] of pool) {
-    if (results.length - top.length >= max) break;
+    if (results.length - currentCount >= max) break;
     if (!replacedIds.has(id)) continue;
     const memory = store.get(id);
     if (memory) results.push({ memory, score, sure: false, replaced: true });
@@ -138,18 +160,19 @@ function timeLane(r: Ranking, live: { id: string; embedding: Float32Array }[], i
   return { ...r, ranked: [...scores.entries()].sort((a, b) => b[1] - a[1]) };
 }
 
-/** Several rankings as one: scores added, keyword hits joined, each fact's best similarity; `best` is the first's. */
-function merge(parts: Ranking[]): Ranking {
-  if (parts.length === 1) return parts[0]!;
+/** Several rankings as one: scores added (each multiplied by its weight), keyword hits joined, each fact's best similarity; `best` is the first's. */
+function merge(parts: { ranking: Ranking; weight: number }[]): Ranking {
+  if (parts.length === 1) return parts[0]!.ranking;
   const scores = new Map<string, number>();
   const ftsIds = new Set<string>();
   const sims = new Map<string, number>();
-  for (const p of parts) {
-    for (const [id, score] of p.ranked) scores.set(id, (scores.get(id) ?? 0) + score);
+  for (const { ranking: p, weight } of parts) {
+    if (weight <= 0) continue;
+    for (const [id, score] of p.ranked) scores.set(id, (scores.get(id) ?? 0) + score * weight);
     for (const id of p.ftsIds) ftsIds.add(id);
     for (const [id, sim] of p.sims) sims.set(id, Math.max(sims.get(id) ?? -Infinity, sim));
   }
-  return { ranked: [...scores.entries()].sort((a, b) => b[1] - a[1]), ftsIds, sims, best: parts[0]!.best };
+  return { ranked: [...scores.entries()].sort((a, b) => b[1] - a[1]), ftsIds, sims, best: parts[0]!.ranking.best };
 }
 
 /**

@@ -9,17 +9,13 @@
  * the slow part. Prints a table; writes bench-results/longmemeval-<date>-<sample|full>[-norerank][-dated].json.
  * Retrieval only: not comparable to end-to-end, model-judged LongMemEval scores.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ownerSaidWeight } from '../config.js';
 import { profileFor } from '../memory/embeddingProfile.js';
-import { openDb } from '../db.js';
-import { createLocalEmbedder, type Embedder } from '../memory/embedder.js';
+import { createLocalEmbedder } from '../memory/embedder.js';
 import { createLocalReranker, RERANK_MODEL, WEAK_SCORE } from '../memory/reranker.js';
-import { benchQuestion, categoryOf, checkLmePinned, LME_CATEGORIES, LME_REVISION, LME_SHA256, LME_URL, parseLongMemEval, scoreLme, stratified, type LmeResult } from '../memory/longmemeval.js';
-import { MemoryService } from '../memory/service.js';
-import { MemoryStore } from '../memory/store.js';
+import { benchQuestion, cachedPassageEmbedder, categoryOf, createLmeBrain, LME_CATEGORIES, LME_REVISION, LME_SHA256, loadLongMemEval, scoreLme, selectLmeQuestions, type LmeResult } from '../memory/longmemeval.js';
 
 const arg = (name: string, fallback: string) => { const i = process.argv.indexOf(name); return i > 0 && process.argv[i + 1] ? process.argv[i + 1]! : fallback; };
 const cache = arg('--cache', 'bench-results/cache');
@@ -32,51 +28,12 @@ const sample = Math.max(0, Number(arg('--sample', '0')) || 0);
 const only = arg('--only', '').split(',').filter(Boolean);
 const dated = process.argv.includes('--dated');
 
-const file = join(cache, 'longmemeval_s_cleaned.json');
-if (!existsSync(file)) {
-  mkdirSync(cache, { recursive: true });
-  console.log(`Downloading LongMemEval_S (xiaowu0162/longmemeval-cleaned at ${LME_REVISION.slice(0, 7)}, MIT, 277 MB) ...`);
-  const res = await fetch(LME_URL);
-  if (!res.ok) throw new Error(`Could not download LongMemEval: HTTP ${res.status}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  checkLmePinned(bytes);
-  writeFileSync(file, bytes);
-}
-const raw = readFileSync(file);
-checkLmePinned(raw);
-let questions = parseLongMemEval(raw.toString('utf8'));
-if (only.length) questions = questions.filter((q) => only.includes(q.id));
-else if (sample) questions = stratified(questions, sample);
+const questions = selectLmeQuestions(await loadLongMemEval(cache), { only, sample });
 
 const profile = profileFor(process.env.EMBED_MODEL);
 const weight = ownerSaidWeight(process.env.OWNER_SAID_WEIGHT) ?? profile.ownerSaidWeight;
 const inner = await createLocalEmbedder({ modelDir: process.env.MODEL_DIR ?? './models', allowRemote: false, model: profile });
-// Passage embeddings kept on disk: records of a 16-byte text hash and the vector (float32), appended as made.
-const embFile = join(cache, `lme-embeddings-${profile.id}.bin`);
-const known = new Map<string, Float32Array>();
-let dim = 0, hits = 0, misses = 0;
-if (existsSync(embFile)) {
-  const buf = readFileSync(embFile);
-  dim = buf.readUInt32LE(0);
-  for (let o = 4; o + 16 + dim * 4 <= buf.length; o += 16 + dim * 4) {
-    known.set(buf.subarray(o, o + 16).toString('hex'), new Float32Array(buf.buffer.slice(buf.byteOffset + o + 16, buf.byteOffset + o + 16 + dim * 4)));
-  }
-}
-const embedder: Embedder = {
-  async embed(text, purpose) {
-    if (purpose !== 'passage') return inner.embed(text, purpose);
-    const key = createHash('sha256').update(text).digest().subarray(0, 16);
-    const hex = key.toString('hex');
-    const have = known.get(hex);
-    if (have) { hits++; return have; }
-    misses++;
-    const v = await inner.embed(text, purpose);
-    if (!existsSync(embFile)) { dim = v.length; const h = Buffer.alloc(4); h.writeUInt32LE(dim); writeFileSync(embFile, h); }
-    appendFileSync(embFile, Buffer.concat([key, Buffer.from(v.buffer, v.byteOffset, v.byteLength)]));
-    known.set(hex, v);
-    return v;
-  },
-};
+const { embedder, stats } = cachedPassageEmbedder(inner, join(cache, `lme-embeddings-${profile.id}.bin`));
 const reranker = rerank ? await createLocalReranker({ modelDir: process.env.MODEL_DIR ?? './models', allowRemote: false }) : undefined;
 
 const all: LmeResult[] = [];
@@ -84,15 +41,11 @@ let saved = 0, unsaved = 0;
 const started = Date.now();
 for (const [i, q] of questions.entries()) {
   let at: Date | null = null;
-  const store = new MemoryStore(openDb(':memory:'), () => at ?? new Date());
-  const service = new MemoryService(store, embedder, {
-    duplicateThreshold: profile.duplicate, minRecallSimilarity: profile.minRecall,
-    recallConfidentSimilarity: profile.confident, recallWindow: profile.window, reranker,
-    ownerSaidWeight: weight, keywordWeight: profile.keywordWeight, rerankPrior: profile.rerankPrior, closeFacts: profile.closeFacts,
-  });
+  const { service } = createLmeBrain({ embedder, profile, ownerSaidWeight: weight, reranker, now: () => at ?? new Date() });
   const r = await benchQuestion(q, service, { limit, weakBelow: WEAK_SCORE, dated: dated ? (d) => { at = d; } : undefined });
   all.push(r);
   saved += r.facts; unsaved += r.unsaved;
+  const { hits, misses } = stats();
   if ((i + 1) % 10 === 0 || i + 1 === questions.length) console.log(`${i + 1}/${questions.length} questions, ${((Date.now() - started) / 1000).toFixed(0)} s, ${hits} cached / ${misses} new embeddings`);
 }
 const seconds = (Date.now() - started) / 1000;

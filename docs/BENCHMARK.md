@@ -10,6 +10,115 @@ conversations run to about 600 turns each, over many weeks, with questions about
 > forgotten in normal use. That is measured end to end, with real assistants and the real save and approval paths, in
 > [LIFECYCLE-EVAL.md](LIFECYCLE-EVAL.md).
 
+## Answer accuracy, end to end
+
+The rest of this page measures retrieval only: whether the right facts come back. Memory products publish a different
+number: a model answers each question from what the memory returns, and another model grades the answer. This section
+measures BrainAI that way, under the published protocols, so the numbers can be put next to Zep's and Mem0's.
+
+| Test | Answer model | **BrainAI** | Zep (graph) | Mem0 + graph | Mem0 | Whole history in the prompt |
+|---|---|---:|---:|---:|---:|---:|
+| LongMemEval_S, 500 questions | gpt-4o | **79.8%** | 71.2% | | | 60.2% |
+| LongMemEval_S, 500 questions | gpt-4o-mini | **78.4%** | 63.8% | | | 55.4% |
+| LoCoMo, 1,540 questions | gpt-4o-mini | **77.1%** | 66.0% | 68.4% | 66.9% | 72.9% |
+
+The other systems' numbers are copied from their own papers: LongMemEval from Zep's
+([arXiv 2501.13956](https://arxiv.org/abs/2501.13956), Tables 2 and 3), LoCoMo from Mem0's
+([arXiv 2504.19413](https://arxiv.org/abs/2504.19413), Tables 1 and 2). I did not run Zep or Mem0 myself.
+
+### How it was run
+
+- **What BrainAI gives the model** is exactly what an assistant gets from the `recall` tool: one search with the
+  question, up to 12 facts within about 8,000 characters, chosen by the server's own code (`selectAssistantRecall`).
+  Nothing is tuned per benchmark. BrainAI 1.11.0, EmbeddingGemma-300m (4-bit) and the mMiniLM reranker (int8), all
+  local; each conversation turn is saved as a fact on its own date.
+- **LongMemEval:** the official answer prompt (facts plus chain of thought) and the official grader prompts, all five,
+  from the LongMemEval repository at commit 9e0b455; grader `gpt-4o-2024-08-06`, as the authors used. Answer models
+  `gpt-4o-2024-11-20` (the version Zep reports) and `gpt-4o-mini-2024-07-18`. Scores use the official grouping (the 30
+  abstention questions count inside their question types).
+- **LoCoMo:** the answer and grader prompts of Mem0's paper (mem0 repository, tag v1.0.0), `gpt-4o-mini-2024-07-18`
+  for both, LoCoMo's own answers, the 446 adversarial questions left out as in the paper. Not Mem0's later grader,
+  which accepts an answer when one item of a list or a date within 14 days is right.
+- **Models through OpenRouter**, temperature 0. Zero answer or grading errors in every run. Cost: LongMemEval $4.08
+  (gpt-4o) and $0.76 (gpt-4o-mini), LoCoMo $0.35.
+
+### Per question type
+
+LongMemEval with gpt-4o, BrainAI against Zep's published numbers (official grouping):
+
+| Type | Questions | BrainAI | Zep |
+|---|---:|---:|---:|
+| Single session, user | 70 | 95.7% | 92.9% |
+| Single session, assistant | 56 | 100% | 80.4% |
+| Single session, preference | 30 | 66.7% | 56.7% |
+| Multi-session | 133 | 63.2% | 57.9% |
+| Knowledge update | 78 | 87.2% | 83.3% |
+| Temporal reasoning | 133 | 78.2% | 62.4% |
+
+The 30 abstention questions (the thing asked about was never said): 63% answered "I don't know" correctly with
+gpt-4o, 73% with gpt-4o-mini.
+
+LoCoMo, BrainAI only: single-hop 84.1%, temporal 74.5%, multi-hop 69.1%, open-domain 47.9%. I don't put these beside
+the paper's per-type numbers: the papers name LoCoMo's numbered categories differently, and I have not confirmed which
+of Mem0's columns is which.
+
+### What to keep in mind
+
+- **One run each.** The papers report means of several runs (Mem0's: 10). With 500 and 1,540 questions, one run moves
+  by about one to two points; the gaps above are 8 to 15 points.
+- **Retrieval is mine, grading is theirs.** The prompts and graders are the published ones, but I wrote the code that
+  formats BrainAI's facts into them. The formatting is recorded in each result file.
+- **113 of LongMemEval's turns were not saved** (of about 433,000 facts), refused by BrainAI's save checks: the same in
+  every run here.
+- **Open-domain on LoCoMo is weak (48%)**: those questions need reasoning beyond what was said, and BrainAI only
+  retrieves.
+
+### What didn't help
+
+- **More facts per search.** Giving the model 20 facts instead of 12 scored the same on LoCoMo (77.3% against 77.1%).
+- **Letting the model search by itself**, up to 3 times (agent mode, not a published protocol). It helped on LoCoMo
+  (79.9%) but hurt on LongMemEval (75.0% against 78.4%). Replaying the model's own searches showed why: it shortened
+  the question into keywords ("week-long trip with family") and added vague extra phrasings that pushed good results
+  out. With the question as asked, the right part of the conversation was among the results for 88.0% of LongMemEval
+  questions; with the model's own searches, 84.8%.
+
+That led to two changes in 1.11.1. Extra phrasings now count a quarter as much as the question when picking
+candidates, so they can't push out what the question found, and each still brings its own top 3 facts to the
+reranker, so a question in one language still finds a fact saved in another. And the tool now asks assistants for the
+question as the owner asked it. In the same agent-mode runs:
+
+| | Before | After |
+|---|---:|---:|
+| First search uses the question as asked, LongMemEval | 18% | 82% |
+| First search uses the question as asked, LoCoMo | 6% | 96% |
+| Right part of the conversation found, LongMemEval (replay) | 84.8% | 87.8% |
+| Answers right, LongMemEval | 75.0% | 75.8% |
+| Answers right, LoCoMo | 79.9% | 79.7% |
+
+Search got better; the answer scores stayed within the run-to-run spread. The single-search numbers at the top don't
+change: they send no extra phrasings. (The "after" answer runs were made before the top-3 reserve was added; replaying
+their searches with it gives the same or slightly better retrieval.)
+
+### Per-question results
+
+[docs/benchmarks/](benchmarks/) has one JSONL file per run: each question's id, type, BrainAI's answer, the grader's
+reply and the grade. The LongMemEval files also have the question and the expected answer (MIT-licensed). The LoCoMo
+files leave out the question and answer text, because LoCoMo is CC BY-NC; ids match `locomo10.json`. A few
+LongMemEval rows have their text left out by the repository's privacy check (see that folder's README).
+
+### Running it
+
+```bash
+# once: an OpenRouter API key in ~/.config/brainai/openrouter-key (or OPENROUTER_KEY_FILE); the search models (npm run model)
+npm run bench:lme-answer -- --answer-model gpt-4o --max-dollars 6    # LongMemEval: about 5 hours the first time (embeddings), then minutes
+npm run bench:lme-answer -- --answer-model gpt-4o-mini --max-dollars 2
+npm run bench:locomo-answer -- --max-dollars 1                         # LoCoMo, about 25 minutes
+npm run bench:locomo-answer -- --mode agent                            # the model searches by itself (up to 3 times)
+npm run bench:replay -- --from bench-results/<agent run>.json          # replay an agent run's searches, free
+```
+
+Each run stops at `--max-dollars`; answers are cached in `bench-results/cache/`, so a repeat costs nothing.
+
 ## What is measured
 
 **Retrieval only.** Every turn of a conversation is saved as one fact in a fresh, empty brain ("Caroline on 8 May,

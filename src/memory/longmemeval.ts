@@ -5,7 +5,14 @@
  * Wu et al., MIT) is downloaded at run time by src/scripts/benchLongMemEval.ts and never kept in the repository.
  */
 import { createHash } from 'node:crypto';
-import { MemoryError, type MemoryService } from './service.js';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { openDb } from '../db.js';
+import type { Embedder } from './embedder.js';
+import type { EmbeddingProfile } from './embeddingProfile.js';
+import type { Reranker } from './reranker.js';
+import { MemoryError, MemoryService } from './service.js';
+import { MemoryStore } from './store.js';
 
 /** The one version of the data this benchmark scores: its revision in the Hugging Face dataset and its SHA-256. */
 export const LME_REVISION = '98d7416c24c778c2fee6e6f3006e7a073259d48f';
@@ -19,7 +26,7 @@ export function checkLmePinned(bytes: Uint8Array, expected = LME_SHA256): void {
 
 export interface LmeTurn { role: string; content: string; hasAnswer: boolean }
 export interface LmeQuestion {
-  id: string; type: string; question: string; questionDate: string;
+  id: string; type: string; question: string; questionDate: string; answer: string;
   answerSessions: string[]; sessionIds: string[]; dates: string[]; sessions: LmeTurn[][];
 }
 /** Hits as fractions; 8 is recall's default number of results and 20 its most. */
@@ -44,6 +51,7 @@ export function parseLongMemEval(json: string): LmeQuestion[] {
   }
   return data.map((q: any): LmeQuestion => ({
     id: String(q.question_id), type: String(q.question_type), question: String(q.question), questionDate: String(q.question_date ?? ''),
+    answer: q.answer === undefined || q.answer === null ? '' : String(q.answer),
     answerSessions: (q.answer_session_ids ?? []).map(String), sessionIds: q.haystack_session_ids.map(String), dates: q.haystack_dates.map(String),
     sessions: q.haystack_sessions.map((s: any[]) => s.map((t) => ({ role: String(t.role), content: String(t.content), hasAnswer: t.has_answer === true }))),
   }));
@@ -135,15 +143,89 @@ export function stratified(qs: LmeQuestion[], n: number): LmeQuestion[] {
   return out;
 }
 
-/**
- * One question in a fresh brain: every turn of its history saved as a fact (by the owner, so no duplicate checks hold
- * it), then the question asked through recall with `limit` results and the server's weak-match cut-off `weakBelow`.
- * `dated`: the brain's clock is set to each session's time while saving and to the question's date while asking.
- */
-export async function benchQuestion(q: LmeQuestion, service: MemoryService, opts: {
-  limit?: number; weakBelow: number; dated?: (d: Date | null) => void; project?: string;
-}): Promise<LmeResult & { unsaved: number }> {
-  const limit = opts.limit ?? 20;
+/** Filters LongMemEval questions by --only ids or --sample n per category; returns all 500 when neither is set. */
+export function selectLmeQuestions(questions: LmeQuestion[], opts: { only?: string[]; sample?: number }): LmeQuestion[] {
+  if (opts.only && opts.only.length > 0) return questions.filter((q) => opts.only!.includes(q.id));
+  if (opts.sample && opts.sample > 0) return stratified(questions, opts.sample);
+  return questions;
+}
+
+/** Downloads (once) and verifies the pinned LongMemEval_S dataset into `cacheDir`, returning parsed questions. */
+export async function loadLongMemEval(cacheDir: string, fetchImpl: typeof globalThis.fetch = globalThis.fetch): Promise<LmeQuestion[]> {
+  const file = join(cacheDir, 'longmemeval_s_cleaned.json');
+  if (!existsSync(file)) {
+    mkdirSync(cacheDir, { recursive: true });
+    console.log(`Downloading LongMemEval_S (xiaowu0162/longmemeval-cleaned at ${LME_REVISION.slice(0, 7)}, MIT, 277 MB) ...`);
+    const res = await fetchImpl(LME_URL);
+    if (!res.ok) throw new Error(`Could not download LongMemEval: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    checkLmePinned(bytes);
+    writeFileSync(file, bytes);
+  }
+  const raw = readFileSync(file);
+  checkLmePinned(raw);
+  return parseLongMemEval(raw.toString('utf8'));
+}
+
+/** On-disk cache of passage embeddings: 4-byte uint32 dimension header followed by (16-byte SHA-256 prefix, float32 vector) records. */
+export function cachedPassageEmbedder(inner: Embedder, embFile: string): { embedder: Embedder; stats: () => { hits: number; misses: number } } {
+  const known = new Map<string, Float32Array>();
+  let dim = 0;
+  let hits = 0;
+  let misses = 0;
+  let headerWritten = existsSync(embFile);
+  if (headerWritten) {
+    const buf = readFileSync(embFile);
+    dim = buf.readUInt32LE(0);
+    for (let o = 4; o + 16 + dim * 4 <= buf.length; o += 16 + dim * 4) {
+      known.set(buf.subarray(o, o + 16).toString('hex'), new Float32Array(buf.buffer.slice(buf.byteOffset + o + 16, buf.byteOffset + o + 16 + dim * 4)));
+    }
+  }
+  const embedder: Embedder = {
+    async embed(text, purpose) {
+      if (purpose !== 'passage') return inner.embed(text, purpose);
+      const key = createHash('sha256').update(text).digest().subarray(0, 16);
+      const hex = key.toString('hex');
+      const have = known.get(hex);
+      if (have) { hits++; return have; }
+      misses++;
+      const v = await inner.embed(text, purpose);
+      if (!headerWritten) {
+        headerWritten = true;
+        mkdirSync(dirname(embFile), { recursive: true });
+        dim = v.length;
+        const h = Buffer.alloc(4);
+        h.writeUInt32LE(dim);
+        writeFileSync(embFile, h);
+      }
+      if (!known.has(hex)) {
+        appendFileSync(embFile, Buffer.concat([key, Buffer.from(v.buffer, v.byteOffset, v.byteLength)]));
+        known.set(hex, v);
+      }
+      return v;
+    },
+  };
+  return { embedder, stats: () => ({ hits, misses }) };
+}
+
+/** Creates a fresh in-memory brain configured with the server's recall settings for a LongMemEval question. */
+export function createLmeBrain(opts: {
+  embedder: Embedder; profile: EmbeddingProfile; ownerSaidWeight: number; reranker?: Reranker; now?: () => Date;
+}): { store: MemoryStore; service: MemoryService } {
+  const store = new MemoryStore(openDb(':memory:'), opts.now ?? (() => new Date()));
+  const service = new MemoryService(store, opts.embedder, {
+    duplicateThreshold: opts.profile.duplicate, minRecallSimilarity: opts.profile.minRecall,
+    recallConfidentSimilarity: opts.profile.confident, recallWindow: opts.profile.window, reranker: opts.reranker,
+    ownerSaidWeight: opts.ownerSaidWeight, keywordWeight: opts.profile.keywordWeight, rerankPrior: opts.profile.rerankPrior,
+    closeFacts: opts.profile.closeFacts, altPoolWeight: opts.profile.altPoolWeight, altRerankMargin: opts.profile.altRerankMargin, altPoolReserve: opts.profile.altPoolReserve,
+  });
+  return { store, service };
+}
+
+/** Saves every turn of a LongMemEval question's history into `service` (owner-saved, skipping duplicate checks). */
+export async function saveLmeQuestion(q: LmeQuestion, service: MemoryService, opts: {
+  dated?: (d: Date | null) => void; project?: string;
+} = {}): Promise<{ byId: Map<string, LmeFact>; unsaved: number }> {
   const project = opts.project ?? 'lme';
   const byId = new Map<string, LmeFact>();
   let unsaved = 0;
@@ -157,6 +239,20 @@ export async function benchQuestion(q: LmeQuestion, service: MemoryService, opts
       unsaved++;
     }
   }
+  return { byId, unsaved };
+}
+
+/**
+ * One question in a fresh brain: every turn of its history saved as a fact (by the owner, so no duplicate checks hold
+ * it), then the question asked through recall with `limit` results and the server's weak-match cut-off `weakBelow`.
+ * `dated`: the brain's clock is set to each session's time while saving and to the question's date while asking.
+ */
+export async function benchQuestion(q: LmeQuestion, service: MemoryService, opts: {
+  limit?: number; weakBelow: number; dated?: (d: Date | null) => void; project?: string;
+}): Promise<LmeResult & { unsaved: number }> {
+  const limit = opts.limit ?? 20;
+  const project = opts.project ?? 'lme';
+  const { byId, unsaved } = await saveLmeQuestion(q, service, { dated: opts.dated, project });
   if (opts.dated) opts.dated(lmeDate(q.questionDate));
   let best: number | null = null;
   const hits = await service.recall({ query: q.question, project, limit, touch: false, readTime: true, report: (r) => { best = r.bestScore; } });

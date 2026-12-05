@@ -10,6 +10,121 @@ conversaciones llegan a unos 600 turnos cada una, a lo largo de muchas semanas, 
 > olviden las cosas correctas. Eso se mide de principio a fin, con asistentes reales y con los caminos reales de guardado y aprobación, en
 > [LIFECYCLE-EVAL.md](LIFECYCLE-EVAL.md).
 
+## Respuestas correctas, de principio a fin
+
+El resto de esta página mide solo la recuperación: si vuelven los hechos correctos. Los productos de memoria publican
+otro número: un modelo responde cada pregunta con lo que devuelve la memoria y otro modelo califica la respuesta. Esta
+sección mide BrainAI así, con los protocolos publicados, para poder poner sus números junto a los de Zep y Mem0.
+
+| Prueba | Modelo que responde | **BrainAI** | Zep (grafo) | Mem0 + grafo | Mem0 | Todo el historial en el prompt |
+|---|---|---:|---:|---:|---:|---:|
+| LongMemEval_S, 500 preguntas | gpt-4o | **79,8 %** | 71,2 % | | | 60,2 % |
+| LongMemEval_S, 500 preguntas | gpt-4o-mini | **78,4 %** | 63,8 % | | | 55,4 % |
+| LoCoMo, 1.540 preguntas | gpt-4o-mini | **77,1 %** | 66,0 % | 68,4 % | 66,9 % | 72,9 % |
+
+Los números de los otros sistemas están copiados de sus propios artículos: LongMemEval del de Zep
+([arXiv 2501.13956](https://arxiv.org/abs/2501.13956), tablas 2 y 3), LoCoMo del de Mem0
+([arXiv 2504.19413](https://arxiv.org/abs/2504.19413), tablas 1 y 2). No ejecuté Zep ni Mem0 yo mismo.
+
+### Cómo se ejecutó
+
+- **Lo que BrainAI da al modelo** es exactamente lo que recibe un asistente de la herramienta `recall`: una búsqueda
+  con la pregunta, hasta 12 hechos en unos 8.000 caracteres, elegidos por el propio código del servidor
+  (`selectAssistantRecall`). Nada se ajusta para cada prueba. BrainAI 1.11.0, EmbeddingGemma-300m (4 bits) y el
+  reordenador mMiniLM (int8), todo local; cada turno de la conversación se guarda como un hecho con su propia fecha.
+- **LongMemEval:** el prompt oficial de respuesta (hechos más razonamiento paso a paso) y los prompts oficiales de
+  calificación, los cinco, del repositorio de LongMemEval en el commit 9e0b455; calificador `gpt-4o-2024-08-06`, como
+  usaron los autores. Modelos que responden: `gpt-4o-2024-11-20` (la versión que publica Zep) y
+  `gpt-4o-mini-2024-07-18`. Las puntuaciones usan la agrupación oficial (las 30 preguntas de abstención cuentan dentro
+  de su tipo de pregunta).
+- **LoCoMo:** los prompts de respuesta y de calificación del artículo de Mem0 (repositorio mem0, etiqueta v1.0.0),
+  `gpt-4o-mini-2024-07-18` para ambos, las respuestas originales de LoCoMo, sin las 446 preguntas adversarias, como en
+  el artículo. No el calificador posterior de Mem0, que da por buena una respuesta si acierta un elemento de una lista
+  o una fecha a menos de 14 días.
+- **Modelos a través de OpenRouter**, temperatura 0. Cero errores de respuesta o de calificación en todas las
+  ejecuciones. Coste: LongMemEval 4,08 $ (gpt-4o) y 0,76 $ (gpt-4o-mini), LoCoMo 0,35 $.
+
+### Por tipo de pregunta
+
+LongMemEval con gpt-4o, BrainAI frente a los números publicados de Zep (agrupación oficial):
+
+| Tipo | Preguntas | BrainAI | Zep |
+|---|---:|---:|---:|
+| Una sesión, usuario | 70 | 95,7 % | 92,9 % |
+| Una sesión, asistente | 56 | 100 % | 80,4 % |
+| Una sesión, preferencia | 30 | 66,7 % | 56,7 % |
+| Varias sesiones | 133 | 63,2 % | 57,9 % |
+| Actualización de datos | 78 | 87,2 % | 83,3 % |
+| Razonamiento temporal | 133 | 78,2 % | 62,4 % |
+
+Las 30 preguntas de abstención (lo que se pregunta nunca se dijo): el 63 % respondió correctamente «no lo sé» con
+gpt-4o, el 73 % con gpt-4o-mini.
+
+LoCoMo, solo BrainAI: un salto 84,1 %, temporal 74,5 %, varios saltos 69,1 %, dominio abierto 47,9 %. No los pongo
+junto a los números por tipo del artículo: los artículos nombran de forma distinta las categorías numeradas de LoCoMo,
+y no he confirmado qué columna de Mem0 es cuál.
+
+### Qué tener en cuenta
+
+- **Una ejecución de cada una.** Los artículos publican medias de varias ejecuciones (Mem0: 10). Con 500 y 1.540
+  preguntas, una ejecución varía uno o dos puntos; las diferencias de arriba son de 8 a 15 puntos.
+- **La recuperación es mía, la calificación es suya.** Los prompts y los calificadores son los publicados, pero el
+  código que da formato a los hechos de BrainAI dentro de ellos lo escribí yo. El formato queda registrado en cada
+  archivo de resultados.
+- **113 turnos de LongMemEval no se guardaron** (de unos 433.000 hechos), rechazados por las comprobaciones de guardado
+  de BrainAI: los mismos en todas las ejecuciones.
+- **El dominio abierto de LoCoMo es flojo (48 %)**: esas preguntas piden razonar más allá de lo que se dijo, y BrainAI
+  solo recupera.
+
+### Qué no ayudó
+
+- **Más hechos por búsqueda.** Dar al modelo 20 hechos en vez de 12 puntuó igual en LoCoMo (77,3 % frente a 77,1 %).
+- **Dejar que el modelo busque por su cuenta**, hasta 3 veces (modo agente, no es un protocolo publicado). Ayudó en
+  LoCoMo (79,9 %) pero empeoró LongMemEval (75,0 % frente a 78,4 %). Repetir las búsquedas del propio modelo mostró el
+  porqué: acortaba la pregunta a palabras clave («week-long trip with family») y añadía formulaciones extra vagas que
+  desplazaban los buenos resultados. Con la pregunta tal cual, la parte correcta de la conversación estaba entre los
+  resultados en el 88,0 % de las preguntas de LongMemEval; con las búsquedas del modelo, en el 84,8 %.
+
+Eso llevó a dos cambios en la 1.11.1. Las formulaciones extra cuentan ahora una cuarta parte que la pregunta al elegir
+candidatos, así que no pueden desplazar lo que encontró la pregunta, y cada una sigue llevando sus 3 mejores hechos al
+reordenador, para que una pregunta en un idioma siga encontrando un hecho guardado en otro. Y la herramienta pide ahora
+a los asistentes la pregunta tal como la hizo el dueño. En las mismas ejecuciones en modo agente:
+
+| | Antes | Después |
+|---|---:|---:|
+| La primera búsqueda usa la pregunta tal cual, LongMemEval | 18 % | 82 % |
+| La primera búsqueda usa la pregunta tal cual, LoCoMo | 6 % | 96 % |
+| Parte correcta de la conversación encontrada, LongMemEval (repetición) | 84,8 % | 87,8 % |
+| Respuestas correctas, LongMemEval | 75,0 % | 75,8 % |
+| Respuestas correctas, LoCoMo | 79,9 % | 79,7 % |
+
+La búsqueda mejoró; las respuestas correctas se quedaron dentro de la variación entre ejecuciones. Los números de una
+sola búsqueda de arriba no cambian: no envían formulaciones extra. (Las ejecuciones de «después» se hicieron antes de
+añadir la reserva de 3 hechos; repetir sus búsquedas con ella da la misma recuperación o un poco mejor.)
+
+### Resultados por pregunta
+
+[docs/benchmarks/](../benchmarks/) tiene un archivo JSONL por ejecución: el id de cada pregunta, su tipo, la respuesta
+de BrainAI, la respuesta del calificador y la nota. Los archivos de LongMemEval incluyen también la pregunta y la
+respuesta esperada (licencia MIT). Los de LoCoMo no llevan el texto de preguntas ni respuestas, porque LoCoMo es
+CC BY-NC; los ids coinciden con `locomo10.json`. Algunas
+filas de LongMemEval no llevan su texto por la comprobación de privacidad del repositorio (lo explica el README de esa
+carpeta).
+
+### Cómo ejecutarlo
+
+```bash
+# una vez: una clave de API de OpenRouter en ~/.config/brainai/openrouter-key (u OPENROUTER_KEY_FILE); los modelos de búsqueda (npm run model)
+npm run bench:lme-answer -- --answer-model gpt-4o --max-dollars 6    # LongMemEval: unas 5 horas la primera vez (embeddings), luego minutos
+npm run bench:lme-answer -- --answer-model gpt-4o-mini --max-dollars 2
+npm run bench:locomo-answer -- --max-dollars 1                         # LoCoMo, unos 25 minutos
+npm run bench:locomo-answer -- --mode agent                            # el modelo busca por su cuenta (hasta 3 veces)
+npm run bench:replay -- --from bench-results/<ejecución en modo agente>.json   # repite las búsquedas, gratis
+```
+
+Cada ejecución se detiene en `--max-dollars`; las respuestas se guardan en `bench-results/cache/`, así que repetirla no
+cuesta nada.
+
 ## Qué se mide
 
 **Solo la recuperación.** Cada turno de una conversación se guarda como un dato en una memoria nueva y vacía ("Caroline on 8 May,

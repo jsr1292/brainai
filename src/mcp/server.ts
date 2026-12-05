@@ -61,7 +61,41 @@ const projectInfoJson = (p: Project, quiet: boolean) => ({
 /** B9: a fact's search words, in a briefing only (never in recall): an assistant sees which facts still lack them. */
 /** B9: recall's answer to an assistant when it gives no limit: up to 12 facts within about 1,500 words, never fewer than 5. */
 export const MCP_RECALL_DEFAULT = 12;
-const RECALL_BUDGET = { budget: 8000, min: 5 };
+export const RECALL_BUDGET = { budget: 8000, min: 5 };
+export const RECALL_TOOL_DESCRIPTION = 'Searches the shared memory and returns the best matching facts, most relevant first, and matching page sections when kind is left out. For a named project, call project_brief first. since and until prefer a period (see their descriptions). '
+  + 'For a question about several things (a list, "all…", "how many…"), search again for any part the results don\'t cover.';
+// Step 2 B2 (2026-12-05): models shortened questions to keywords ("week-long trip with family"); the search replay
+// found evidence for 88.0% of LongMemEval questions as asked, 82.8% as the model rewrote them.
+export const RECALL_QUERY_DESCRIPTION = 'The question as the owner asked it, in full: keep its names, dates and details instead of shortening it to keywords.';
+export const RECALL_ALT_QUERIES_DESCRIPTION = 'Up to 2 other phrasings searched together with query (extra ones are ignored). Usually send one: '
+  + 'one sentence written as the stored fact would read if it exists, a guess written without looking anything up '
+  + '(for "what database does casa use?": "casa stores its data in SQLite"). Add an English version, with the project\'s real name instead of a nickname, '
+  + 'when the question is in another language or uses a nickname. These phrasings only steer the search: they are never saved or shown.';
+
+/**
+ * B9: recall's result selection — an explicit limit keeps every row returned; without one, non-replaced facts stop at
+ * RECALL_BUDGET (never fewer than min), with any replaced facts appended after. Shared by the MCP recall tool and the
+ * end-to-end answer benchmarks so they cannot drift.
+ */
+export function selectRecallResults<T extends { memory: { content: string; sourceNote?: string | null }; replaced?: boolean }>(
+  found: T[],
+  limit?: number,
+): T[] {
+  if (limit !== undefined) return found;
+  return [
+    ...packByBudget(found.filter((r) => !r.replaced), (r) => r.memory.content.length + (r.memory.sourceNote?.length ?? 0), RECALL_BUDGET),
+    ...found.filter((r) => r.replaced),
+  ];
+}
+
+/** Runs service.recall with MCP_RECALL_DEFAULT when limit is omitted, then applies selectRecallResults. */
+export async function selectAssistantRecall(
+  service: MemoryService,
+  q: Parameters<MemoryService['recall']>[0],
+): ReturnType<MemoryService['recall']> {
+  const found = await service.recall({ ...q, limit: q.limit ?? MCP_RECALL_DEFAULT });
+  return selectRecallResults(found, q.limit);
+}
 /** B10: the since/until fields of recall. */
 const timeArg = z.string().optional().describe('Optional date (YYYY-MM-DD) when the question is about a time ("last week", "in October"): facts saved or dated in that period are preferred. When fewer than 3 facts match inside it, the search widens to the nearest facts overall and says so. Page sections are not filtered by date. Leave out otherwise; recall also reads common time words itself.');
 const FELL_BACK = 'Fewer than 3 facts in that range matched, so these are the nearest overall (some may be outside it).';
@@ -504,9 +538,9 @@ export function buildMcpServer(
   server.registerTool('recall', {
     title: 'Recall memories',
     annotations: { readOnlyHint: true, openWorldHint: false },
-    description: 'Searches the shared memory and returns the best matching facts, most relevant first, and matching page sections when kind is left out. For a named project, call project_brief first. since and until prefer a period (see their descriptions).',
+    description: RECALL_TOOL_DESCRIPTION,
     inputSchema: {
-      query: z.string().optional(),
+      query: z.string().optional().describe(RECALL_QUERY_DESCRIPTION),
       ids: z.array(z.string()).max(10).optional().describe('Read these facts in full by id (up to 10), for example ones a brief showed as excerpts. With ids, the other arguments are ignored.'),
       kind: kind.optional(),
       project: z.string().optional(),
@@ -516,10 +550,7 @@ export function buildMcpServer(
       until: timeArg,
       // Measured on LoCoMo with EmbeddingGemma (research 2026-11-10): a blind one-sentence guess took found first from
       // 57.0% to 60.2% and the top 8 from 86.6% to 88.9%, at one more reranker pass a search.
-      alt_queries: z.array(z.string()).max(20).optional().describe('Up to 2 other phrasings searched together with query (extra ones are ignored). Usually send one: '
-        + 'one sentence written as the stored fact would read if it exists, a guess written without looking anything up '
-        + '(for "what database does casa use?": "casa stores its data in SQLite"). Add an English version, with the project\'s real name instead of a nickname, '
-        + 'when the question is in another language or uses a nickname. These phrasings only steer the search: they are never saved or shown.'),
+      alt_queries: z.array(z.string()).max(20).optional().describe(RECALL_ALT_QUERIES_DESCRIPTION),
     },
   }, guard('recall', async (a: { query?: string; ids?: string[]; kind?: string; project?: string; limit?: number; include_replaced?: boolean; alt_queries?: string[]; since?: string; until?: string }) => {
     // Direct read by id: skips search, embedding, page sections and nudges; unknown, deleted or unreadable ids all land in not_found.
@@ -568,11 +599,9 @@ export function buildMcpServer(
     const vector = await opts.pages.embedQuery(query);
     let best: number | null = null;
     let time: { timeRange?: { from: string; to: string; source: 'question' | 'given' }; fellBack?: boolean } = {};
-    const found = await service.recall({ query, kind: a.kind as never, project, projects: readable, limit: a.limit ?? MCP_RECALL_DEFAULT, vector, replaced: a.include_replaced ? 'include' : 'hide', alt: a.alt_queries, range: given, readTime: true,
-      report: (r) => { best = r.bestScore; time = { timeRange: r.timeRange, fellBack: r.fellBack }; } });
     // An explicit limit is a plain count; the default stops at the size budget. Replaced facts don't count toward it.
-    const results = a.limit !== undefined ? found
-      : [...packByBudget(found.filter((r) => !r.replaced), (r) => r.memory.content.length + (r.memory.sourceNote?.length ?? 0), RECALL_BUDGET), ...found.filter((r) => r.replaced)];
+    const results = await selectAssistantRecall(service, { query, kind: a.kind as never, project, projects: readable, limit: a.limit, vector, replaced: a.include_replaced ? 'include' : 'hide', alt: a.alt_queries, range: given, readTime: true,
+      report: (r) => { best = r.bestScore; time = { timeRange: r.timeRange, fellBack: r.fellBack }; } });
     // B6: no answer is hidden on the reranker's score (real and unrelated questions overlap); a low one is only said.
     const weak = results.length > 0 && best !== null && best < WEAK_SCORE;
     const mark = disagreeMarks();

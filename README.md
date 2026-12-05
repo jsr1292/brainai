@@ -32,10 +32,11 @@ Mac is on and awake), or BrainAI on a server.
 
 **Check it yourself.**
 
-- **Finding things:** on LoCoMo (1,536 questions about long conversations), the right part of the conversation comes
-  first for 57% of questions and is in the top 8 results for 87%. These are retrieval-only numbers (no model writes or
-  grades an answer), so they can't be compared with the end-to-end scores memory products publish:
-  [docs/BENCHMARK.md](docs/BENCHMARK.md).
+- **Answering from memory:** a model answers each question from what BrainAI's search returns, and another grades it,
+  under the published protocols. LongMemEval (500 questions): **79.8%** with gpt-4o, against 71.2% for Zep, a graph
+  memory. LoCoMo (1,540 questions): **77.1%** with gpt-4o-mini, against 68.4% for Mem0 with its graph and 66.0% for Zep.
+  The others' numbers come from their own papers; how it was run, per-type scores, what didn't help and every answer
+  are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 - **The whole loop with real assistants** (saving, replacing, forgetting and answering; 10 scenarios, 3 runs each):
   Claude Code passed 9 of the 10 in every run, Codex 5 of 10. The main open problem: an assistant can still mix its own
   suggestion into a fact marked as yours. Every failure is in [docs/LIFECYCLE-EVAL.md](docs/LIFECYCLE-EVAL.md).

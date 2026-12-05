@@ -125,3 +125,46 @@ test('recall-test refuses a brain made by another search model unless --reembed,
   after.close();
   assert.equal(await main(['recall-test', questions, '--reembed'], { embedder: gemma, reranker: none }), 0, 'on a copy, --reembed switches it first');
 });
+
+test('recall-test accepts alt-pool-weight, alt-rerank-margin (including inf), alt-pool-reserve; rejects inf for weight/reserve', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'recall-test-'));
+  const saved = { DATA_DIR: process.env.DATA_DIR, PUBLIC_URL: process.env.PUBLIC_URL, EMBED_MODEL: process.env.EMBED_MODEL };
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.DATA_DIR = dir;
+  process.env.PUBLIC_URL = 'http://localhost:3000';
+  process.env.EMBED_MODEL = 'e5';
+  const embedder = createFakeEmbedder();
+  const db = openDb(join(dir, 'memory.db'));
+  const service = new MemoryService(new MemoryStore(db, () => new Date()), embedder, { duplicateThreshold: 0.99, minRecallSimilarity: 0.2, recallConfidentSimilarity: 0.2 });
+  const r = await service.remember({ kind: 'decision', content: 'garden shed roof paint', project: 'garden' }, { type: 'owner' }) as any;
+  db.close();
+  const questions = join(dir, 'q.json');
+  writeFileSync(questions, JSON.stringify([{ q: 'garden shed roof paint', expect: [r.memory.id], alt: ['paint shed'] }]));
+  const none = { async score(_q: string, texts: string[]) { return texts.map(() => 0); } };
+  const errors: string[] = [];
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', (m: unknown) => { errors.push(String(m)); });
+
+  assert.equal(
+    await main(['recall-test', questions, '--alt-pool-weight', '0.25', '--alt-rerank-margin', 'inf', '--alt-pool-reserve', '3'], { embedder, reranker: none }),
+    0,
+  );
+
+  // inf is rejected for --alt-pool-weight (only valid for --alt-rerank-margin)
+  errors.length = 0;
+  assert.notEqual(await main(['recall-test', questions, '--alt-pool-weight', 'inf'], { embedder, reranker: none }), 0);
+  assert.match(errors.join('\n'), /--alt-pool-weight/);
+
+  // inf is rejected for --alt-pool-reserve
+  errors.length = 0;
+  assert.notEqual(await main(['recall-test', questions, '--alt-pool-reserve', 'inf'], { embedder, reranker: none }), 0);
+  assert.match(errors.join('\n'), /--alt-pool-reserve/);
+
+  // Usage string shows <n|inf> for margin only, not weight
+  errors.length = 0;
+  assert.notEqual(await main(['recall-test', questions, '--alt-pool-weight'], { embedder, reranker: none }), 0);
+  assert.match(errors.join('\n'), /--alt-pool-weight <n>.*--alt-rerank-margin <n\|inf>.*--alt-pool-reserve <n>/);
+});

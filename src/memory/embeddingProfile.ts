@@ -44,6 +44,12 @@ export interface EmbeddingProfile {
   /** Added to the local reranker's score of an owner_said fact (half when an assistant set the source). The largest
    *  bonus on src/eval/sourceRank.ts at which no better-matching fact lost its place, with no losses at 1.5x either. */
   ownerSaidWeight: number;
+  /** Weight of each assistant-supplied extra phrasing's scores in hybridSearch merge (question and nickname phrasings stay 1). */
+  altPoolWeight: number;
+  /** Margin subtracted from each assistant-supplied extra phrasing's local reranker score (question and nickname phrasings stay 0). */
+  altRerankMargin: number;
+  /** When reranking, how many top facts each damped extra phrasing (weight < 1) keeps in the rerank pool even below the weighted cut. */
+  altPoolReserve: number;
 }
 
 /**
@@ -75,6 +81,7 @@ export const E5_PROFILE: EmbeddingProfile = {
   keywordWeight: 0.5, rerankPrior: 0,
   // 2026-11-25: 18 of 20 owner statements first (9 at 0), no losses up to 1.2; one from 1.6.
   ownerSaidWeight: 0.8,
+  altPoolWeight: 1, altRerankMargin: 0, altPoolReserve: 0,
 };
 
 /**
@@ -112,6 +119,14 @@ export const GEMMA_PROFILE: EmbeddingProfile = {
   keywordWeight: 0, rerankPrior: 1,
   // 2026-11-25: 19 of 20 owner statements first (12 at 0), no losses up to 2.4; losses from 3.2.
   ownerSaidWeight: 1.6,
+  // 2026-12-05 (step 2 B1): an assistant's extra phrasings count a quarter in the candidate pool and 1 logit less in the
+  // reranker, so vague ones can't push out what the question found. Search replay of gpt-4o-mini's own searches:
+  // question + its phrasings 86.0 → 87.8% (LongMemEval) and 87.3 → 88.2% (LoCoMo) with evidence found; the owner's
+  // recall test (168 questions, 32 with phrasings) 141 → 143 first, no losses. Each phrasing also keeps its own top 3
+  // facts in the reranker's pool, so one in another language (an English fact for a Spanish question) isn't crowded
+  // out on a big brain: replay unchanged or slightly better (LoCoMo question + phrasings all-evidence 74.8 → 75.0%),
+  // owner's recall test identical.
+  altPoolWeight: 0.25, altRerankMargin: 1, altPoolReserve: 3,
 };
 
 const PROFILES: Record<EmbedModelId, EmbeddingProfile> = { e5: E5_PROFILE, gemma: GEMMA_PROFILE };

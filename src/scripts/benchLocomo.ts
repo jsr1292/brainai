@@ -9,14 +9,14 @@
  * such file lists the questions gained and lost within 1 and within 8.
  * Retrieval only: not comparable to end-to-end, model-judged LoCoMo scores.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ownerSaidWeight } from '../config.js';
 import { profileFor } from '../memory/embeddingProfile.js';
 import { openDb } from '../db.js';
 import { createLocalEmbedder } from '../memory/embedder.js';
 import { createLocalReranker, RERANK_MODEL } from '../memory/reranker.js';
-import { applyAudit, benchConversation, CATEGORY_NAMES, checkPinned, LOCOMO_AUDIT_COMMIT, LOCOMO_AUDIT_SHA256, LOCOMO_AUDIT_URL, LOCOMO_COMMIT, LOCOMO_SHA256, LOCOMO_URL, parseLocomo, scoreRecall, type Score } from '../memory/locomo.js';
+import { applyAudit, benchConversation, CATEGORY_NAMES, loadPinnedLocomoFile, LOCOMO_AUDIT_COMMIT, LOCOMO_AUDIT_SHA256, LOCOMO_AUDIT_URL, LOCOMO_COMMIT, LOCOMO_SHA256, LOCOMO_URL, parseLocomo, scoreRecall, type Score } from '../memory/locomo.js';
 import { comparePaired } from '../memory/recallTest.js';
 import { MemoryService } from '../memory/service.js';
 import { MemoryStore } from '../memory/store.js';
@@ -37,26 +37,9 @@ const pack = Math.max(0, Math.min(1000, Number(arg('--pack', '0')) || 0));
 /** --dated (B10): each turn saved on its session's day, the questions asked the day after the last session. */
 const dated = process.argv.includes('--dated');
 
-/** The cached copy of a pinned download, fetched once and checked every time. */
-async function pinned(name: string, url: string, sha256: string, what: string): Promise<Buffer> {
-  const file = join(cache, name);
-  if (!existsSync(file)) {
-    mkdirSync(cache, { recursive: true });
-    console.log(`Downloading ${what} ...`);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Could not download ${what}: HTTP ${res.status}`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    checkPinned(bytes, sha256);
-    writeFileSync(file, bytes);
-  }
-  const bytes = readFileSync(file);
-  checkPinned(bytes, sha256);
-  return bytes;
-}
-
-const conversations = parseLocomo((await pinned('locomo10.json', LOCOMO_URL, LOCOMO_SHA256, `LoCoMo (snap-research/locomo at ${LOCOMO_COMMIT.slice(0, 7)}, CC BY-NC 4.0)`)).toString('utf8'));
+const conversations = parseLocomo((await loadPinnedLocomoFile(cache, 'locomo10.json', LOCOMO_URL, LOCOMO_SHA256, `LoCoMo (snap-research/locomo at ${LOCOMO_COMMIT.slice(0, 7)}, CC BY-NC 4.0)`)).toString('utf8'));
 const audit = evidence === 'audited'
-  ? applyAudit(conversations, (await pinned('locomo-audit-errors.json', LOCOMO_AUDIT_URL, LOCOMO_AUDIT_SHA256, `the LoCoMo audit (dial481/locomo-audit at ${LOCOMO_AUDIT_COMMIT.slice(0, 7)}, CC BY-NC 4.0)`)).toString('utf8'))
+  ? applyAudit(conversations, (await loadPinnedLocomoFile(cache, 'locomo-audit-errors.json', LOCOMO_AUDIT_URL, LOCOMO_AUDIT_SHA256, `the LoCoMo audit (dial481/locomo-audit at ${LOCOMO_AUDIT_COMMIT.slice(0, 7)}, CC BY-NC 4.0)`)).toString('utf8'))
   : null;
 
 // EMBED_MODEL picks the model and every cut-off tuned for it, as the server does.
@@ -75,6 +58,7 @@ for (const c of conversations) {
     duplicateThreshold: profile.duplicate, minRecallSimilarity: profile.minRecall,
     recallConfidentSimilarity: profile.confident, recallWindow: profile.window, reranker,
     ownerSaidWeight: weight, keywordWeight: profile.keywordWeight, rerankPrior: profile.rerankPrior, closeFacts: profile.closeFacts,
+    altPoolWeight: profile.altPoolWeight, altRerankMargin: profile.altRerankMargin, altPoolReserve: profile.altPoolReserve,
   });
   const r = await benchConversation(c, service, { limit, pack, dated: dated ? (d) => { at = d; } : undefined });
   all.push(...r.results);

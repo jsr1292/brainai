@@ -33,6 +33,9 @@ npm run model        # downloads the local search models into ./models (about 27
 | Los asistentes reales guardan, recuperan, sustituyen y olvidan datos correctamente, fallos incluidos | [docs/es/LIFECYCLE-EVAL.md](LIFECYCLE-EVAL.md) | `MODEL_DIR=./models npm run eval:lifecycle` | unos 45 min, unos 6 $ | `claude` y `codex`, con sesión iniciada |
 | Recuperación en LongMemEval: se encuentra la conversación correcta | [docs/es/BENCHMARK.md](BENCHMARK.md) | `npm run bench:longmemeval -- --sample 20` | unas 2 horas la primera vez (140 preguntas), de 1 a 2 min después | los modelos, una descarga |
 | Recuperación en LoCoMo | [docs/es/BENCHMARK.md](BENCHMARK.md) | `npm run bench:locomo` | unos 3 min | los modelos, una descarga |
+| Respuestas desde la memoria en LongMemEval: 79,8 % (gpt-4o) y 78,4 % (gpt-4o-mini) | [docs/es/BENCHMARK.md](BENCHMARK.md) | `npm run bench:lme-answer -- --answer-model gpt-4o --max-dollars 6` | unas 5 horas la primera vez (500 preguntas), luego unos 10 min | los modelos, una descarga, una clave de OpenRouter; unos 4 $ (gpt-4o) o 1 $ (gpt-4o-mini) |
+| Respuestas desde la memoria en LoCoMo: 77,1 % (gpt-4o-mini) | [docs/es/BENCHMARK.md](BENCHMARK.md) | `npm run bench:locomo-answer -- --max-dollars 1` | unos 25 min | los modelos, una descarga, una clave de OpenRouter; unos 0,35 $ |
+| Repetir las búsquedas de un asistente (paso 2) | [docs/es/BENCHMARK.md](BENCHMARK.md) | `npm run bench:replay -- --from bench-results/<ejecución en modo agente>.json` | de 30 a 60 min | una ejecución en modo agente de la línea anterior (`--mode agent`) |
 
 Los resultados van a `bench-results/` (ignorada por git) salvo que un comando diga otra cosa.
 
