@@ -202,6 +202,7 @@ for (const k of KINDS) {
             if (held) { try { r = await service.update(id, inp.input(k), claude, HOLD); } catch { return null; } }
             if (ch.actor) await applyBy(service, id, ch.actor, ch.input(k));
             if (!held) r = await service.update(id, inp.input(k), claude);
+            if (!held && r.status === 'mixed_source') return 'mixed_source' as const;
             return fullShow(await (async () => {
               if (r.status === 'suggested') return service.approveSuggestion(r.suggestion.id);
               assert.equal(r.status, 'updated');
@@ -210,7 +211,13 @@ for (const k of KINDS) {
           };
           const heldRun = await run(true);
           if (heldRun === null) return;
-          assert.deepEqual(heldRun, await run(false));
+          const directRun = await run(false);
+          if (directRun === 'mixed_source') {
+            // Direct save refuses mixed owner_said on the spot; a paused save stays held and approves as inferred.
+            assert.equal((heldRun as any).source, 'inferred');
+            return;
+          }
+          assert.deepEqual(heldRun, directRun);
         });
       }
     }

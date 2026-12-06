@@ -107,7 +107,7 @@ test('Q6 held rewrite of its own owner_said with nothing given shows the change 
 
 test('heldOutcome: an add that lands on an existing roadmap is judged against it, a plain add against nothing', async () => {
   const { service } = setup();
-  const plain = await service.remember(dec('Harbor backups go to Backblaze B2. I suggest restic.', { source: 'owner_said', sourceNote: 'backups go to B2' }) as never, ai) as any;
+  const plain = await service.remember({ ...dec('Harbor backups go to Backblaze B2. I suggest restic.', { source: 'owner_said', sourceNote: 'backups go to B2' }), ...HOLD } as never, ai) as any;
   assert.equal(service.heldOutcome(plain.suggestion).source, 'inferred');
   assert.deepEqual(metaOf(service.heldOutcome(service.pendingSuggestions()[0]!)).source, 'inferred');
   assert.notEqual(NO_META, null);

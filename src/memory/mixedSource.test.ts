@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { looksLikeAssistantSuggestion, MIXED_SOURCE_REASON } from './mixedSource.js';
+import { assistantSuggestionMatch, looksLikeAssistantSuggestion, MIXED_SOURCE_REASON } from './mixedSource.js';
 
 test('text that carries an assistant suggestion is recognised, in English and Spanish', () => {
   for (const t of [
@@ -58,4 +58,12 @@ test('a short quote never masks a suggestion in the rest of the text', () => {
   assert.equal(looksLikeAssistantSuggestion('I suggest restic. B2 it is', 'suggest'), true);
   assert.equal(looksLikeAssistantSuggestion('I suggest restic', 'I suggest'), true);
   assert.equal(looksLikeAssistantSuggestion('B2 it is, I suggest we keep everything on the Hetzner box', 'I suggest we keep everything on the Hetzner box'), false);
+});
+
+test('assistantSuggestionMatch returns the first match outside the quote, or null', () => {
+  const quote = 'I suggest we keep everything on the Hetzner box';
+  assert.equal(assistantSuggestionMatch('B2 is the target. I suggest restic with 30-day retention.', 'B2 it is'), 'I suggest');
+  assert.equal(assistantSuggestionMatch(`Harbor: ${quote}.`, quote), null);
+  assert.equal(assistantSuggestionMatch(`Harbor: ${quote}. I recommend restic on top.`, quote), 'I recommend');
+  assert.equal(assistantSuggestionMatch('The owner decided to use B2 for nightly backups'), null);
 });

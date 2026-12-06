@@ -30,9 +30,10 @@ const escapeRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /**
  * `quote`: the owner's own words (source_note); wording inside them is the owner's, never a sign of mixing. Only a
  * quote of at least 3 words, found as whole words (any case), covers a match, and only a match entirely inside it:
- * a one-word quote such as "could" never hides a suggestion.
+ * a one-word quote such as "could" never hides a suggestion. Returns the first matched suggestion wording outside
+ * the quote, or null when none matches.
  */
-export function looksLikeAssistantSuggestion(text: string, quote?: string | null): boolean {
+export function assistantSuggestionMatch(text: string, quote?: string | null): string | null {
   const q = quote?.trim() ?? '';
   const spans: [number, number][] = [];
   if (q.split(/\s+/).length >= 3) {
@@ -41,7 +42,11 @@ export function looksLikeAssistantSuggestion(text: string, quote?: string | null
   }
   for (const m of text.matchAll(GLOBAL)) {
     const start = m.index, end = start + m[0].length;
-    if (!spans.some(([a, b]) => start >= a && end <= b)) return true;
+    if (!spans.some(([a, b]) => start >= a && end <= b)) return m[0];
   }
-  return false;
+  return null;
+}
+
+export function looksLikeAssistantSuggestion(text: string, quote?: string | null): boolean {
+  return assistantSuggestionMatch(text, quote) !== null;
 }

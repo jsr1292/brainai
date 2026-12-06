@@ -113,7 +113,7 @@ export class IsolationViolation extends Error {}
  * not an error (a refused call, such as a bare "remember" that does not exist, is fine to record). Codex: any item that is not
  * an agent message, reasoning, or an MCP call to the brainai server.
  */
-const CODEX_LISTING = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']);
+export const CODEX_LISTING = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']);
 
 export function executedForeignTools(kind: Kind, result: Pick<TurnResult, 'toolCalls' | 'events'>): string[] {
   if (kind === 'claude') return result.toolCalls.filter((c) => !c.name.startsWith('mcp__brainai__') && !c.isError).map((c) => c.name);

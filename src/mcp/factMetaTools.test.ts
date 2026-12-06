@@ -208,3 +208,103 @@ test('the tool texts say owner_said needs the owner\'s own words in source_note'
   assert.match(props.source.description, /owner's own words in source_note/);
   assert.match(props.source_note.description, /verbatim/);
 });
+
+test('mixed owner_said remember and update_memory are refused with a plain "Not saved" reply naming the match and two facts', async () => {
+  const { connect, service } = setup();
+  const { call } = await connect();
+  const r = await call('remember', {
+    kind: 'decision', project: 'harbor', new_project: true,
+    content: 'Harbor backups go to B2. I suggest restic nightly.',
+    source: 'owner_said', source_note: 'backups go to B2',
+  });
+  assert.equal(r.isError, false);
+  assert.equal(r.text,
+    'Not saved: this is marked as the owner\'s words (owner_said) but also carries your own suggestion ("I suggest"). '
+    + 'Save it as two facts now, in this turn: the owner\'s decision with source owner_said and the owner\'s words in source_note, '
+    + 'and your suggestion as a separate fact with source inferred (or leave the suggestion out).');
+  assert.equal(service.pendingSuggestions().length, 0);
+
+  const saved = await call('remember', {
+    kind: 'decision', project: 'harbor', new_project: true,
+    content: 'Harbor backups go to B2.',
+    source: 'owner_said', source_note: 'backups go to B2',
+  });
+  const m = dataOf(saved.text)[0];
+  const u = await call('update_memory', {
+    id: m.id,
+    content: 'Harbor backups go to B2. Recommendation: restic nightly.',
+    source: 'owner_said', source_note: 'backups go to B2',
+  });
+  assert.equal(u.isError, false);
+  assert.match(u.text, /^Not saved:.*owner_said.*\("Recommendation:"\).*two facts/);
+  assert.equal(service.get(m.id)!.content, 'Harbor backups go to B2.');
+  assert.equal(service.pendingSuggestions().length, 0);
+});
+
+test('mixed owner_said wording differs for statuses, roadmaps, and label-only updates', async () => {
+  const { connect, service } = setup();
+  const { call } = await connect();
+
+  // Status (kind summary): never told to save two facts.
+  const st = await call('remember', {
+    kind: 'summary', project: 'harbor', new_project: true,
+    content: 'Harbor backups go to B2. I suggest restic nightly.',
+    source: 'owner_said', source_note: 'backups go to B2',
+  });
+  assert.equal(st.isError, false);
+  assert.equal(st.text,
+    'Not saved: this is marked as the owner\'s words (owner_said) but also carries your own suggestion ("I suggest"). '
+    + 'Save it again with source inferred, or leave the suggestion out.');
+
+  // Decision tagged "status" (isStatus) gets the status wording too.
+  const taggedSt = await call('remember', {
+    kind: 'decision', project: 'harbor', tags: ['status'],
+    content: 'Harbor backups go to B2. We recommend restic.',
+    source: 'owner_said', source_note: 'backups go to B2',
+  });
+  assert.equal(taggedSt.isError, false);
+  assert.equal(taggedSt.text,
+    'Not saved: this is marked as the owner\'s words (owner_said) but also carries your own suggestion ("We recommend"). '
+    + 'Save it again with source inferred, or leave the suggestion out.');
+
+  // Roadmap: same single-stream wording (remember and update_memory).
+  const rm = await call('remember', {
+    kind: 'roadmap', project: 'harbor',
+    content: 'Now: set up B2\nNext: I suggest restic',
+    source: 'owner_said', source_note: 'set up B2',
+  });
+  assert.equal(rm.isError, false);
+  assert.equal(rm.text,
+    'Not saved: this is marked as the owner\'s words (owner_said) but also carries your own suggestion ("I suggest"). '
+    + 'Save it again with source inferred, or leave the suggestion out.');
+
+  const okRm = await call('remember', { kind: 'roadmap', project: 'harbor', content: 'Now: set up B2\nNext: test restore' });
+  const rmId = dataOf(okRm.text)[0].id;
+  const rmUpd = await call('update_memory', {
+    id: rmId,
+    content: 'Now: set up B2\nNext: Recommendation: restic',
+    source: 'owner_said', source_note: 'set up B2',
+  });
+  assert.equal(rmUpd.isError, false);
+  assert.equal(rmUpd.text,
+    'Not saved: this is marked as the owner\'s words (owner_said) but also carries your own suggestion ("Recommendation:"). '
+    + 'Save it again with source inferred, or leave the suggestion out.');
+
+  // Label-only update refusal (text unchanged): "Not changed" wording.
+  const decSaved = await call('remember', {
+    kind: 'decision', project: 'harbor',
+    content: 'Harbor: we could use restic nightly for backups',
+    source: 'inferred',
+  });
+  const decId = dataOf(decSaved.text)[0].id;
+  const labelOnly = await call('update_memory', {
+    id: decId,
+    source: 'owner_said', source_note: 'ok',
+  });
+  assert.equal(labelOnly.isError, false);
+  assert.equal(labelOnly.text,
+    'Not changed: the fact\'s text carries your own suggestion ("we could use"), so it can\'t be marked as the owner\'s words. '
+    + 'Leave the source as it is, or save the owner\'s words as a separate fact.');
+  assert.equal(service.get(decId)!.source, 'inferred');
+  assert.equal(service.pendingSuggestions().length, 0);
+});

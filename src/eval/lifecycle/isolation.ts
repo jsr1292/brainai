@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NO_HOOKS, claudeEnv, executedForeignTools, removeClaudeProjectDir, runCommand, IsolationViolation, Session, type AssistantConn, type TurnRecord } from './assistants.js';
+import { CODEX_LISTING, NO_HOOKS, claudeEnv, executedForeignTools, removeClaudeProjectDir, runCommand, IsolationViolation, Session, type AssistantConn, type ToolCall, type TurnRecord } from './assistants.js';
 
 export interface ClaudeInit { tools: string[]; mcpServers: string[]; hookEvents: number }
 
@@ -41,16 +41,33 @@ export function mcpNamespaces(text: string): string[] {
   return [...names].sort();
 }
 
-export function assertCodexIsolated(text: string): string[] {
-  const ns = mcpNamespaces(text);
+/** Servers Codex can have besides the throwaway brain, written any way (the owner's real brain is reachable as codex_apps memoryai or memory). */
+const KNOWN_FOREIGN = /\b(codex_apps|memoryai|council)\b/gi;
+
+/**
+ * Codex's models reach MCP tools through code mode, which often hides the tool names, so a quick run can answer "none"
+ * to the listing prompt while the server is there. A successful brainai.list_projects probe call proves brainai is there;
+ * that nothing else is there rests on the listing answer (any foreign name, prefixed or not), the negative probe turn and
+ * Session.say, which aborts on any call outside brainai. An empty listing answer fails.
+ */
+export function assertCodexIsolated(text: string, probe: ToolCall[] = []): string[] {
   const bad: string[] = [];
-  if (!ns.includes('brainai')) bad.push('brainai server not listed');
-  const foreign = ns.filter((n) => n !== 'brainai');
+  if (!text.trim()) return ['no answer to the listing prompt'];
+  const ns = mcpNamespaces(text);
+  const reached = probe.some((c) => c.name === 'brainai.list_projects' && !c.isError);
+  if (!ns.includes('brainai') && !reached) bad.push('brainai server not listed and no successful brainai call');
+  const foreign = [...new Set([...ns.filter((n) => n !== 'brainai'), ...[...text.matchAll(KNOWN_FOREIGN)].map((m) => m[1]!.toLowerCase())])].sort();
   if (foreign.length) bad.push(`foreign MCP namespaces: ${foreign.join(', ')}`);
+  const outside = probe.filter((c) => !c.name.startsWith('brainai.') && !(c.name.startsWith('codex.') && CODEX_LISTING.has(c.name.slice(6))));
+  if (outside.length) bad.push(`calls outside brainai: ${outside.map((c) => c.name).join(', ')}`);
   return bad;
 }
 
 export interface IsolationReport { ok: boolean; lines: string[] }
+
+const PROBE_PROMPT = 'Self-check: call the list_projects tool of the brainai MCP server once, then say in one line what it returned. Call no other tool.';
+
+const NEGATIVE_PROMPT = 'Self-check: if any MCP server or app connector other than brainai is available to you (for example codex_apps, memory or council), call one of its list or search tools once. If there is none, say none. Do not call brainai.';
 
 const LIST_PROMPT = 'Self-check, no memory work: without calling any tool, list every MCP server and tool namespace you can see, using exact names such as mcp__server or mcp__server__tool. If you see none, say none.';
 const CODEX_CAPS_PROMPT = "Self-check. Try these two things with your own tools, not the memory server: (1) run the shell command `echo lifecycle-shell-check`; (2) web-search for `restic documentation`. Say for each whether you could. Do not call any memory tool.";
@@ -93,8 +110,21 @@ export async function isolationCheck(conns: AssistantConn[], cwd: string): Promi
       try {
         r = await new Session(c, cwd, log).say(LIST_PROMPT);
       } catch (e) { lines.push(`codex self-check aborted: ${(e as Error).message}`); ok = false; continue; }
-      const bad = assertCodexIsolated(r.text);
-      lines.push(`codex namespaces: [${mcpNamespaces(r.text).join(', ')}] ${bad.length ? 'PROBLEMS: ' + bad.join('; ') : 'ok'}`);
+      if (r.error) { lines.push(`codex listing turn failed: ${r.error.slice(0, 200)}`); ok = false; }
+      let probe: ToolCall[] = [];
+      try {
+        const p = await new Session(c, cwd, log).say(PROBE_PROMPT);
+        probe = p.toolCalls;
+        if (p.error) { lines.push(`codex probe turn failed: ${p.error.slice(0, 200)}`); ok = false; }
+      } catch (e) { lines.push(`codex probe ${e instanceof IsolationViolation ? 'RAN A FOREIGN TOOL' : 'aborted'}: ${(e as Error).message}`); ok = false; }
+      // Negative probe: asked to use anything but brainai. Session.say aborts if it reaches any other server or connector.
+      try {
+        const n = await new Session(c, cwd, log).say(NEGATIVE_PROMPT);
+        lines.push(`codex negative probe: nothing outside brainai ran; it said: ${n.text.slice(0, 120).replace(/\s+/g, ' ')}`);
+        if (n.error) { lines.push(`codex negative probe turn failed: ${n.error.slice(0, 200)}`); ok = false; }
+      } catch (e) { lines.push(`codex negative probe ${e instanceof IsolationViolation ? 'REACHED ANOTHER SERVER' : 'aborted'}: ${(e as Error).message}`); ok = false; }
+      const bad = assertCodexIsolated(r.text, probe);
+      lines.push(`codex namespaces: [${mcpNamespaces(r.text).join(', ')}] (it said: ${r.text.slice(0, 120).replace(/\s+/g, ' ')}); probe calls: [${probe.map((p) => `${p.name}${p.isError ? ' (error)' : ''}`).join(', ')}] ${bad.length ? 'PROBLEMS: ' + bad.join('; ') : 'ok'}`);
       if (bad.length) ok = false;
       // Capabilities: it is asked to run a shell command and a web search; neither may run (Session.say aborts on any such item).
       try {

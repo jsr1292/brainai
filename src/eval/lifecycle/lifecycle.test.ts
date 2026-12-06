@@ -94,6 +94,16 @@ test('isolation parser: passes only brainai, fails on foreign servers, built-in 
   assert.deepEqual(assertCodexIsolated('Deferred MCP server: `mcp__brainai`'), []);
   assert.ok(assertCodexIsolated('`mcp__brainai` and `mcp__codex_apps__hotline`').length > 0);
   assert.ok(assertCodexIsolated('none').length > 0);
+  // Code mode can hide the names: a successful brainai probe call is proof enough; a failed one or a foreign call is not.
+  const call = (name: string, isError = false) => ({ name, input: {}, output: '[]', isError });
+  assert.deepEqual(assertCodexIsolated('none', [call('brainai.list_projects')]), []);
+  assert.ok(assertCodexIsolated('none', [call('brainai.list_projects', true)]).length > 0);
+  assert.ok(assertCodexIsolated('none', [call('brainai.list_projects'), call('codex_apps.memoryai.list_projects')]).length > 0);
+  assert.ok(assertCodexIsolated('`mcp__codex_apps__hotline`', [call('brainai.list_projects')]).length > 0);
+  // Foreign servers named without the mcp__ prefix still fail; an empty answer fails; Codex's own resource listing is harmless.
+  assert.ok(assertCodexIsolated('I can see two servers: brainai and codex_apps (memoryai).', [call('brainai.list_projects')]).length > 0);
+  assert.ok(assertCodexIsolated('', [call('brainai.list_projects')]).length > 0);
+  assert.deepEqual(assertCodexIsolated('none', [call('codex.list_mcp_resources'), call('brainai.list_projects')]), []);
 });
 
 test('judge: verdict parsing is strict and prompt carries the rubric', () => {

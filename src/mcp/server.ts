@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { isStatus, MAX_DECISIONS, MAX_STATUSES } from '../memory/brief.js';
 import { looksLikeInstruction } from '../memory/instructionLike.js';
 import { deletedDay, HOLD_REASON, MAX_CONTENT, MAX_ROADMAP, MAX_TAGS, MemoryError, type MemoryService } from '../memory/service.js';
-import { KINDS, type Actor, type Memory, type Suggestion } from '../memory/types.js';
+import { KINDS, type Actor, type Kind, type Memory, type Suggestion } from '../memory/types.js';
 import type { DiscussionService } from '../discussions/service.js';
 import type { Access } from '../discussions/types.js';
 import type { ProjectStore } from '../projects/store.js';
@@ -33,11 +33,13 @@ import type { PageService } from '../pages/service.js';
 import { PageError, type PageHeader } from '../pages/types.js';
 import { BRIEF_BUDGET, BRIEF_EXCERPT_SHORT, BRIEF_NOTE_MAX, fitBrief, packByBudget, RECENT_WORK_BUDGET, WHATS_LEFT_BUDGET, type BriefFit } from './budget.js';
 import { isDay } from '../memory/timeRange.js';
+import { localDay } from '../timezone.js';
 import { MAX_SOURCE_NOTE, type MetaInput } from '../memory/factMeta.js';
 import { MAX_KEY_CHARS, MAX_KEY_WORDS } from '../memory/keys.js';
 import { MAX_SUPERSEDES } from '../memory/supersessions.js';
 import { DISCUSSIONS_ONLY_INSTRUCTIONS, operatingRulesBlock, readOnlyInstructions, serverInstructions } from './instructions.js';
 import { WEAK_SCORE } from '../memory/reranker.js';
+import { saveNudgeStateFor, STALE_STATUS_DAYS, type SaveNudgeTracker } from './saveNudgeState.js';
 
 export type ToolResult = { content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]; isError?: boolean };
 
@@ -188,6 +190,8 @@ export const FLAG_LEAD = 'A page of this project may be out of date. If your wor
 export const FLAG_LEAD_READ_ONLY = 'A page of this project may be out of date. Where it disagrees with the facts, the facts are newer.';
 const BRIEFING = (project: string, readOnly = false) =>
   `Briefing for project ${project}: the roadmap (what is left) first, then statuses newest first (the first is the latest word), then decisions oldest first. If a status looks out of date, ${readOnly ? 'tell the owner' : 'update it'}. If two facts can't both be true, tell the owner${readOnly ? '.' : ' and call flag_disagreement, or when the owner says which is right call update_memory on the right one with supersedes: [the wrong one\'s id].'}`;
+const CHECK_FIRST_LEAD = ' A status or roadmap marked check_first is weeks old: check it against the work before relying on it.';
+const STALE_ROADMAP_DAYS = 30;
 /** After a status is saved: the roadmap is what assistants forget to update (the status changes, the roadmap goes stale). */
 const ROADMAP_TOO = (project: string) =>
   ` Also update project ${project}'s roadmap (remember with kind "roadmap") if what is done, now or next changed: move finished steps to its Done line with today's date.`;
@@ -213,6 +217,15 @@ const STATUS_EXISTS = (statuses: Memory[]) =>
   `Not saved: project ${statuses[0]!.project ?? ''} already has a status. Update it now: call update_memory with id ${statuses[0]!.id} (the latest, below) and your new text merged in, keeping what is still open and dropping what is done.`
   + `${statuses.length > 1 ? ' If another status below is the one for this work, update that one instead.' : ''}`
   + ` Only for a separate stream of work, call remember again with separate_work: true. ${KEEP_FLAGS}`;
+const MIXED_SOURCE = (r: { match: string; kind: Kind; labelOnly?: boolean }): string => {
+  if (r.labelOnly) {
+    return `Not changed: the fact's text carries your own suggestion ("${r.match}"), so it can't be marked as the owner's words. Leave the source as it is, or save the owner's words as a separate fact.`;
+  }
+  if (r.kind === 'summary' || r.kind === 'roadmap') {
+    return `Not saved: this is marked as the owner's words (owner_said) but also carries your own suggestion ("${r.match}"). Save it again with source inferred, or leave the suggestion out.`;
+  }
+  return `Not saved: this is marked as the owner's words (owner_said) but also carries your own suggestion ("${r.match}"). Save it as two facts now, in this turn: the owner's decision with source owner_said and the owner's words in source_note, and your suggestion as a separate fact with source inferred (or leave the suggestion out).`;
+};
 /**
  * For a search filtered by a name that is no project: without it the empty answer reads as "nothing stored". Never on
  * a read-only connection, which is not told other projects' names.
@@ -301,7 +314,9 @@ export function buildMcpServer(
     /** Discussions (Settings): off leaves out the discussion tools and rule on Full connections (discussions-only keeps them). Left out, it counts as on. */
     discussionsEnabled?: boolean;
     /** Shared skills in conversations (Settings): off leaves out the skill tools, rule and load_profile's skills block. Left out, it counts as on. */
-    sharedSkills?: boolean },
+    sharedSkills?: boolean;
+    /** Per-caller save-reminder tracker; defaults to a tracker scoped to this MemoryService instance. */
+    saveNudgeState?: SaveNudgeTracker },
 ): McpServer {
   const { registry } = opts;
   const coaching = opts.coaching ?? true;
@@ -324,7 +339,8 @@ export function buildMcpServer(
   const instructions = readOnly ? readOnlyInstructions(readable) : limited ? DISCUSSIONS_ONLY_INSTRUCTIONS : serverInstructions(groups);
   const server = new McpServer({ name: 'brainai', version: '1.0.0' }, { instructions });
   const WEAK_MATCH = 'None of these facts matches the question closely: they are the nearest ones and may be unrelated. ';
-  const saveNudge = readOnly ? '' : SAVE_NUDGE;
+  const nudgeState = opts.saveNudgeState ?? saveNudgeStateFor(service);
+  const callerKey = opts.grantId ?? opts.clientId ?? actorName;
   /** The facts each fact disagrees with (open pairs), only those this connection may see. Built once per call. */
   const disagreeMarks = () => {
     const index = service.disagreementIndex();
@@ -355,6 +371,18 @@ export function buildMcpServer(
   /** A fact as a result row: its fields, and its date and source when it has them. */
   const instructionMark = (m: Memory): { contains_instructions?: true } => (looksLikeInstruction(m.content) !== null ? { contains_instructions: true } : {});
   const memJson = (m: Memory) => ({ ...memoryJson(m), ...metaJson(m, service.isPastDate(m)), ...instructionMark(m) });
+  /** Recall rows also carry created_at (owner's calendar day first saved); project_brief omits it to keep brief rows compact. */
+  const recallMemJson = (m: Memory) => ({ ...memJson(m), created_at: localDay(new Date(m.createdAt)) });
+  /** Age in whole calendar days for statuses and roadmaps, plus check_first only on the project's latest status or roadmap when open and past its threshold. */
+  const ageJson = (m: Memory, latestStatusId?: string): { age_days?: number; check_first?: true } => {
+    const status = isStatus(m);
+    const roadmap = m.kind === 'roadmap';
+    if (!status && !roadmap) return {};
+    const age = service.ageDays(m);
+    const open = m.project !== null && (registry.get(service.projectNamed(m.project))?.state ?? 'open') === 'open';
+    const eligible = roadmap || (m.project !== null && (latestStatusId !== undefined ? m.id === latestStatusId : service.statusesOf(m.project)[0]?.id === m.id));
+    return open && eligible && age > (status ? STALE_STATUS_DAYS : STALE_ROADMAP_DAYS) ? { age_days: age, check_first: true } : { age_days: age };
+  };
   /** Facts dated from today through 14 days from now this connection can read, earliest first: all of them (the caller caps). */
   const comingUpFor = (project?: string, openOnly = false) => service.comingUpFacts(14, project, openOnly).filter((m) => visible(m.project));
   const pageVisible = pageVisibility(service, readable);
@@ -465,7 +493,11 @@ export function buildMcpServer(
     const counted = WRITE_TOOLS.has(tool);
     if (counted) beginWrite();
     try {
-      return await fn(args);
+      const result = await fn(args);
+      if (!readOnly && !result.isError && (tool === 'write_page' || tool === 'edit_page_section')) {
+        nudgeState.noteSave(callerKey);
+      }
+      return result;
     } catch (e) {
       // A save from an older copy: the current memory comes back as data, to merge the change into.
       if (e instanceof MemoryError && e.code === 'changed' && e.current) return { ...withData(e.message, [memJson(e.current)]), isError: true };
@@ -566,10 +598,10 @@ export function buildMcpServer(
           continue;
         }
         if (service.replacement(m.id) !== null) {
-          rows.push({ ...memJson(m), ...replacedJson(m) });
+          rows.push({ ...recallMemJson(m), ...replacedJson(m) });
         } else {
           const newer = service.newerStatus(m);
-          rows.push({ ...memJson(m), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(m), ...mark(m) });
+          rows.push({ ...recallMemJson(m), ...ageJson(m), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(m), ...mark(m) });
           toMark.push(m.id);
         }
       }
@@ -592,7 +624,7 @@ export function buildMcpServer(
     // A read-only connection asking for a project it is not granted is told which ones it can read (as project_brief
     // does); profile facts it never finds (as service.recall rules). Both answered before the query is embedded.
     if (readable !== undefined && project !== undefined && !readable.includes(real!)) return notReadable(project, readable);
-    if (readable !== undefined && a.kind === 'profile') return withData(saveNudge, []);
+    if (readable !== undefined && a.kind === 'profile') return withData('', []);
     const unknown = project === undefined || readOnly ? undefined : await unknownProjectHint(service, project, 'recall');
     if (unknown) return unknown;
     // One embedding of the query serves both layers: facts, then page sections.
@@ -607,14 +639,19 @@ export function buildMcpServer(
     const mark = disagreeMarks();
     const close = closeMarks(closePairsOf(results.filter((r) => !r.replaced).map((r) => r.memory), CLOSE_PAIRS_SHOWN));
     const rows = results.map((r) => {
-      if (r.replaced) return { ...memJson(r.memory), ...replacedJson(r.memory) };
+      if (r.replaced) return { ...recallMemJson(r.memory), ...replacedJson(r.memory) };
       const newer = service.newerStatus(r.memory);
-      return { ...memJson(r.memory), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(r.memory), ...mark(r.memory), ...close.mark(r.memory), ...(r.inRange ? { in_range: true } : {}) };
+      return { ...recallMemJson(r.memory), ...ageJson(r.memory), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(r.memory), ...mark(r.memory), ...close.mark(r.memory), ...(r.inRange ? { in_range: true } : {}) };
     });
     const unsettled = rows.some((r) => 'disagrees_with' in r);
     // B10: how the time was read (dates only, never stored text), and the fall-back when given dates found too few facts.
     const timeLine = time.timeRange ? `time_range: ${JSON.stringify(time.timeRange)}\n${time.fellBack ? `${FELL_BACK}\n` : ''}` : '';
-    const facts = withData(`${timeLine}${weak ? WEAK_MATCH : ''}${saveNudge}${unsettled ? NOT_SETTLED : ''}${close.text}`.trim(), rows);
+    let recallNudge = '';
+    if (!readOnly) {
+      nudgeState.noteRead(callerKey);
+      if (nudgeState.shouldNudge(callerKey)) recallNudge = SAVE_NUDGE;
+    }
+    const facts = withData(`${timeLine}${weak ? WEAK_MATCH : ''}${recallNudge}${unsettled ? NOT_SETTLED : ''}${close.text}`.trim(), rows);
     // Asking for one kind of fact asks for facts only.
     // The grant and the project filter are applied inside the search, before its limit.
     const sections = a.kind !== undefined ? [] : opts.pages.search(query, vector, PAGE_HITS, service.recallFloor(),
@@ -675,6 +712,7 @@ export function buildMcpServer(
         actor,
       );
       if (r.status === 'saved') {
+        nudgeState.noteSave(callerKey);
         const nudge = nudgeAfter(before, r.memory);
         const close = closeAfter(r.memory, r.replaced.length > 0);
         return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Saved')} ` : ''}${REPLACES(r.replaced.length, 'Saved')}${pastNote(r.memory, service.isPastDate(r.memory))}${roadmapToo(r.memory)}${nudge.text}${statusToo(r.memory)}${close.text}${growthHint(r.memory)}`, [memJson(r.memory), ...nudge.data, ...close.data]);
@@ -682,11 +720,17 @@ export function buildMcpServer(
       if (r.status === 'similar_exists') return withData(SIMILAR, r.similar.map((s) => memJson(s.memory)));
       if (r.status === 'status_exists') return withData(STATUS_EXISTS(r.statuses), r.statuses.map(memJson));
       if (r.status === 'new_project') return withData(NEW_PROJECT(r.project), r.candidates);
-      if (r.status === 'already_suggested') return withData(ALREADY_SUGGESTED, [suggestionJson(r.suggestion)]);
-      if (r.status === 'roadmap_updated') return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Saved')} ` : ''}${ROADMAP_UPDATED(r.memory.project ?? '')}`, [memJson(r.memory)]);
+      if (r.status === 'mixed_source') return text(MIXED_SOURCE(r));
+      if (r.status === 'already_suggested') { nudgeState.noteSave(callerKey); return withData(ALREADY_SUGGESTED, [suggestionJson(r.suggestion)]); }
+      if (r.status === 'roadmap_updated') {
+        nudgeState.noteSave(callerKey);
+        return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Saved')} ` : ''}${ROADMAP_UPDATED(r.memory.project ?? '')}`, [memJson(r.memory)]);
+      }
       if (r.status === 'was_replaced') {
         return withData(WAS_REPLACED(r.at, r.current.id), [{ replaced: { id: r.replaced.id, content: r.replaced.content }, current: { id: r.current.id, content: r.current.content } }]);
       }
+      // A save held for the owner is still a save: the assistant did its part.
+      nudgeState.noteSave(callerKey);
       return withData(`${heldText(r.suggestion)}${downgraded(a.source, service.heldOutcome(r.suggestion).source) ? ` Its source is stored as inferred: owner_said needs the owner's own words in source_note.` : ''}`, [suggestionJson(r.suggestion), ...heldData(r.suggestion)]);
     }));
 
@@ -718,6 +762,7 @@ export function buildMcpServer(
         a.session, actor, randomUUID, { hold: hold() },
       );
       const held = r.results.filter((x) => x.status === 'held').length;
+      if (held > 0) nudgeState.noteSave(callerKey);
       const rows = r.results.map((x, i) => x.status === 'held'
         ? { item: i + 1, status: 'waiting_for_owner', ...(downgraded(a.items[i]!.source, x.storedSource) ? { source_stored_as: 'inferred', note: "owner_said needs the owner's own words in source_note" } : {}), ...(x.suggestion.reason ? { held_because: x.suggestion.reason } : {}), ...(x.similar.length > 0 ? { similar_existing: x.similar } : {}) }
         : { item: i + 1, status: x.code, why: x.why });
@@ -749,11 +794,15 @@ export function buildMcpServer(
       const before = was && was.kind !== 'profile' && was.kind !== 'roadmap' ? flagsBefore(was.project, [a.id, ...(a.supersedes ?? [])], givenProject(a.project)) : undefined;
       const r = await service.update(a.id, { content: a.content, project: givenProject(a.project), tags: a.tags, keys: a.keys, meta: metaInput(a), newProject: a.new_project, supersedes: a.supersedes }, actor, { base: a.base_updated_at, hold: hold() });
       if (r.status === 'updated') {
+        nudgeState.noteSave(callerKey);
         const nudge = nudgeAfter(before, r.memory);
         const close = closeAfter(r.memory, r.replaced.length > 0);
         return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Updated')} ` : ''}${REPLACES(r.replaced.length, 'Updated')}${pastNote(r.memory, service.isPastDate(r.memory))}${roadmapToo(r.memory)}${nudge.text}${a.content !== undefined ? statusToo(r.memory) : ''}${close.text}${a.content !== undefined ? growthHint(r.memory) : ''}`, [memJson(r.memory), ...nudge.data, ...close.data]);
       }
       if (r.status === 'new_project') return withData(NEW_PROJECT(r.project), r.candidates);
+      if (r.status === 'mixed_source') return text(MIXED_SOURCE(r));
+      // A save held for the owner is still a save: the assistant did its part.
+      nudgeState.noteSave(callerKey);
       return withData(`${heldText(r.suggestion)}${downgraded(a.source, service.heldOutcome(r.suggestion).source) ? ` Its source is stored as inferred: owner_said needs the owner's own words in source_note.` : ''}`, [suggestionJson(r.suggestion), ...heldData(r.suggestion)]);
     }));
 
@@ -932,12 +981,26 @@ export function buildMcpServer(
       const learn = learningJson(project) as { handbook?: { here: boolean; title: string; level: string }[] };
       const handbookHere = (learn.handbook ?? []).filter((t) => t.here);
       const handbookOthers = (learn.handbook ?? []).filter((t) => !t.here).map((t) => ({ title: t.title, level: t.level }));
-      const fullRow = (m: Memory) => ({ ...memJson(m), ...keysJson(m), ...replacesJson(m), ...mark(m) });
+      const latestStatusId = statuses[0]?.id;
+      const fullRow = (m: Memory) => ({ ...memJson(m), ...ageJson(m, latestStatusId), ...keysJson(m), ...replacesJson(m), ...mark(m) });
       const cutRow = (m: Memory, len: number) => ({
-        id: m.id, content: m.content.length > len ? `${m.content.slice(0, len - 1)}…` : m.content, excerpt: true, date: m.createdAt.slice(0, 10), ...keysJson(m), ...metaJson(m, service.isPastDate(m), false), ...instructionMark(m), ...mark(m),
+        id: m.id, content: m.content.length > len ? `${m.content.slice(0, len - 1)}…` : m.content, excerpt: true, date: m.createdAt.slice(0, 10), ...keysJson(m), ...metaJson(m, service.isPastDate(m), false), ...ageJson(m, latestStatusId), ...instructionMark(m), ...mark(m),
       });
+      const roadmapRow = roadmap ? { ...memJson(roadmap), ...ageJson(roadmap), ...keysJson(roadmap) } : null;
       const rows = { statuses: statuses.map((m) => ({ full: fullRow(m), m })), decisions: decisions.map((m, i) => ({ full: fullRow(m), m, i })) };
       const healthJsonOnce = healthData(project);
+      const staleStatusDays = !readOnly && (info?.state ?? 'open') === 'open' && statuses.length > 0
+        ? service.ageDays(statuses[0]!)
+        : undefined;
+      let briefNudge = '';
+      if (!readOnly) {
+        nudgeState.noteRead(callerKey);
+        if (nudgeState.shouldNudge(callerKey, undefined, staleStatusDays !== undefined ? { staleStatusDays } : undefined)) {
+          briefNudge = staleStatusDays !== undefined && staleStatusDays > STALE_STATUS_DAYS
+            ? `The latest status of ${project} is ${staleStatusDays} days old: if this session changes it, update it. ${SAVE_NUDGE}`
+            : SAVE_NUDGE;
+        }
+      }
       const render = (fit: BriefFit): string => {
         const st = rows.statuses.map((x, i) => (fit.fullStatuses.has(i) ? x.full : cutRow(x.m, fit.excerptLen)));
         // The founding decisions (the first ones, when the middle were left out) are never longer than a short excerpt.
@@ -970,8 +1033,9 @@ export function buildMcpServer(
           moreTopics > 0 ? `${moreTopics} more handbook topics from other projects are not listed; recall for them.` : '',
           moreComing > 0 ? `${moreComing} more dated facts are not listed; recall for them.` : '',
         ].filter((x) => x !== '').join(' ');
-        return (withData(`${BRIEFING(project, readOnly)}${close.text}${allNotes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg0)}${said === '' ? '' : ` ${said}`} ${saveNudge}`.trimEnd(), {
-          roadmap: roadmap ? { ...memJson(roadmap), ...keysJson(roadmap) } : null, statuses: st, decisions: de, omitted, coming_up: comingShown,
+        const hasCheckFirst = Boolean(roadmapRow?.check_first) || st.some((x) => 'check_first' in x);
+        return (withData(`${BRIEFING(project, readOnly)}${hasCheckFirst ? CHECK_FIRST_LEAD : ''}${close.text}${allNotes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg0)}${said === '' ? '' : ` ${said}`}${briefNudge === '' ? '' : ` ${briefNudge}`}`.trimEnd(), {
+          roadmap: roadmapRow, statuses: st, decisions: de, omitted, coming_up: comingShown,
           ...(Object.keys(shortened).length > 0 ? { shortened } : {}),
           project_info: info ? projectInfoJson(info, service.isQuiet(project)) : null, ...healthJsonOnce, pages, open_notes: notes,
           ...(learn.handbook ? { ...learn, handbook: handbookHere, ...(others.length > 0 ? { handbook_other_topics: others } : {}) } : learn),

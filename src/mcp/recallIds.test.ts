@@ -57,6 +57,8 @@ test('recall with ids returns full text of excerpted facts in the requested orde
   assert.match(brief.text, /recall with ids for one in full/);
   const excerpted = dataOf(brief.text).decisions.find((d: any) => d.id === a.id);
   assert.equal(excerpted.excerpt, true);
+  // Make two more reads so the next normal recall would nudge: id-lookup recall still never gets it.
+  await call('recall', { query: 'ALPHA' });
 
   // Request in reverse order and pass extra arguments that must be ignored.
   const r = await call('recall', { ids: [c.id, a.id, b.id], query: 'ALPHA', since: 'not-a-date', project: 'no-such-project' });

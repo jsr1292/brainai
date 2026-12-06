@@ -4,6 +4,14 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.12.0 (2026-12-06)
+
+Nothing to do when updating.
+
+- **Mixed "you said" saves are turned back on the spot instead of held.** When an assistant tries to save a fact marked as your words (`owner_said`) that also carries its own suggestion, `remember` and `update_memory` now refuse it right away, name the suggestion wording, and tell the assistant to save your decision and its suggestion as two separate facts instead of holding the whole thing in the Inbox.
+- **Quieter save reminder.** The reminder to save decisions and status updates no longer appears on every `recall` and `project_brief`: it now shows only after a caller has made three or more reads since its last save, or when a `project_brief` opens an open project whose latest status is more than 14 days old (naming the status's age), and at most once per caller every 30 minutes.
+- **Statuses and roadmaps show their age.** `recall` and `project_brief` now include `age_days` on statuses and roadmaps and mark open projects' statuses older than 14 days (and roadmaps older than 30 days) with `check_first: true`, with a brief lead note to verify them against the work before relying on them; `recall` results also carry `created_at` so edited or relabelled facts still show when they were first saved.
+
 ## 1.11.1 (2026-12-05)
 
 Nothing to do when updating.

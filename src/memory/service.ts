@@ -7,7 +7,7 @@ import { findSimilar, hybridSearch, type SearchHit } from './search.js';
 import { DEFAULT_OWNER_SAID_WEIGHT, RERANK_POOL, type Reranker } from './reranker.js';
 import { SwitchableReranker } from '../models/switchable.js';
 import { looksLikeInstruction, looksLikeInstructionForHold } from './instructionLike.js';
-import { looksLikeAssistantSuggestion, MIXED_SOURCE_REASON } from './mixedSource.js';
+import { assistantSuggestionMatch, looksLikeAssistantSuggestion, MIXED_SOURCE_REASON } from './mixedSource.js';
 import { isPastDate, metaChanged, metaOf, MetaError, NO_META, resolveAiMeta, resolveMeta, type AiMetaResult, type MetaInput } from './factMeta.js';
 import { checkRoadmap, keepTicked, parseRoadmap, type Roadmap, type WaitingItem } from './roadmap.js';
 import { looksLikeSecret } from './secrets.js';
@@ -145,9 +145,12 @@ function metaResult(current: FactMeta, input: MetaInput | undefined, fromAi: boo
 const metaFor = (current: FactMeta, input: MetaInput | undefined, fromAi: boolean, by: string | null, contentChanged = true): FactMeta =>
   metaResult(current, input, fromAi, by, contentChanged).meta;
 
+/** The matched assistant-suggestion wording in an assistant's owner_said text, or null when clean. */
+const mixedMatch = (meta: FactMeta, content: string, fromAi: boolean): string | null =>
+  fromAi && meta.source === 'owner_said' && meta.sourceBy !== OWNER ? assistantSuggestionMatch(content, meta.sourceNote) : null;
 /** Why an assistant's owner_said text is held: it reads like it carries the assistant's own suggestion. */
 const mixedReason = (meta: FactMeta, content: string, fromAi: boolean): string | null =>
-  fromAi && meta.source === 'owner_said' && meta.sourceBy !== OWNER && looksLikeAssistantSuggestion(content, meta.sourceNote) ? MIXED_SOURCE_REASON : null;
+  mixedMatch(meta, content, fromAi) !== null ? MIXED_SOURCE_REASON : null;
 
 /**
  * A held save, judged on the fact as it is when it is approved (`current`: the fact now, or NO_META for an add; `text`:
@@ -210,6 +213,7 @@ export type RememberResult =
   | { status: 'status_exists'; statuses: Memory[] }
   | { status: 'new_project'; project: string; candidates: string[] }
   | { status: 'roadmap_updated'; memory: Memory }
+  | { status: 'mixed_source'; match: string; kind: Kind; labelOnly?: boolean }
   | { status: 'suggested'; suggestion: Suggestion; similar: Similar }
   | { status: 'already_suggested'; suggestion: Suggestion };
 
@@ -392,6 +396,13 @@ export class MemoryService {
   /** A1: the fact is past its date (strictly before today in the owner's calendar). Never hides it or changes its rank. */
   isPastDate(m: Pick<Memory, 'validUntil'>): boolean {
     return isPastDate(m.validUntil ?? null, this.store.nowDate());
+  }
+
+  /** Whole calendar days since the fact was last updated, by the service's calendar day (same boundary as isPastDate). */
+  ageDays(m: Pick<Memory, 'updatedAt'>): number {
+    const today = todayIn(this.store.nowDate());
+    const updated = todayIn(new Date(m.updatedAt));
+    return Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${updated}T00:00:00Z`)) / DAY_MS));
   }
 
   /** The current facts past their date, oldest date first (the Inbox's tidy-up). */
@@ -745,6 +756,7 @@ export class MemoryService {
       const r = await this.update(roadmap.id, { content, tags: input.tags === undefined ? roadmap.tags : tags, keys: input.keys, meta: input.meta }, actor, { base: input.base, hold: input.hold });
       if (r.status === 'updated') return { status: 'roadmap_updated', memory: r.memory };
       if (r.status === 'suggested') return { status: 'suggested', suggestion: r.suggestion, similar: [] };
+      if (r.status === 'mixed_source') return { status: 'mixed_source', match: r.match, kind: 'roadmap' };
       throw new Error('unreachable: a roadmap update never changes its project');
     }
     const vector = await this.embedder.embed(embedText(content, keys), 'passage');
@@ -783,13 +795,18 @@ export class MemoryService {
       const suggestion = this.store.addSuggestion({ action: 'add', memoryId: null, content, tags, keys, kind, project, reason: looksLikeInstructionForHold(content) ?? mixedReason(meta, content, fromAi) ?? deletedReason(deleted), suggestedBy: by, supersedes: ids, deletedMatch: deleted.id, ...heldMeta(metaR, input.meta, by) });
       return { status: 'suggested', suggestion, similar: [] };
     }
-    const reason = actor.type === 'ai' ? looksLikeInstructionForHold(content) ?? mixedReason(meta, content, true) ?? input.hold ?? null : null;
-    if (reason) {
-      const pending = await this.matchingPendingSuggestion(vector, kind, project);
-      if (pending) return { status: 'already_suggested', suggestion: pending };
-      this.checkHeldRoom();
-      const suggestion = this.store.addSuggestion({ action: 'add', memoryId: null, content, tags, keys, kind, project, reason, suggestedBy: by, supersedes: ids, ...heldMeta(metaR, input.meta, by) });
-      return { status: 'suggested', suggestion, similar: [] };
+    if (actor.type === 'ai') {
+      const instr = looksLikeInstructionForHold(content);
+      const mixed = mixedMatch(meta, content, true);
+      if (!instr && !input.hold && mixed !== null) return { status: 'mixed_source', match: mixed, kind };
+      const reason = instr ?? (mixed !== null ? MIXED_SOURCE_REASON : null) ?? input.hold ?? null;
+      if (reason) {
+        const pending = await this.matchingPendingSuggestion(vector, kind, project);
+        if (pending) return { status: 'already_suggested', suggestion: pending };
+        this.checkHeldRoom();
+        const suggestion = this.store.addSuggestion({ action: 'add', memoryId: null, content, tags, keys, kind, project, reason, suggestedBy: by, supersedes: ids, ...heldMeta(metaR, input.meta, by) });
+        return { status: 'suggested', suggestion, similar: [] };
+      }
     }
     let memory: Memory;
     try {
@@ -1090,6 +1107,7 @@ export class MemoryService {
     opts: { expectContent?: string; base?: string; /** C2: the connection's saves wait for the owner: the change is held in the Inbox with this reason (an assistant's call only). */ hold?: string } = {},
   ): Promise<
     | { status: 'updated'; memory: Memory; replaced: Memory[] }
+    | { status: 'mixed_source'; match: string; kind: Kind; labelOnly?: boolean }
     | { status: 'suggested'; suggestion: Suggestion }
     | { status: 'new_project'; project: string; candidates: string[] }
   > {
@@ -1122,7 +1140,7 @@ export class MemoryService {
     const metaDiffers = metaChanged(metaOf(current), meta);
     // A claim made now (new text, or source or note given) is looked at, never an older fact left alone.
     const claimedNow = input.meta?.source !== undefined || input.meta?.sourceNote !== undefined;
-    const mixed = textNew || content !== current.content || claimedNow ? mixedReason(meta, content, actor.type === 'ai') : null;
+    const mixed = textNew || content !== current.content || claimedNow ? mixedMatch(meta, content, actor.type === 'ai') : null;
     this.checkKindKept(current, tags, actor);
     const project = input.project === undefined ? current.project : this.resolveProject(input.project);
     if (current.kind === 'roadmap' && actor.type === 'ai' && content !== current.content && checkRoadmap(content) === null && checkRoadmap(current.content) === null) {
@@ -1150,7 +1168,7 @@ export class MemoryService {
       }
     }
     if (actor.type === 'ai' && current.kind === 'profile') {
-      const reason = looksLikeInstructionForHold(content) ?? mixed ?? opts.hold ?? null;
+      const reason = looksLikeInstructionForHold(content) ?? (mixed !== null ? MIXED_SOURCE_REASON : null) ?? opts.hold ?? null;
       // Its newer edit of a profile memory replaces its own edit still waiting, so re-saves don't pile up.
       const superseded = this.store.listSuggestions('pending')
         .filter((s) => s.action === 'update' && s.memoryId === id && s.suggestedBy === by);
@@ -1176,9 +1194,10 @@ export class MemoryService {
       const suggestion = this.store.addSuggestion({ action: 'update', memoryId: id, ...leftOut(content, tags, current), keys: input.keys === undefined ? null : keys, kind: current.kind, project: chosen, reason, suggestedBy: by, supersedes: ids, deletedMatch, ...heldMeta(metaR, input.meta, by) });
       return { status: 'suggested', suggestion };
     };
+    const effectiveKind: Kind = isStatus({ ...current, tags }) ? 'summary' : current.kind;
     if (content === current.content) {
       // A label-only change on a connection whose saves wait: a plain hold (no text to warn about).
-      if (mixed) return holdUpdate(mixed);
+      if (mixed !== null) return opts.hold ? holdUpdate(MIXED_SOURCE_REASON) : { status: 'mixed_source', match: mixed, kind: effectiveKind, labelOnly: true };
       if (opts.hold && actor.type === 'ai') return holdUpdate(opts.hold);
       // Same text: only the labels change, and the memory keeps its date (moving a status must not make it the latest).
       const same = project === current.project && tags.length === current.tags.length && tags.every((t, i) => t === current.tags[i]);
@@ -1203,14 +1222,15 @@ export class MemoryService {
       this.indexFacts([id]);
       return { status: 'updated', memory: relabelled, replaced: this.memories(ids) };
     }
-    const reason = actor.type === 'ai' ? looksLikeInstructionForHold(content) ?? mixed : null;
-    if (reason) return holdUpdate(reason);
+    const instr = actor.type === 'ai' ? looksLikeInstructionForHold(content) : null;
+    if (instr) return holdUpdate(instr);
     const embedding = await this.embedder.embed(embedText(content, keys), 'passage');
     // Forgetting that sticks (§17a): an assistant can't rewrite a fact into one the owner deleted.
     const deleted = actor.type === 'ai' ? this.deletedMatch(embedding, { kind: current.kind, tags, project }, id, content) : undefined;
-    if (deleted) return holdUpdate(deletedReason(deleted), deleted.id);
+    if (deleted) return holdUpdate(mixed !== null ? MIXED_SOURCE_REASON : deletedReason(deleted), deleted.id);
     // Only now the plain "saves wait" hold: the warnings above must not be lost behind it.
-    if (opts.hold && actor.type === 'ai') return holdUpdate(opts.hold);
+    if (opts.hold && actor.type === 'ai') return holdUpdate(mixed !== null ? MIXED_SOURCE_REASON : opts.hold);
+    if (mixed !== null) return { status: 'mixed_source', match: mixed, kind: effectiveKind };
     // Other requests ran while the text was embedded. Nothing awaits between these checks and the write.
     const result = this.store.atomic((): Memory | 'changed' => {
       const latest = this.store.get(id);
