@@ -43,7 +43,8 @@ export function registerTidyTools(server: McpServer, tidy: TidyService, actorNam
     description: "Proposes what to do with some facts of a tidy_session group, for the owner to approve in the owner's Inbox. Nothing changes until the owner approves; replaced facts stay as history. "
       + 'Give cluster_id (from tidy_session) or ids, exactly one proposal, and a reason. '
       + `supersede: keep one fact and replace up to ${MAX_SUPERSEDES} others with it. merge: write one new fact (at most ${MAX_MERGE_CHARS} characters, kind decision or summary for a status) that replaces 2 to ${MAX_SUPERSEDES} facts. `
-      + "move_to_page: append decisions as lines to a page's Key decisions section (the facts stay). keep: mark facts as looked at, so they are not offered again until they change.",
+      + "move_to_page: append decisions as lines to a page's Key decisions section (the facts stay). keep: mark facts as looked at, so they are not offered again until they change. "
+      + 'move_to_project: when sorting a project into its sub-projects, give each fact or page and the sub-project (or ancestor) it belongs in, in the same tree; no cluster_id needed; the owner can untick or retarget items, and facts that apply to every branch stay in the parent. Use this, not update_memory, to move facts between projects.',
     inputSchema: {
       cluster_id: z.string().optional(),
       ids: z.array(z.string()).max(MAX_CLUSTER).optional().describe('The fact ids the proposal is about, when you have no cluster_id.'),
@@ -52,7 +53,8 @@ export function registerTidyTools(server: McpServer, tidy: TidyService, actorNam
         merge: z.object({ ids: ids(MAX_SUPERSEDES), content: z.string().max(MAX_MERGE_CHARS), kind: z.enum(['decision', 'summary']) }).optional(),
         move_to_page: z.object({ ids: ids(MAX_CLUSTER), page_id: z.string(), section: z.string().optional().describe('The section anchor; default key-decisions.') }).optional(),
         keep: z.object({ ids: ids(MAX_CLUSTER) }).optional(),
-      }).describe('Exactly one of supersede, merge, move_to_page, keep.'),
+        move_to_project: z.object({ items: z.array(z.object({ id: z.string(), kind: z.enum(['fact', 'page']), to: z.string().describe('The project path to move it to, in the same tree as its project now.') })).min(1).max(MAX_CLUSTER) }).optional(),
+      }).describe('Exactly one of supersede, merge, move_to_page, keep, move_to_project.'),
       reason: z.string().max(MAX_REASON_CHARS).describe('Why, in a sentence or two, for the owner.'),
     },
   }, guard('propose_tidy', (a: { cluster_id?: string; ids?: string[]; proposal: Parameters<TidyService['propose']>[0]['proposal']; reason: string }) => {

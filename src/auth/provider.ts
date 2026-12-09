@@ -8,7 +8,7 @@ import { InvalidGrantError, InvalidRequestError, InvalidTokenError } from '@mode
 import type { Clock } from '../clock.js';
 import type { DB } from '../db.js';
 import type { Access } from '../discussions/types.js';
-import { PROJECT_RE } from '../memory/service.js';
+import { isProjectPath } from '../projects/tree.js';
 import { nameTakenError, validateDisplayName, type ClientsStore } from './clientsStore.js';
 import { nameKey } from '../discussions/types.js';
 import { readAsSeen } from '../memory/instructionLike.js';
@@ -60,7 +60,7 @@ const MAX_GRANT_PROJECTS = 100;
 function projectsColumn(access: Access, projects: readonly string[] | undefined): string | null {
   if (access !== 'projects') return null;
   const list = [...new Set(projects ?? [])];
-  if (list.length === 0 || list.length > MAX_GRANT_PROJECTS || !list.every((p) => typeof p === 'string' && PROJECT_RE.test(p))) {
+  if (list.length === 0 || list.length > MAX_GRANT_PROJECTS || !list.every((p) => typeof p === 'string' && isProjectPath(p))) {
     throw new InvalidRequestError('Read-only access needs at least one project');
   }
   return JSON.stringify(list);

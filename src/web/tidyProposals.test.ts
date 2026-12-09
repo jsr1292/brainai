@@ -223,3 +223,22 @@ test('a moved and retired decision: its Key decisions line links as a fact (also
   assert.match(fact, /<span class="verb">Moved to p — notes › Key decisions<\/span>/);
   assert.doesNotMatch(fact, /<span class="verb">delete<\/span>/);
 });
+
+test('a move proposal lists fact → target rows with a tick and a target select limited to the tree; approving the edited list moves only the ticked items', async (t) => {
+  const { f, d, save } = await start(t);
+  const a = await save(A);
+  const b = await save(B);
+  await d.service.remember({ kind: 'decision', content: 'seed branch', project: 'p/uno' }, owner);
+  await d.service.remember({ kind: 'decision', content: 'seed other', project: 'q' }, owner);
+  const pr = d.tidy.propose({ proposal: { move_to_project: { items: [{ id: a.id, kind: 'fact', to: 'p/uno' }, { id: b.id, kind: 'fact', to: 'p/uno' }] } }, reason: 'sort by branch' }, 'Codex');
+  const card = await (await f(`/approvals?tidyproposal=${pr.id}`)).text();
+  assert.match(card, /Sort 2 items into sub-projects/);
+  assert.match(card, /name="move" value="[^"]+" checked/);
+  assert.match(card, /<select name="to_[^"]+"[^>]*>[\s\S]*<option value="p\/uno" selected>/);
+  assert.doesNotMatch(card, /<option value="q"/, 'the select holds only the item\'s tree');
+  const r = await f(`/tidy-proposals/${pr.id}/approve`, form({ edited: '1', move: a.id, [`to_${a.id}`]: 'p/uno' }));
+  assert.equal(r.status, 303);
+  assert.equal(d.store.get(a.id)!.project, 'p/uno');
+  assert.equal(d.store.get(b.id)!.project, 'p', 'the unticked item stays');
+  assert.ok(line(await (await f('/approvals')).text()), 'the decision line offers Undo');
+});

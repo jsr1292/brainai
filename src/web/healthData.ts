@@ -13,7 +13,7 @@ import { connStatuses } from './connStatus.js';
 export function healthInput(d: AppDeps, now: Date): HealthInput {
   // Open projects, as the home lists them: a personal area of life is not work that needs a status.
   const statusAt = d.store.statusTimes();
-  const projects = d.registry.list().filter((p) => p.state === 'open' && !isLifeArea(p)).map((p) => {
+  const projects = d.registry.list().filter((p) => p.state === 'open' && !isLifeArea(p, d.registry.areaOf(p.name))).map((p) => {
     const status = statusAt.get(p.name);
     const roadmap = d.service.roadmapOf(p.name);
     const times = [...(status ? [status] : []), ...(roadmap ? [roadmap.updatedAt] : [])].sort();

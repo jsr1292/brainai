@@ -378,3 +378,168 @@ test('moved lines take the date style the Key decisions already use, and show th
   assert.equal(lineStyle('## Key decisions\n'), ' ');
   assert.equal(moveLine({ id: 'abc', createdAt: '2026-11-12T10:00:00Z', content: 'Use  sqlite\nalways' }, ': '), '- 2026-11-12: Use sqlite always [[fact:abc|fact]]');
 });
+
+// ---- move_to_project: sorting a blended project into its sub-projects ----
+async function treeWorld() {
+  const w = await world();
+  const mother = (c: string) => w.save(c, { project: 'conciliaciones' });
+  await mother('seed fact so the mother exists');
+  await w.save('seed branch one', { project: 'conciliaciones/sucursal-1' });
+  await w.save('seed branch group', { project: 'conciliaciones/grupo-x' });
+  const f1 = await mother('bank statements arrive as csv every morning');
+  const f2 = await mother('the group reports close on the fifth');
+  const f3 = await mother('tolerance for rounding is one cent');
+  const move = (items: { id: string; kind: 'fact' | 'page'; to: string }[], by = 'Codex') => w.tidy.propose({ proposal: { move_to_project: { items } }, reason: 'sort by branch' }, by);
+  return { ...w, f1, f2, f3, move };
+}
+
+test('a move_to_project proposal is accepted and the facts stay where they are until approval', async () => {
+  const w = await treeWorld();
+  const p = w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }, { id: w.f2.id, kind: 'fact', to: 'conciliaciones/grupo-x' }]);
+  assert.equal(p.body.type, 'move_to_project');
+  assert.equal(p.status, 'pending');
+  assert.equal(w.store.get(w.f1.id)!.project, 'conciliaciones');
+  assert.equal(w.store.get(w.f2.id)!.project, 'conciliaciones');
+});
+
+test('a move target outside the item\'s tree, or an unknown parent, is refused when proposed', async () => {
+  const w = await treeWorld();
+  await w.save('another thing', { project: 'otro-proyecto' });
+  assert.throws(() => w.move([{ id: w.f1.id, kind: 'fact', to: 'otro-proyecto' }]), (e: unknown) => e instanceof TidyError && e.code === 'invalid' && /tree/.test(e.message));
+  assert.throws(() => w.move([{ id: w.f1.id, kind: 'fact', to: 'otro-proyecto/sucursal-1' }]), TidyError);
+  assert.throws(() => w.move([{ id: w.f1.id, kind: 'fact', to: 'Conciliaciones/Grupo-X' }]), TidyError, 'a sloppy name is refused, not rewritten');
+  assert.throws(() => w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones-old' }]), TidyError, 'a look-alike name is not in the tree');
+  assert.equal(w.tidy.pending().length, 0);
+});
+
+test('approving with one item unticked moves only the others; each keeps its id and shows the change in its history', async () => {
+  const w = await treeWorld();
+  const p = w.move([
+    { id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' },
+    { id: w.f2.id, kind: 'fact', to: 'conciliaciones/grupo-x' },
+    { id: w.f3.id, kind: 'fact', to: 'conciliaciones/sucursal-1' },
+  ]);
+  // The owner unticks f2 and retargets f3.
+  const r = await w.tidy.approve(p.id, { items: [{ id: w.f1.id, to: 'conciliaciones/sucursal-1' }, { id: w.f3.id, to: 'conciliaciones/grupo-x' }] });
+  assert.equal(w.store.get(w.f1.id)!.project, 'conciliaciones/sucursal-1');
+  assert.equal(w.store.get(w.f2.id)!.project, 'conciliaciones', 'the unticked item stays');
+  assert.equal(w.store.get(w.f3.id)!.project, 'conciliaciones/grupo-x', 'the retargeted item went where the owner said');
+  assert.ok(w.store.history(w.f1.id).some((h) => h.project === 'conciliaciones' && h.action === 'update'), 'history shows the old project');
+  assert.equal(w.tidy.get(p.id)!.status, 'approved');
+  assert.equal(r.undoable, true);
+});
+
+test('approval validates the owner\'s edited list again: a target outside the tree, an item that was not proposed and an empty list are refused', async () => {
+  const w = await treeWorld();
+  await w.save('another thing', { project: 'otro-proyecto' });
+  const p = w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }, { id: w.f2.id, kind: 'fact', to: 'conciliaciones/grupo-x' }]);
+  await assert.rejects(w.tidy.approve(p.id, { items: [{ id: w.f1.id, to: 'otro-proyecto' }] }), TidyError);
+  await assert.rejects(w.tidy.approve(p.id, { items: [{ id: w.f3.id, to: 'conciliaciones/grupo-x' }] }), TidyError);
+  await assert.rejects(w.tidy.approve(p.id, { items: [] }), TidyError);
+  assert.equal(w.store.get(w.f1.id)!.project, 'conciliaciones');
+  assert.equal(w.tidy.get(p.id)!.status, 'pending');
+});
+
+test('approval is one transaction: a failure on the second item leaves the first where it was', async (t) => {
+  const w = await treeWorld();
+  const p = w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }, { id: w.f2.id, kind: 'fact', to: 'conciliaciones/grupo-x' }]);
+  const real = w.store.relabel.bind(w.store);
+  let calls = 0;
+  t.mock.method(w.store, 'relabel', (...a: Parameters<typeof real>) => { if (++calls === 2) throw new Error('disk full'); return real(...a); });
+  await assert.rejects(w.tidy.approve(p.id), /disk full/);
+  assert.equal(w.store.get(w.f1.id)!.project, 'conciliaciones');
+  assert.equal(w.store.get(w.f2.id)!.project, 'conciliaciones');
+  assert.equal(w.tidy.get(p.id)!.status, 'pending');
+});
+
+test('a page item changes the page\'s project on approval', async () => {
+  const w = await treeWorld();
+  const pg = await w.page('## What it does\nReconciles.\n', 'conciliaciones');
+  const p = w.move([{ id: pg.id, kind: 'page', to: 'conciliaciones/sucursal-1' }]);
+  assert.equal(w.pages.get(pg.id)!.project, 'conciliaciones');
+  const r = await w.tidy.approve(p.id);
+  assert.equal(w.pages.get(pg.id)!.project, 'conciliaciones/sucursal-1');
+  assert.equal(r.undoable, false, 'a page move is not undone from the Inbox');
+});
+
+test('undoing an approved move puts each fact back in its project', async () => {
+  const w = await treeWorld();
+  const p = w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }, { id: w.f2.id, kind: 'fact', to: 'conciliaciones/grupo-x' }]);
+  await w.tidy.approve(p.id);
+  w.tidy.undoApproved(p.id);
+  assert.equal(w.store.get(w.f1.id)!.project, 'conciliaciones');
+  assert.equal(w.store.get(w.f2.id)!.project, 'conciliaciones');
+  assert.equal(w.tidy.get(p.id)!.status, 'pending');
+});
+
+test('a fact already waiting in a move proposal is refused in another', async () => {
+  const w = await treeWorld();
+  w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }]);
+  assert.throws(() => w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/grupo-x' }]), /already wait/);
+});
+
+test('a roadmap cannot move into a project that already has one, nor two roadmaps to one target', async () => {
+  const w = await treeWorld();
+  const road = (project: string) => w.service.remember({ kind: 'roadmap', content: 'Now: first step', project }, owner) as Promise<{ memory: Memory }>;
+  const parentRoad = (await road('conciliaciones')).memory;
+  const branchRoad = (await road('conciliaciones/sucursal-1')).memory;
+  assert.throws(() => w.move([{ id: parentRoad.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }]), (e: unknown) => e instanceof TidyError && /already has a roadmap/.test(e.message));
+  // To a branch without one it is fine, but two roadmaps cannot arrive together: the target has none, so the refusal
+  // is for the second item listed (the first alone would be accepted).
+  const second = (await road('conciliaciones/grupo-x')).memory;
+  assert.equal(w.service.roadmapOf('conciliaciones/grupo-y'), undefined);
+  assert.throws(() => w.move([{ id: branchRoad.id, kind: 'fact', to: 'conciliaciones/grupo-y' }, { id: second.id, kind: 'fact', to: 'conciliaciones/grupo-y' }]),
+    (e: unknown) => e instanceof TidyError && e.message === `Project conciliaciones/grupo-y already has a roadmap: ${second.id} cannot move there.`);
+  assert.equal(w.store.get(parentRoad.id)!.project, 'conciliaciones');
+});
+
+test('approved moves and their undo tell the meaning index about every moved fact', async () => {
+  const w = await treeWorld();
+  const told: string[][] = [];
+  w.service.setMeaningHook({ factsChanged: (ids: readonly string[]) => { told.push([...ids]); }, projectChanged: () => undefined } as never);
+  const p = w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }, { id: w.f2.id, kind: 'fact', to: 'conciliaciones/grupo-x' }]);
+  await w.tidy.approve(p.id);
+  assert.deepEqual(told.at(-1), [w.f1.id, w.f2.id]);
+  told.length = 0;
+  w.tidy.undoApproved(p.id);
+  assert.deepEqual(told.at(-1), [w.f1.id, w.f2.id]);
+});
+
+test('a proposal or approval where every item already sits in its target is refused', async () => {
+  const w = await treeWorld();
+  assert.throws(() => w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones' }]), (e: unknown) => e instanceof TidyError && /nothing to move/.test(e.message));
+  const p = w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }, { id: w.f2.id, kind: 'fact', to: 'conciliaciones/grupo-x' }]);
+  await assert.rejects(w.tidy.approve(p.id, { items: [{ id: w.f1.id, to: 'conciliaciones' }] }), /nothing to move/);
+  assert.equal(w.tidy.get(p.id)!.status, 'pending');
+});
+
+test('a page restored after a failing fact move: the page is back in its project and nothing moved', async (t) => {
+  const w = await treeWorld();
+  const pg = await w.page('## What it does\nReconciles.\n', 'conciliaciones');
+  const p = w.move([{ id: pg.id, kind: 'page', to: 'conciliaciones/sucursal-1' }, { id: w.f1.id, kind: 'fact', to: 'conciliaciones/grupo-x' }]);
+  t.mock.method(w.store, 'relabel', () => { throw new Error('disk full'); });
+  await assert.rejects(w.tidy.approve(p.id), /disk full/);
+  assert.equal(w.pages.get(pg.id)!.project, 'conciliaciones');
+  assert.equal(w.store.get(w.f1.id)!.project, 'conciliaciones');
+});
+
+test('approval refuses an in-tree target whose parent does not exist and one deeper than 3 levels', async () => {
+  const w = await treeWorld();
+  const p = w.move([{ id: w.f1.id, kind: 'fact', to: 'conciliaciones/sucursal-1' }]);
+  await assert.rejects(w.tidy.approve(p.id, { items: [{ id: w.f1.id, to: 'conciliaciones/nope/x' }] }), TidyError);
+  await assert.rejects(w.tidy.approve(p.id, { items: [{ id: w.f1.id, to: 'conciliaciones/grupo-x/a/b' }] }), TidyError);
+  assert.equal(w.store.get(w.f1.id)!.project, 'conciliaciones');
+});
+
+test('undoing a roadmap move is refused when its old project has a roadmap again', async () => {
+  const w = await treeWorld();
+  const road = (project: string) => w.service.remember({ kind: 'roadmap', content: 'Now: first step', project }, owner) as Promise<{ memory: Memory }>;
+  const branchRoad = (await road('conciliaciones/sucursal-1')).memory;
+  const p = w.move([{ id: branchRoad.id, kind: 'fact', to: 'conciliaciones/grupo-y' }]);
+  await w.tidy.approve(p.id);
+  // Meanwhile the branch gets a new roadmap: moving the old one back would make two.
+  await road('conciliaciones/sucursal-1');
+  assert.throws(() => w.tidy.undoApproved(p.id), (e: unknown) => e instanceof TidyError && /has a roadmap again/.test(e.message));
+  assert.equal(w.store.get(branchRoad.id)!.project, 'conciliaciones/grupo-y');
+  assert.equal(w.tidy.get(p.id)!.status, 'approved');
+});

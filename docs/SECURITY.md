@@ -62,7 +62,7 @@ issue. Say what you found, how to reproduce it and what it allows.
   (`src/web/app.ts:344-356`, `src/auth/provider.ts:420` `grantAccess`), so narrowing or revoking applies to the next call.
 - Tools are **not registered** when the level does not allow them (`src/mcp/server.ts:436` returns before memory tools for `discussions`; `:559` `if (!readOnly)` wraps every
   write tool; skill and tidy tools need `access === 'full'`, `:895-896`). A write call from a read-only grant therefore gets "unknown tool", not a permission check that could be forgotten.
-- A read-only grant's project list is exact: aliases are not followed, a renamed project reads nothing (`src/mcp/server.ts:271`). Cross-project leaks are filtered through `visible()`/`pageVisible()`.
+- A read-only grant's project list is exact by name: aliases are not followed, a renamed project reads nothing (`src/mcp/server.ts:271`). A grant on a project covers that project and its sub-projects (names under `project/`), never its parents or siblings; the grant picker says so and shows covered sub-projects as ticked. Cross-project leaks are filtered through `visible()`/`pageVisible()`.
 - Tokens: SHA-256 hashed at rest; access 1 h, refresh 90 d, code 5 min; refresh rotation with replay detection that revokes the whole grant;
   tokens are bound to the MCP resource and `requireBearerAuth` is given `expectedResource` (`src/auth/provider.ts:281-330`, `src/web/app.ts:395`).
 - Revoking a grant revokes all its tokens in one statement (`src/auth/provider.ts:514`); a refresh-token revocation ends the grant (`:331`).

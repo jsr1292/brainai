@@ -72,7 +72,7 @@ test('a bad project name is shown under the project field', async (t) => {
   const f = await loggedIn(app);
   const body = await (await f('/memories', form({ kind: 'decision', content: 'Fine.', project: 'Not Valid!', tags: '' }, ES))).text();
   assert.match(body, /name="project"[^>]*aria-invalid="true"[^>]*aria-describedby="fact-project-error"/);
-  assert.match(body, /id="fact-project-error">Proyecto: usa minúsculas, números y guiones, hasta 63 caracteres\./);
+  assert.match(body, /id="fact-project-error">Proyecto: usa minúsculas, números y guiones, hasta 63 caracteres, en hasta 3 niveles unidos por &quot;\/&quot;, como a\/b\/c\./);
 });
 
 test('a source note with no source is refused in Spanish, at the top of the edit form', async (t) => {

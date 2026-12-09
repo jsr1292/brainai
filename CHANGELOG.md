@@ -4,6 +4,18 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.0 (2026-12-09)
+
+Nothing to do when updating. Existing project names keep working unchanged.
+
+- **Sub-projects.** A project can now have sub-projects, named as a path of up to 3 levels: `conciliaciones`, `conciliaciones/grupo-x`, `conciliaciones/grupo-x/sucursal-1`. A sub-project needs its parent to exist first (`set_project_info` creates one, or **New sub-project** on the parent's page). It suits one routine applied in several places that each have their own exceptions.
+  - **Briefings read up the tree.** `project_brief` for a sub-project includes the decisions and pages of its parent and grandparent, nearest first, each labelled with where it comes from; where two rules differ, the nearest project's wins. A parent's briefing lists its sub-projects with their latest status and health, not their decisions.
+  - **Recall searches the tree.** `recall` on a sub-project also finds its parents' facts, and on a parent also its sub-projects'. Each result says whether it is from this project, inherited, or from a sub-project. A sub-project never sees a sibling's facts.
+  - **Access.** A read-only connection granted a project can also read its sub-projects, never its parents; when a parent isn't shared, the briefing says so. Settings shows which sub-projects a ticked project covers.
+  - **Moving and renaming.** Renaming or moving a project moves its whole tree in one step, and every old name keeps working. A move is refused, naming the problem, when a new name is taken or the tree would go deeper than 3 levels.
+  - **Sorting an existing project into sub-projects.** An assistant can propose which sub-project each fact belongs to (`propose_tidy`, `move_to_project`). In the Inbox you untick or retarget single moves before approving; nothing moves until you do, each fact keeps its id and history, and Undo puts them back.
+  - **In the app.** The home shows a parent once, with its sub-projects folded inside its tile. Each project page has a path with links to its parents, a Sub-projects section on a parent and an Inherited section on a sub-project. The Map and the graph show sub-projects under their parent. Each project keeps its own state, so parking a parent leaves its sub-projects open.
+
 ## 1.12.0 (2026-12-06)
 
 Nothing to do when updating.

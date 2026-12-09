@@ -1,5 +1,6 @@
 import type { MemoryStore } from './store.js';
 import type { Memory } from './types.js';
+import { ancestorsOf } from '../projects/tree.js';
 
 /** A briefing stays readable in one tool result; older decisions are still reachable through recall. */
 export const MAX_DECISIONS = 40;
@@ -44,4 +45,13 @@ export function projectBrief(store: MemoryStore, project: string): Brief | undef
     omitted: statuses.length - keptStatuses.length + decisions.length - keptDecisions.length,
     founding: decisions.length > MAX_DECISIONS ? FOUNDING_DECISIONS : 0,
   };
+}
+
+/**
+ * The decisions a sub-project inherits, nearest ancestor first (the rules and reference only: never an ancestor's
+ * statuses or roadmap). An ancestor `canSee` refuses contributes nothing here; the caller names it in hidden_ancestors.
+ * Each ancestor keeps what its own brief keeps (founding decisions and the newest ones, at most MAX_DECISIONS).
+ */
+export function inheritedFor(store: MemoryStore, project: string, canSee: (p: string) => boolean): { from: string; decisions: Memory[] }[] {
+  return ancestorsOf(project).filter(canSee).map((from) => ({ from, decisions: projectBrief(store, from)?.decisions ?? [] }));
 }

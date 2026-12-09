@@ -110,7 +110,7 @@ const quietMigration = body.projects.filter((p) => p.quiet && byMigration(p.proj
 const finishedMigration = body.projects.filter((p) => (p.quiet || p.back) && byMigration(p.project) && ['done', 'archived'].includes(row(p.project)!.state));
 const newMigration = body.projects.filter((p) => byMigration(p.project) && p.chips.some((c) => c === 'new-idea' || c === 'new-project'));
 const capped = [view.waiting.late, view.waiting.after, view.quiet, view.back, view.decided, view.safety];
-const lifeNames = registry.list().filter((p) => isLifeArea(p)).map((p) => p.name)
+const lifeNames = registry.list().filter((p) => isLifeArea(p, registry.areaOf(p.name))).map((p) => p.name)
   .filter((name) => new RegExp(`(^|[^a-z0-9-])${name.replace(/[-]/g, '\\-')}([^a-z0-9-]|$)`).test(view.lineSentence));
 
 const counts: [string, number][] = [

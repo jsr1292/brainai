@@ -17,6 +17,7 @@ import { pagesSubnav } from './skillViews.js';
 import { chainList, factEvents, kindWord, pickerFold, replacedCard, replacedNote, replacesBox } from './factViews.js';
 import type { Supersession, SupersessionStore } from '../memory/supersessions.js';
 import { shortDay } from '../timezone.js';
+import { ancestorsOf } from '../projects/tree.js';
 
 export type ReplacedItem = ReturnType<SupersessionStore['replacedList']>[number];
 import { backupProblems, reasonText, type FactField } from './errorText.js';
@@ -594,8 +595,16 @@ ${extra.picker ? pickerFold(m, extra.picker, extra.pickAll ?? false, now, extra.
 
 /** Checkboxes for the projects a read-only connection may read, the given ones ticked. */
 export function projectChoices(all: string[], picked: string[]): SafeHtml {
+  // A ticked project includes its sub-projects: they show as covered (ticked, not sent) with the project that covers them.
+  const coveredBy = (p: string) => (picked.includes(p) ? undefined : ancestorsOf(p).find((a) => picked.includes(a)));
   return html`<fieldset class="project-choices"><legend>${t('inbox.settings.projectsItCanRead')}</legend>
-  ${all.length === 0 ? html`<p class="quiet">${t('inbox.settings.noProjects')}</p>` : all.map((p) => html`<label class="choice"><input type="checkbox" name="projects" value="${p}"${picked.includes(p) ? ' checked' : ''}> ${p}</label>`)}
+  <p class="quiet">${t('inbox.settings.projectsIncludeSubs')}</p>
+  ${all.length === 0 ? html`<p class="quiet">${t('inbox.settings.noProjects')}</p>` : all.map((p) => {
+    const parent = coveredBy(p);
+    return parent !== undefined
+      ? html`<label class="choice covered"><input type="checkbox" value="${p}" checked disabled> ${p} <span class="quiet">${t('inbox.settings.coveredBy', { parent })}</span></label>`
+      : html`<label class="choice"><input type="checkbox" name="projects" value="${p}"${picked.includes(p) ? ' checked' : ''}> ${p}</label>`;
+  })}
 </fieldset>`;
 }
 

@@ -760,6 +760,12 @@ function start(root) {
       }
     }
 
+    // A sub-project hangs from its parent by a straight, faint line (the tree, not a thread: always drawn, whatever Threads says).
+    if (pT > 0) for (const e of data.tree ?? []) {
+      const A = P3(nodes[e.parent].pos), B = P3(nodes[e.child].pos);
+      cx.strokeStyle = ink(0.14 * pT * fog((A.z + B.z) / 2)); cx.lineWidth = 1; cx.beginPath(); cx.moveTo(A.x, A.y); cx.lineTo(B.x, B.y); cx.stroke();
+    }
+
     // Places and projects, back to front. Their text is laid out in one pass (sceneLabels), then drawn over them.
     // The core's rings count as a sphere: text goes round them.
     const items = [], marks = pC > 0.5 ? [{ id: 'you', x: core.x, y: core.y, r: base * 0.25 }] : [], named0 = [], callouts = [], spots = [], rings = [];

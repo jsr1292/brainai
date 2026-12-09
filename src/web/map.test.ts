@@ -90,3 +90,15 @@ test('the Projects page keys its dots and ends with a row of links', async (t) =
   assert.match(home, /<p class="key dot-key"[^>]*><span><span class="pdot d-wait"[^>]*><\/span> waiting on you<\/span><span><span class="pdot d-on"[^>]*><\/span> being worked on<\/span><span><span class="pdot d-quiet"[^>]*><\/span> quiet<\/span><\/p>/);
   assert.match(home, /<p class="home-links"><a href="\/map">Five areas<\/a><a href="\/graph">Graph<\/a><a href="\/discussions">Discussions<\/a><\/p>/);
 });
+
+test('the map lists an open sub-project right after its parent, and leaves out one under a Personal root', async (t) => {
+  const { app, f } = await start(t);
+  const r = app.deps.registry;
+  r.create('gpx/tracks', { state: 'open' }, 'owner');
+  r.create('gpx/tracks/lap-times', { state: 'parked' }, 'owner');
+  r.create('budget/taxes', { state: 'open' }, 'owner');
+  const page = await (await f('/map')).text();
+  const at = (name: string) => page.indexOf(`<a href="/?project=${encodeURIComponent(name)}#p-areas"`);
+  assert.ok(at('gpx') > 0 && at('gpx/tracks') > at('gpx') && at('gpx/tracks/lap-times') > at('gpx/tracks'));
+  assert.equal(at('budget/taxes'), -1);
+});

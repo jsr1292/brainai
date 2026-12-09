@@ -4,9 +4,9 @@
  * exported (Save a copy, Remove BrainAI), so none may climb out of its folder.
  */
 import Database from 'better-sqlite3';
-import { PROJECT_RE } from '../memory/service.js';
 import { EXT } from '../images/clean.js';
 import { PAGE_AREAS } from '../pages/types.js';
+import { isProjectPath } from '../projects/tree.js';
 import { AREAS } from '../projects/types.js';
 import { SKILL_NAME_RE, skillFilePathOk } from '../skills/types.js';
 import { shown } from './shown.js';
@@ -15,7 +15,7 @@ const IMAGE_ID_RE = /^[0-9a-f]{24}$/;
 
 type Rule = { table: string; column: string; ok: (v: string) => boolean };
 
-const projectOk = (v: string): boolean => PROJECT_RE.test(v);
+const projectOk = (v: string): boolean => isProjectPath(v);
 
 const RULES: Rule[] = [
   { table: 'skills', column: 'name', ok: (v) => SKILL_NAME_RE.test(v) },

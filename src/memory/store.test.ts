@@ -384,3 +384,15 @@ test('projectActivity rows say what kind of memory changed', () => {
   store.insert({ kind: 'roadmap', content: 'Now: work', project: 'wildlog', tags: [], embedding: vec(1), by: 'owner' });
   assert.deepEqual(new Set(store.projectActivity('wildlog', 10).map((r) => r.kind)), new Set(['decision', 'roadmap']));
 });
+
+test('a grant filter covers the project and its sub-projects, never look-alike names', () => {
+  const { store } = setup();
+  const byId = new Map<string, string>();
+  const put = (project: string, n: number) => { byId.set(store.insert({ kind: 'decision', content: `fact in ${project}`, project, tags: [], embedding: vec(n), by: 'owner' }).id, project); };
+  put('conciliaciones', 0); put('conciliaciones/grupo-x', 1);
+  put('conciliaciones-old', 2); put('conciliaciones2', 3); put('conciliacionesx/a', 4);
+  const seen = (projects: string[]) => store.activeEmbeddings({ projects }).map((e) => byId.get(e.id)).sort();
+  assert.deepEqual(seen(['conciliaciones']), ['conciliaciones', 'conciliaciones/grupo-x']);
+  assert.deepEqual(seen(['conciliaciones/grupo-x']), ['conciliaciones/grupo-x']);
+  assert.deepEqual(seen([]), []);
+});

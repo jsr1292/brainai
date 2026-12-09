@@ -11,6 +11,7 @@ import { localDay } from '../timezone.js';
 import { liveDuring, versionAt, versionsOf, type Version } from './history.js';
 import type { ReviewStore } from './store.js';
 import type { Chip, ProjectWeek, ReviewBody, ReviewWindow, SafetyFlag } from './types.js';
+import { compareAsTree } from '../projects/tree.js';
 
 const DAY_MS = 86_400_000;
 const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
@@ -222,7 +223,7 @@ export function buildReview(src: BuildSources, w: ReviewWindow): ReviewBody {
   return {
     format: 1,
     monday: w.monday,
-    projects: [...weeks.values()].filter((p) => hasAnything(p) || p.dated > 0 || p.undated > 0).sort((a, b) => a.project.localeCompare(b.project)),
+    projects: [...weeks.values()].filter((p) => hasAnything(p) || p.dated > 0 || p.undated > 0).sort((a, b) => compareAsTree(a.project, b.project)),
     decisions,
     growth,
     digest: { totals: digest.totals, writers: digest.writers, lookupsSince: digest.lookupsSince },

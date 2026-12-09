@@ -221,7 +221,7 @@ test('Find lights projects by name, one-liner, page titles, place labels and thr
       proj({ name: 'outline' }),
       proj({ name: 'wildlog' }),
     ],
-    threads: [{ a: 2, b: 3, strength: 1, links: 2, words: ['restic', 'nas'] }],
+    threads: [{ a: 2, b: 3, strength: 1, links: 2, words: ['restic', 'nas'] }], tree: [],
     profileFacts: 0,
     places: [{ id: 'minipc', label: 'Mini PC' }],
   };
@@ -278,7 +278,7 @@ test('an unpinned Personal project is named only on hover, when selected or foun
 test('Find on a place label or a page title lights an unpinned Personal project but leaves it unnamed', () => {
   const data: GraphOverview = {
     projects: [proj({ name: 'garden-plot', area: 'personal', unlabelled: true, runsOn: ['mac'], pages: ['Seed list'] })],
-    threads: [], profileFacts: 0, places: [{ id: 'mac', label: 'Mac' }],
+    threads: [], tree: [], profileFacts: 0, places: [{ id: 'mac', label: 'Mac' }],
   };
   assert.deepEqual([...g.localMatches(data, 'mac')], [0], 'still lit, with its brackets, as the Mac diamond lights it');
   const named = (q: string) => g.nameShown(true, { hover: false, focus: false, found: g.nameMatch('garden-plot', q) });

@@ -504,3 +504,10 @@ test('a PageError shows in Spanish through errorText and keeps its English messa
   assert.equal(runWithLocale('es', () => errorText(e)), 'No hay ninguna página con el id abc');
   assert.equal(errorText(e), 'No page with id abc');
 });
+
+test('a page filed under a sub-project reports the area of the root project', async () => {
+  const { pages, registry } = await setup();
+  registry.create('wildlog/trails', { state: 'open' }, 'owner');
+  const p = await pages.create({ title: 'trails page', project: 'wildlog/trails', body: 'x' }, 'owner');
+  assert.equal(pages.areaOf(p), 'apps');
+});

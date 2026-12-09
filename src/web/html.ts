@@ -195,6 +195,7 @@ ${theme ? raw(`<meta name="theme-color" content="${THEME_COLOURS[theme]}">`) : r
 <script src="${asset('theme.js')}"></script>
 <link rel="stylesheet" href="${asset('style.css')}">
 <link rel="stylesheet" href="${asset('desk.css')}" media="screen and (min-width: 1100px)">
+<link rel="stylesheet" href="${asset('tree.css')}">
 ${raw(`<script type="application/json" id="i18n">${clientJson()}</script>`)}
 <script src="${asset('i18n.js')}"></script>
 <script src="${asset('app.js')}" defer></script>

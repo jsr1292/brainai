@@ -22,7 +22,10 @@ export function tidyProposalRoutes(d: AppDeps): Router {
   router.post('/tidy-proposals/:id/approve', owner, async (req, res) => {
     const id = req.params.id as string;
     try {
-      const r = await d.tidy.approve(id, { retire: str(req, 'retire') === '1' });
+      // A move proposal's form lists what is still ticked and where each goes; anything else applies the proposal as made.
+      const ticked = [req.body?.move].flat().filter((x): x is string => typeof x === 'string');
+      const items = str(req, 'edited') === '1' ? ticked.map((fid) => ({ id: fid, to: str(req, `to_${fid}`) })) : undefined;
+      const r = await d.tidy.approve(id, { retire: str(req, 'retire') === '1', items });
       invalidateSideStatus();
       noteDecision(d.service, { id, at: d.now().getTime(), message: tKey(r.say.key, r.say.params), undo: r.undoable ? { kind: 'tidy-approved' } : undefined });
       res.redirect(303, nextHref(str(req, 'next')) ?? '/approvals');

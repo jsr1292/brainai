@@ -282,3 +282,29 @@ test('A12: the facts tree shows a fact\'s date and source under its text, and no
   assert.match(file, new RegExp(`${set.memory.id}\\n\\nThe permit expires\\n\\n_valid until 2026-12-31; source: owner_said \\(set by owner\\) \\(by phone\\)_\\n`));
   assert.doesNotMatch(file.split('An older fact')[1]!.split('###')[0]!, /_valid|_source/);
 });
+
+test('a sub-project exports to facts/<path>.md next to its parent, and its pages go under the root area (sub-projects, task 8)', async () => {
+  const { deps, registry, remember, pages } = await setup();
+  registry.create('conciliaciones', { state: 'open', area: 'work' }, 'owner');
+  registry.create('conciliaciones/grupo-x', { state: 'open' }, 'owner');
+  await remember('decision', 'ROOTRULE match by invoice', 'conciliaciones');
+  await remember('decision', 'GROUPRULE round to cents', 'conciliaciones/grupo-x');
+  await pages.create({ title: 'Group X notes', project: 'conciliaciones/grupo-x', body: 'Notes.' }, 'owner');
+  const tree = exportTree(deps, new Date());
+  assert.match(tree.get('facts/conciliaciones.md') ?? '', /ROOTRULE/);
+  assert.match(tree.get('facts/conciliaciones/grupo-x.md') ?? '', /GROUPRULE/);
+  assert.doesNotMatch(tree.get('facts/conciliaciones.md') ?? '', /GROUPRULE/);
+  assert.ok(tree.has('pages/work/conciliaciones/grupo-x/group-x-notes.md'), [...tree.keys()].join('\n'));
+});
+
+test('writeTree writes a file next to a folder of the same name', async (t) => {
+  const { deps, registry, remember } = await setup();
+  registry.create('conciliaciones', { state: 'open', area: 'work' }, 'owner');
+  registry.create('conciliaciones/grupo-x', { state: 'open' }, 'owner');
+  await remember('decision', 'ROOTRULE', 'conciliaciones');
+  await remember('decision', 'GROUPRULE', 'conciliaciones/grupo-x');
+  const dir = tmp(t);
+  writeTree(dir, exportTree(deps, new Date()));
+  assert.ok(existsSync(join(dir, 'facts/conciliaciones.md')));
+  assert.ok(existsSync(join(dir, 'facts/conciliaciones/grupo-x.md')));
+});

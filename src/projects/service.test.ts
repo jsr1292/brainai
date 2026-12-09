@@ -526,3 +526,40 @@ test('a card says when its work is not safe, from the learning layer', async () 
   void db;
   assert.equal(p.home(new Date()).sections.flatMap((s) => [...s.live, ...s.quiet])[0]!.safeWarning, true);
 });
+
+test('setting the area of a sub-project is refused, and a change to the root area changes areaOf for the child', async () => {
+  const { memories, registry, projects } = make();
+  await memories.remember({ kind: 'decision', content: 'Conciliaciones matches bank lines to invoices', project: 'conciliaciones' }, owner);
+  registry.setInfo('conciliaciones', { area: 'apps' }, 'owner');
+  registry.create('conciliaciones/grupo-x', { state: 'open' }, 'owner');
+  await memories.remember({ kind: 'decision', content: 'Grupo X sends statements as CSV', project: 'conciliaciones/grupo-x' }, owner);
+  assert.throws(() => registry.setInfo('conciliaciones/grupo-x', { area: 'tools' }, 'owner'), isInvalid(/area/));
+  assert.throws(() => registry.create('conciliaciones/grupo-y', { state: 'open', area: 'tools' }, 'owner'), isInvalid(/area/));
+  assert.equal(registry.get('conciliaciones/grupo-x')!.area, null);
+  assert.equal(projects.areaOf('conciliaciones'), 'apps');
+  assert.equal(projects.areaOf('conciliaciones/grupo-x'), 'apps');
+  registry.setInfo('conciliaciones', { area: 'tools' }, 'owner');
+  assert.equal(projects.areaOf('conciliaciones/grupo-x'), 'tools');
+  assert.equal(projects.areaOf('nope'), null);
+  // The child is not a tile of its own: it is listed under its root, which sits in the root's area.
+  const home = projects.home(new Date('2026-11-03T10:00:00Z'));
+  const sec = home.sections.find((s) => s.area === 'tools')!;
+  assert.ok([...sec.live, ...sec.quiet].some((c) => c.project.name === 'conciliaciones'));
+  assert.ok(![...sec.live, ...sec.quiet].some((c) => c.project.name === 'conciliaciones/grupo-x'));
+  assert.deepEqual(home.subs.conciliaciones!.map((c) => c.project.name), ['conciliaciones/grupo-x']);
+});
+
+test('a sub-project of a personal root is a life area, folded away like its root', async () => {
+  const { memories, registry, projects } = make();
+  await memories.remember({ kind: 'decision', content: 'Finances tracks the monthly budget', project: 'finances' }, owner);
+  registry.setInfo('finances', { area: 'personal' }, 'owner');
+  registry.create('finances/taxes', { state: 'open' }, 'owner');
+  await memories.remember({ kind: 'decision', content: 'Taxes are filed in spring', project: 'finances/taxes' }, owner);
+  const home = projects.home(new Date('2026-11-03T10:00:00Z'));
+  const sec = home.sections.find((s) => s.area === 'personal')!;
+  // Folded away like its root: the root is the life area, and its sub-project is listed under it.
+  assert.ok(sec.lifeAreas.some((c) => c.project.name === 'finances'));
+  assert.ok(!sec.live.some((c) => c.project.name === 'finances/taxes'));
+  assert.deepEqual(home.subs.finances!.map((c) => c.project.name), ['finances/taxes']);
+  assert.ok(home.personal.some((c) => c.project.name === 'finances/taxes'));
+});

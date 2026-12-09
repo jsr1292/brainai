@@ -125,3 +125,19 @@ test('cli aliases add / list / remove', async () => {
   await assert.rejects(COMMANDS.aliases(ctx(['remove', 'coyote'])));
   await assert.rejects(COMMANDS.aliases(ctx([])));
 });
+
+test('projectOverlaps never offers a project with its ancestor, descendant or sibling, even at similarity 1', async () => {
+  const { store, add } = setup();
+  const text = 'bank statements arrive as csv every morning';
+  await add('decision', text, 'conciliaciones');
+  await add('decision', text, 'conciliaciones/sucursal-1');
+  await add('decision', text, 'conciliaciones/grupo-x');
+  await add('decision', text, 'conciliaciones/grupo-x/sucursal-2');
+  await add('decision', text, 'conciliaciones/grupo-x/sucursal-3');
+  await add('decision', text, 'conciliaciones/sucursal-1/caja');
+  assert.deepEqual(projectOverlaps(store, 0.5), []);
+  // Unrelated projects with the same text are still offered.
+  await add('decision', text, 'otro');
+  assert.ok(projectOverlaps(store, 0.5).length > 0);
+  assert.ok(projectOverlaps(store, 0.5).every((o) => o.smaller.project.split('/')[0] !== o.larger.project.split('/')[0]));
+});

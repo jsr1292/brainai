@@ -140,3 +140,17 @@ test('the short rules keep the review\'s phrases: explain-again saves, secrets i
   assert.ok(rule(14).includes('explain the why and what each command means as you go'), rule(14));
   assert.ok(rule(14).includes('Afterwards call set_project_area with a short note, and record_lesson with the handbook page you wrote or updated for that topic (one page per topic, from the real case, in plain words).'), rule(14));
 });
+
+test('the instructions teach the sub-project saving rule and to sort with move_to_project (sub-projects, task 7)', () => {
+  assert.match(OPERATING_RULES, /rule that applies to every unit in the parent/);
+  assert.match(OPERATING_RULES, /exception for one unit in that unit's sub-project/);
+  assert.match(OPERATING_RULES, /name sub-projects by path \(`parent\/child`\)/);
+  assert.match(OPERATING_RULES, /use move_to_project, not update_memory, when sorting a project into sub-projects/);
+});
+
+test('the path-naming rule is stated once, and the read-only instructions mention sub-projects (sub-projects, task 8)', () => {
+  assert.equal(OPERATING_RULES.split('name sub-projects by path').length - 1, 1);
+  assert.match(OPERATING_RULES, /reuse names from list_projects/);
+  assert.match(readOnlyInstructions(['conciliaciones']), /sub-projects/);
+  assert.match(readOnlyInstructions(['conciliaciones']), /`parent\/child`/);
+});

@@ -66,7 +66,7 @@ test('tidy_session returns a group with why, kinds, dates, allowed proposals and
   assert.deepEqual(d.facts.map((f: any) => f.id).sort(), [a.id, b.id].sort());
   assert.equal(d.facts[0].content.length > 0, true);
   assert.ok(d.cluster_id && d.cursor && d.because && d.why);
-  assert.equal(d.allowed_proposals.length, 4);
+  assert.equal(d.allowed_proposals.length, 5);
   assert.match((await c.call('tidy_session', { project: 'p', cursor: d.cursor })).text, /Nothing to tidy/);
   assert.equal((await c.call('tidy_session', { project: ' ' })).isError, true);
 });
@@ -103,4 +103,15 @@ test('propose_tidy with an unknown page section lists the section names as data,
   assert.equal(r.isError, true);
   assert.match(r.text.split('\n')[0]!, /^Page \S+ has no section nope; its sections, as data:$/);
   assert.match(r.text, /<pages>\n\{"sections":\["top","stack"\]\}\n<\/pages>/);
+});
+
+test('propose_tidy accepts move_to_project items without a group and refuses a target outside the tree', async () => {
+  const c = await connect('full', { name: 'Codex' });
+  const a = await c.save(A);
+  const ok = await c.call('propose_tidy', { proposal: { move_to_project: { items: [{ id: a.id, kind: 'fact', to: 'p/uno' }] } }, reason: 'sort' });
+  assert.notEqual(ok.isError, true, ok.text);
+  const b = await c.save(B);
+  const bad = await c.call('propose_tidy', { proposal: { move_to_project: { items: [{ id: b.id, kind: 'fact', to: 'elsewhere' }] } }, reason: 'sort' });
+  assert.equal(bad.isError, true);
+  assert.match(bad.text, /tree/);
 });

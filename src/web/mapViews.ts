@@ -8,6 +8,7 @@ import { CHECK_AREAS, type AreaState, type CheckArea, type ShownStatus } from '.
 import { t, tHtml } from '../i18n/index.js';
 import { html, type SafeHtml } from './html.js';
 import { areaKey, areaRing, checkName, checkTerm, placeName, statusWord } from './projectsViews.js';
+import { depth, lastSegment } from '../projects/tree.js';
 import { timeAgo } from './when.js';
 
 export interface MapRow { name: string; areas: AreaState[]; next: string | null }
@@ -56,7 +57,7 @@ ${v.sections.map((s) => html`<section class="map-area" aria-labelledby="map-${s.
 <h2 id="map-${s.area ?? 'unsorted'}">${areaRing(s.area)}${placeName(s.area)}</h2>
 <div class="map-scroll"><table class="map-table">
 <thead><tr><th scope="col">${t('map.project')}</th>${CHECK_AREAS.map((a) => html`<th scope="col" title="${checkTerm(a)}">${checkName(a)}</th>`)}<th scope="col">${t('map.next')}</th></tr></thead>
-<tbody>${s.rows.map((r) => html`<tr><th scope="row"><a href="${panelAreas(r.name)}">${r.name}</a></th>${CHECK_AREAS.map((a) => cell(r.name, r.areas.find((x) => x.area === a)!, v.now))}<td class="mnext">${r.next ?? ''}</td></tr>`)}</tbody>
+<tbody>${s.rows.map((r) => html`<tr><th scope="row"><a href="${panelAreas(r.name)}"${depth(r.name) > 1 ? html` title="${r.name}" class="mproj d${depth(r.name) - 1}"` : ''}>${depth(r.name) > 1 ? lastSegment(r.name) : r.name}</a></th>${CHECK_AREAS.map((a) => cell(r.name, r.areas.find((x) => x.area === a)!, v.now))}<td class="mnext">${r.next ?? ''}</td></tr>`)}</tbody>
 </table></div>
 </section>`)}
 ${historyLines(v)}

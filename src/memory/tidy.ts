@@ -1,4 +1,5 @@
 import { isStatus } from './brief.js';
+import { inSameTree } from '../projects/tree.js';
 import { cosine } from './embedder.js';
 import type { MemoryStore } from './store.js';
 import type { Memory } from './types.js';
@@ -52,6 +53,8 @@ export function projectOverlaps(store: MemoryStore, floor = SAME_PROJECT_FLOOR):
   }
   const found: Overlap[] = [];
   for (const [x, y] of pairs([...vectors.keys()].sort())) {
+    // Parts of one tree (a project, its sub-projects and theirs) are never the same project: no merge is offered inside a tree.
+    if (inSameTree(x, y)) continue;
     if (store.isProjectPairDismissed(x, y)) continue;
     const [small, large] = vectors.get(x)!.length <= vectors.get(y)!.length ? [x, y] : [y, x];
     const others = vectors.get(large)!;

@@ -39,7 +39,7 @@ export const common_es: Record<keyof typeof common, Entry> = {
   'err.fact.contentLongRoadmap': 'La hoja de ruta tiene {n} caracteres; el límite es {max}. Acórtala, quita lo ya terminado o lo que ya figura en los archivos del proyecto, y vuelve a guardar.',
   'err.fact.tagsMax': 'Etiquetas: usa {max} como máximo.',
   'err.fact.tagBad': 'Etiquetas: «{tag}» no está permitida. Usa minúsculas, números y guiones, hasta 40 caracteres.',
-  'err.fact.project': 'Proyecto: usa minúsculas, números y guiones, hasta 63 caracteres.',
+  'err.fact.project': 'Proyecto: usa minúsculas, números y guiones, hasta 63 caracteres, en hasta 3 niveles unidos por "/", como a/b/c.',
   'err.fact.keysWords': 'Palabras clave: usa {max} palabras como máximo (has escrito {n}).',
   'err.fact.keysChars': 'Palabras clave: usa {max} caracteres como máximo (has escrito {n}).',
   'err.meta.date': 'Válido hasta: elige una fecha real.',

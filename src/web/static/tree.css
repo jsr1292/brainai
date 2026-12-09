@@ -1,0 +1,54 @@
+/*
+ * Sub-projects (a project's path of up to 3 levels). Linked after style.css and desk.css at every width: style.css is locked
+ * to the phone snapshot (phoneStyle.test), so the tree's own rules live here. Colours and sizes are tokens, never literals.
+ */
+
+/* A sub-project's row under its parent: indented one step per level. */
+.row.psub { padding-left: 32px; }
+.row.psub.d2 { padding-left: 48px; }
+@media (min-width: 1100px) {
+  .prows .row.prow.psub, .pfolds .row.prow.psub { padding-left: 32px; }
+  .prows .row.prow.psub.d2, .pfolds .row.prow.psub.d2 { padding-left: 48px; }
+  .phome.has-panel > .plist .pfolds .fold-list .row.prow.psub { padding-left: 36px; }
+  .phome.has-panel > .plist .pfolds .fold-list .row.prow.psub.d2 { padding-left: 52px; }
+  /* The sheet's bar already names the whole path. */
+  html.desk-on .pcrumb { display: none; }
+  .desk-crumb a { color: inherit; text-decoration: none; }
+  .desk-crumb a:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+}
+
+/* A tile with sub-projects: the tile's li is the card, so its fold sits inside it and the li grows with it. */
+.ptiles > li.has-subs { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+.ptiles > li.has-subs > .ptile { flex: 1; height: auto; border: 0; background: none; }
+.ptiles > li.has-subs:has(> .is-selected) { border-color: var(--fg); }
+.ptiles .subs > summary { min-height: 36px; padding: 0 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--t-sub); font-weight: 500; }
+.ptiles .subs .row.prow { grid-template-columns: 8px minmax(0, 1fr) auto; grid-template-areas: "dot name chip"; min-height: 36px; padding: 6px 14px 6px 28px; gap: 8px; }
+.ptiles .subs .row.prow.psub.d2 { padding-left: 44px; }
+.ptiles .subs .row.prow > .pdot { grid-area: dot; }
+.ptiles .subs .row.prow > .prow-name { grid-area: name; }
+.ptiles .subs .row.prow > .prow-chip { grid-area: chip; }
+.ptiles .subs .prow-next, .ptiles .subs .prow-when { display: none; }
+
+/* The Map: a sub-project's row is indented by depth and shows its last segment (the full path is the title). */
+.mproj { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.mproj.d1 { padding-left: 14px; }
+.mproj.d2 { padding-left: 28px; }
+
+/* The Inbox move proposal's rows: checkbox and excerpt, then "to [select]" beneath, a hairline between rows, no bullets. */
+.move-items { list-style: none; margin: 0.5rem 0; padding: 0; }
+.move-items > li { padding: 0.625rem 0; }
+.move-items > li + li { border-top: 1px solid var(--line); }
+.move-items .move-to { display: flex; align-items: center; gap: 0.5rem; margin: 0.25rem 0 0 2.25rem; color: var(--muted); }
+.move-items .move-to select { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+
+/* The page title of a sub-project breaks after a slash, not inside a segment. */
+.pseg { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+
+/* Inbox, phone: the move-to-project proposal's form is one column (the shared approval-card grid is for the quote cards). */
+@media (max-width: 719px) {
+  .tidy-proposal form:has(.move-items) { display: block; }
+  .tidy-proposal form:has(.move-items) .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .tidy-proposal form:has(.move-items) .actions > .primary { flex: 1 1 100%; width: 100%; }
+  .tidy-proposal form:has(.move-items) .actions > .ghost { margin-left: auto; }
+  .tidy-proposal .move-items select { max-width: 100%; }
+}

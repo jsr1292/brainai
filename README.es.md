@@ -112,6 +112,11 @@ ordenador y pasar más adelante a un servidor sin perder ningún recuerdo.
 - **Trae lo que ya tienes.** Pega lo que ChatGPT, Claude o Gemini recuerdan de ti y marca lo que quieres conservar,
   deja que un asistente de programación proponga datos a partir de las carpetas de tus proyectos, o añade un archivo
   Markdown como página.
+- **Subproyectos.** Un proyecto puede tener subproyectos, escritos como una ruta de hasta 3 niveles: `conciliaciones`,
+  `conciliaciones/grupo-x`, `conciliaciones/grupo-x/sucursal-1`. Un subproyecto necesita que exista antes su proyecto
+  padre. Su informe incluye además las decisiones y páginas de sus ancestros, las más cercanas primero y cada una con su
+  origen; si dos reglas difieren, gana la del proyecto más cercano. Una conexión de solo lectura con permiso sobre un
+  proyecto también lee sus subproyectos (nunca sus padres), y mover o renombrar un padre mueve todo su árbol.
 - **El panel:** proyectos y sus páginas, una revisión semanal de lo que se movió, el estado de la memoria,
   imágenes y diagramas en las páginas, en un ordenador o en un móvil.
 - **Debates:** haz la misma pregunta a varios asistentes y deja que se respondan entre sí por rondas.

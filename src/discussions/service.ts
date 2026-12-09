@@ -174,7 +174,9 @@ export class DiscussionService {
     const model = checkModel(caller.model);
     const title = checkTitle(a.title);
     const question = checkText('question', a.question, MAX_TEXT);
-    const project = checkProject(blankToUndefined(a.project));
+    // Filed under the real name: an old name of a renamed or moved project lands in its tree.
+    const typedProject = checkProject(blankToUndefined(a.project));
+    const project = typedProject === null ? null : this.memory.canonicalPath(typedProject);
     const includeLimited = a.includeLimited !== false;
     // Hidden from discussions-only connections means hidden from this opener too: it could never read it again.
     if (!includeLimited && caller.access === 'discussions') {

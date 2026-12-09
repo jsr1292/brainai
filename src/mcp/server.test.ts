@@ -99,6 +99,19 @@ test('project_brief of an unknown project names the closest projects', async () 
   assert.match(none.text, /^No memories for project "zzz"\. Call list_projects/);
 });
 
+test('recall on a branch says the nearest rule wins when levels are mixed, and says nothing when they are not', async () => {
+  const { call } = await connect();
+  await call('remember', { kind: 'decision', content: 'Retention rule for the whole tree', project: 'conciliaciones' });
+  await call('remember', { kind: 'decision', content: 'Retention rule for grupo x', project: 'conciliaciones/grupo-x' });
+  const mixed = await call('recall', { query: 'retention rule', project: 'conciliaciones/grupo-x' });
+  assert.match(mixed.text, /nearest project's rule wins/);
+  assert.match(mixed.text, /"level":"this"/);
+  assert.match(mixed.text, /"level":"inherited"/);
+  await call('remember', { kind: 'decision', content: 'Retention rule for casa', project: 'casa' });
+  const single = await call('recall', { query: 'retention rule casa', project: 'casa' });
+  assert.doesNotMatch(single.text, /nearest project's rule wins/);
+});
+
 test('remember → recall round trip, attributed to the connected client, wrapped as data', async () => {
   const { call } = await connect('Grok');
   assert.match((await call('remember', { kind: 'decision', content: 'casa uses SQLite', project: 'casa' })).text, /^Saved\./);
@@ -1711,4 +1724,120 @@ test('check_first only fires on the project latest status (not an older separate
   assert.equal(recalledCove[0].age_days, 20);
   assert.ok(recalledCove[0].newer_status);
   assert.equal('check_first' in recalledCove[0], false);
+});
+
+test('set_project_info creates the registry row of a sub-project when its parent exists, and refuses it when not', async () => {
+  const { call, registry } = await connect('Grok');
+  await call('remember', { kind: 'decision', content: 'Conciliaciones matches bank lines to invoices', project: 'conciliaciones' });
+  const ok = await call('set_project_info', { project: 'conciliaciones/grupo-x', one_liner: 'Statements from Grupo X' });
+  assert.equal(ok.isError, false, ok.text);
+  assert.equal(registry.get('conciliaciones/grupo-x')!.oneLiner, 'Statements from Grupo X');
+  const area = await call('set_project_info', { project: 'conciliaciones/grupo-x', area: 'apps' });
+  assert.equal(area.isError, true);
+  assert.match(area.text, /area/i);
+  const orphan = await call('set_project_info', { project: 'nope/x', one_liner: 'Something' });
+  assert.equal(orphan.isError, true);
+  assert.match(orphan.text, /nope/);
+  assert.equal(registry.get('nope/x'), undefined);
+});
+
+test('set_project_info on a new sub-project with a refused field leaves no registry row', async () => {
+  const { call, registry } = await connect('Grok');
+  await call('remember', { kind: 'decision', content: 'Conciliaciones matches bank lines to invoices', project: 'conciliaciones' });
+  const bad = await call('set_project_info', { project: 'conciliaciones/grupo-x', one_liner: 'Statements', url: 'javascript:alert(1)' });
+  assert.equal(bad.isError, true);
+  assert.equal(registry.get('conciliaciones/grupo-x'), undefined);
+});
+
+async function treeBrain() {
+  const given = makeService();
+  const owner = await connect('Claude Code', {}, given);
+  for (const [project, content] of [
+    ['conciliaciones', 'Parent rule: statements are kept seven years'],
+    ['conciliaciones/grupo-x', 'Grupo X rule: statements arrive monthly'],
+    ['conciliaciones/grupo-x/sucursal-1', 'Sucursal 1 rule: statements arrive weekly'],
+    ['conciliaciones/grupo-y', 'Grupo Y rule: statements arrive daily'],
+  ] as const) {
+    const r = await owner.call('remember', { kind: 'decision', content, project });
+    assert.equal(r.isError, false, r.text);
+  }
+  for (const [project, name] of [['conciliaciones', 'Parent'], ['conciliaciones/grupo-x', 'Grupo X'], ['conciliaciones/grupo-y', 'Grupo Y']] as const) {
+    const st = await owner.call('remember', { kind: 'summary', content: `${name} status: matching works`, project });
+    assert.equal(st.isError, false, st.text);
+    const rm = await owner.call('remember', { kind: 'roadmap', content: `Now: ${name} import`, project });
+    assert.equal(rm.isError, false, rm.text);
+  }
+  const ro = await connect('Grok', { access: 'projects', projects: ['conciliaciones/grupo-x'] }, given);
+  return { owner, ro };
+}
+
+test('a read-only grant on a sub-project: recall with no project returns only that branch', async () => {
+  const { ro } = await treeBrain();
+  const r = await ro.call('recall', { query: 'statements rule' });
+  assert.match(r.text, /Grupo X rule/);
+  assert.match(r.text, /Sucursal 1 rule/);
+  assert.doesNotMatch(r.text, /Parent rule/);
+  assert.doesNotMatch(r.text, /Grupo Y rule/);
+});
+
+test('a read-only grant on a sub-project: recall on a granted descendant works and never brings the parent in', async () => {
+  const { ro } = await treeBrain();
+  const r = await ro.call('recall', { query: 'statements rule', project: 'conciliaciones/grupo-x/sucursal-1' });
+  assert.equal(r.isError, false);
+  assert.match(r.text, /Sucursal 1 rule/);
+  assert.doesNotMatch(r.text, /Parent rule/);
+  const branch = await ro.call('recall', { query: 'statements rule', project: 'conciliaciones/grupo-x' });
+  assert.match(branch.text, /Grupo X rule/);
+  assert.doesNotMatch(branch.text, /Parent rule/);
+  const parent = await ro.call('recall', { query: 'statements rule', project: 'conciliaciones' });
+  assert.match(parent.text, /not one of the projects this connection can read/);
+  assert.doesNotMatch(parent.text, /Parent rule/);
+});
+
+test('a read-only grant on a sub-project: project_brief works on the grandchild and refuses the parent with full paths', async () => {
+  const { ro } = await treeBrain();
+  const child = await ro.call('project_brief', { project: 'conciliaciones/grupo-x/sucursal-1' });
+  assert.match(child.text, /Sucursal 1 rule/);
+  const parent = await ro.call('project_brief', { project: 'conciliaciones' });
+  assert.match(parent.text, /not one of the projects this connection can read/);
+  assert.match(parent.text, /\["conciliaciones\/grupo-x"\]/);
+  assert.doesNotMatch(parent.text, /Parent rule/);
+  const sibling = await ro.call('project_brief', { project: 'conciliaciones/grupo-y' });
+  assert.match(sibling.text, /not one of the projects/);
+});
+
+test('a read-only grant on a sub-project: list_projects and whats_left show the branch by full path, not the parent', async () => {
+  const { ro } = await treeBrain();
+  const list = await ro.call('list_projects');
+  const names = JSON.parse(list.text.slice(list.text.indexOf('<memories>\n') + 11, list.text.lastIndexOf('\n</memories>'))).map((p: any) => p.project);
+  assert.deepEqual([...names].sort(), ['conciliaciones/grupo-x', 'conciliaciones/grupo-x/sucursal-1']);
+  const left = await ro.call('whats_left');
+  const leftNames = dataOf(left.text).projects.map((p: any) => p.project);
+  assert.ok(leftNames.includes('conciliaciones/grupo-x'), left.text);
+  assert.ok(!leftNames.includes('conciliaciones') && !leftNames.includes('conciliaciones/grupo-y'), left.text);
+  const recent = await ro.call('recent_work', { days: 7 });
+  const seen = dataOf(recent.text).statuses.map((m: any) => m.project);
+  assert.ok(seen.includes('conciliaciones/grupo-x'), recent.text);
+  assert.ok(!seen.includes('conciliaciones') && !seen.includes('conciliaciones/grupo-y'), recent.text);
+});
+
+test('set_project_info on a sub-project path under an old parent name creates it inside the renamed tree', async () => {
+  const { call, registry, service } = await connect('Grok');
+  await call('remember', { kind: 'decision', content: 'Conciliaciones matches bank lines to invoices', project: 'conciliaciones' });
+  await call('remember', { kind: 'decision', content: 'Grupo X sends CSV', project: 'conciliaciones/grupo-x' });
+  service.moveProject('conciliaciones', 'concil', { type: 'owner' });
+  const ok = await call('set_project_info', { project: 'conciliaciones/grupo-x/otro', one_liner: 'Another branch' });
+  assert.equal(ok.isError, false, ok.text);
+  assert.equal(registry.get('concil/grupo-x/otro')!.oneLiner, 'Another branch');
+  assert.equal(registry.get('conciliaciones/grupo-x/otro'), undefined);
+});
+
+test('set_project_info under an alias of a 3-level project is refused, creating no row', async () => {
+  const { call, registry, store } = await connect('Grok');
+  for (const p of ['a', 'a/b', 'a/b/c']) await call('remember', { kind: 'decision', content: `Notes for ${p}`, project: p });
+  store.addAlias('x', 'a/b/c', 'owner');
+  const r = await call('set_project_info', { project: 'x/d', one_liner: 'Too deep' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /x\/d/);
+  assert.equal(registry.get('a/b/c/d'), undefined);
 });

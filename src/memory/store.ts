@@ -9,6 +9,7 @@ import { activityWhyCode, activityWhyNot, type ActivityWhy } from './activityWhy
 import { activityAssistants, assistantActivity, deleteUndoable, replacementUndoable, savedUndoable, updateUndoable } from './assistantActivity.js';
 import { OWNER_LABEL, type FactMeta, type HistoryEntry, type Kind, type Memory, type Source, type Suggestion } from './types.js';
 import { words } from './words.js';
+import type { ProjectScope } from './projectScope.js';
 import { MAX_NICKNAMES } from '../projects/store.js';
 
 export interface MemoryRow {
@@ -85,8 +86,10 @@ const toSuggestion = (r: SuggestionRow): Suggestion => ({
  */
 export type ReplacedFilter = 'hide' | 'only' | 'include';
 
-/** `projects` limits to memories of exactly those projects (none: nothing matches), never profile memories. */
-export interface Filter { kind?: Kind; project?: string; projects?: string[]; replaced?: ReplacedFilter }
+/** `projects` limits to memories of those projects and their sub-projects, as a grant covers them (none: nothing matches), never profile memories. */
+export interface Filter { kind?: Kind; project?: string; projects?: string[]; replaced?: ReplacedFilter;
+  /** A project's tree (see projectScope.ts): the names in `exact`, or starting with `prefix`. Applies together with `projects`. */
+  scope?: ProjectScope }
 
 /** The condition that the memories row named `alias` is replaced, always written against `<alias>.id`. */
 export const replacedSql = (alias: string): string =>
@@ -99,8 +102,17 @@ function filterSql(f: Filter, alias: string): { sql: string; params: string[] } 
   if (f.kind) { sql += ` AND ${p}kind = ?`; params.push(f.kind); }
   if (f.project) { sql += ` AND ${p}project = ?`; params.push(f.project); }
   if (f.projects) {
-    sql += f.projects.length === 0 ? ' AND 0' : ` AND ${p}project IN (${f.projects.map(() => '?').join(', ')}) AND ${p}kind != 'profile'`;
-    params.push(...f.projects);
+    // Each granted name covers itself and its descendants (never its ancestors); substr, not LIKE: a name needs no escaping.
+    const parts = f.projects.flatMap((g) => [`${p}project = ?`, `substr(${p}project, 1, ${g.length + 1}) = ?`]);
+    sql += f.projects.length === 0 ? ' AND 0' : ` AND (${parts.join(' OR ')}) AND ${p}kind != 'profile'`;
+    params.push(...f.projects.flatMap((g) => [g, `${g}/`]));
+  }
+  if (f.scope) {
+    const { exact, prefix } = f.scope;
+    // substr, not LIKE: a project name never needs escaping.
+    const parts = [...(exact.length > 0 ? [`${p}project IN (${exact.map(() => '?').join(', ')})`] : []), ...(prefix !== null ? [`substr(${p}project, 1, ${prefix.length}) = ?`] : [])];
+    sql += parts.length === 0 ? ' AND 0' : ` AND (${parts.join(' OR ')})`;
+    params.push(...exact, ...(prefix !== null ? [prefix] : []));
   }
   const replaced = f.replaced ?? 'hide';
   if (replaced === 'hide') sql += ` AND NOT ${replacedSql(alias)}`;
@@ -279,6 +291,8 @@ export class MemoryStore {
         this.db.prepare('UPDATE projects SET nicknames = ? WHERE name = ?').run(JSON.stringify(both.slice(0, MAX_NICKNAMES)), to);
         this.db.prepare('DELETE FROM projects WHERE name = ?').run(from);
       } else this.db.prepare('UPDATE projects SET name = ? WHERE name = ?').run(to, from);
+      // A sub-project's area is its root's, read when needed: whatever area the moved root carried is not kept.
+      if (to.includes('/')) this.db.prepare('UPDATE projects SET area = NULL WHERE name = ?').run(to);
     })();
   }
 

@@ -7,6 +7,7 @@ import { looksLikeSecret } from '../memory/secrets.js';
 import { STOPWORDS } from '../memory/stopwords.js';
 import { words } from '../memory/words.js';
 import { normalizePlaces } from './places.js';
+import { parentOf, rootOf } from './tree.js';
 import { AREAS, MAX_PINNED, ProjectError, STATES, type Area, type Project, type ProjectStateName } from './types.js';
 
 interface ProjectRow {
@@ -95,6 +96,9 @@ function checkRemotes(v: string[]): string[] {
   return [...new Set(v)];
 }
 
+/** A sub-project has no area of its own: it is its root's, read when needed. */
+const areaFromRoot = () => invalid('A sub-project has no area of its own: it takes its root project\'s. Set the area on the root project.', { key: 'err.project.areaFromRoot' });
+
 /** The projects registry: one row per project with its area, description, owner-set state and pin. */
 export class ProjectStore {
   constructor(private db: DB, private now: Clock) {}
@@ -108,10 +112,20 @@ export class ProjectStore {
     return r && toProject(r);
   }
 
+  /** The area of a project: its own, or for a sub-project its root's (read here, never stored on the child). */
+  areaOf(name: string): Area | null {
+    return this.get(rootOf(name))?.area ?? null;
+  }
+
   private mustGet(name: string): Project {
     const p = this.get(name);
     if (!p) throw new ProjectError('not_found', `No project ${name}`, { key: 'err.project.notFound', params: { name } });
     return p;
+  }
+
+  /** The names of a project's direct children (never grandchildren), in name order. */
+  childrenOf(project: string): string[] {
+    return this.list().filter((p) => parentOf(p.name) === project).map((p) => p.name);
   }
 
   list(): Project[] {
@@ -122,6 +136,7 @@ export class ProjectStore {
     if (this.get(name)) throw invalid(`A project named ${name} already exists`, { key: 'err.project.exists', params: { name } });
     if (!STATES.includes(init.state)) throw invalid(`state must be one of: ${STATES.join(', ')}`, { key: 'err.project.stateOneOf', params: { states: STATES.join(', ') } });
     const area = init.area ?? null;
+    if (area !== null && parentOf(name) !== null) throw areaFromRoot();
     if (area !== null && !AREAS.includes(area)) throw invalid(`area must be one of: ${AREAS.join(', ')}`, { key: 'err.project.areaOneOf', params: { areas: AREAS.join(', ') } });
     const t = this.ts();
     this.db.prepare(`INSERT INTO projects(name, one_liner, area, state, state_changed_at, created_at, created_by, updated_at, updated_by)
@@ -129,9 +144,18 @@ export class ProjectStore {
     return this.mustGet(name);
   }
 
+  /** A new project with its info in one step: if any field is refused, no row is left behind. */
+  createWithInfo(name: string, info: Parameters<ProjectStore['setInfo']>[1], by: string): Project {
+    return this.db.transaction(() => {
+      this.create(name, { state: 'open', area: info.area }, by);
+      return this.setInfo(name, info, by);
+    })();
+  }
+
   /** Fields left out stay as they are; null clears one. */
   setInfo(name: string, info: { oneLiner?: string | null; area?: Area | null; folder?: string | null; remotes?: string[]; url?: string | null; runsOn?: string | readonly string[]; nicknames?: string | readonly string[] }, by: string): Project {
     const p = this.mustGet(name);
+    if (info.area !== undefined && info.area !== null && parentOf(name) !== null) throw areaFromRoot();
     if (info.area !== undefined && info.area !== null && !AREAS.includes(info.area)) throw invalid(`area must be one of: ${AREAS.join(', ')}`, { key: 'err.project.areaOneOf', params: { areas: AREAS.join(', ') } });
     const next = {
       oneLiner: info.oneLiner === undefined ? p.oneLiner : checkOneLiner(info.oneLiner),

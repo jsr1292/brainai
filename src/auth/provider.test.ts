@@ -606,3 +606,12 @@ test('a name held only by an abandoned connection, or spelled with lookalike let
   db.prepare('UPDATE oauth_tokens SET revoked_at = ?').run(new Date(0).toISOString());
   assert.ok(await p.approvePending(await startAuthorize(p, c2), { access: 'discussions' }));
 });
+
+test('a read-only grant accepts a sub-project path and refuses a malformed one', async () => {
+  const { p, client } = await setup();
+  await p.approvePending(await startAuthorize(p, client), { access: 'projects', projects: ['conciliaciones/grupo-x'] });
+  assert.deepEqual(p.grantProjects(p.listGrants()[0]!.id), ['conciliaciones/grupo-x']);
+  const id = await startAuthorize(p, client);
+  await assert.rejects(p.approvePending(id, { access: 'projects', projects: ['conciliaciones/'] }), InvalidRequestError);
+  await assert.rejects(p.approvePending(id, { access: 'projects', projects: ['a/b/c/d'] }), InvalidRequestError);
+});

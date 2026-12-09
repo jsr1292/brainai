@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { canRead } from './access.js';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { looksLikeInstruction } from '../memory/instructionLike.js';
@@ -113,7 +114,7 @@ export const clearsWhen = (hasKeyDecisions: boolean): string => (hasKeyDecisions
  */
 export function scopeFor(memories: MemoryService, readable: string[] | undefined, hints = true): FreshScope {
   if (readable === undefined) return { hints };
-  return { hints, canRead: (m) => m.kind !== 'profile' && m.project !== null && readable.includes(memories.projectNamed(m.project)) };
+  return { hints, canRead: (m) => m.kind !== 'profile' && m.project !== null && canRead(readable, memories.projectNamed(m.project)) };
 }
 
 /** Logs a failed flag step; the save it belongs to has already happened and still answers as saved. */
@@ -186,7 +187,7 @@ export function pageVisibility(memories: MemoryService, readable: string[] | und
     if (!p || p.deletedAt !== null) return false;
     if (readable === undefined) return true;
     // As for facts, which a merge moves to the real project: a grant names real projects, never a merged-away name.
-    return p.project !== null && readable.includes(memories.projectNamed(p.project));
+    return p.project !== null && canRead(readable, memories.projectNamed(p.project));
   };
 }
 
@@ -260,7 +261,7 @@ export function registerPageTools(server: McpServer, d: PageToolDeps, access: { 
     const project = givenProject(a.project);
     if (project !== undefined) {
       const real = memories.projectNamed(project);
-      if (readable !== undefined && !readable.includes(real)) return notReadable(project, readable);
+      if (readable !== undefined && !canRead(readable, real)) return notReadable(project, readable);
       const unknown = readOnly ? undefined : await unknownProjectHint(memories, project, 'list_pages');
       if (unknown) return unknown;
       list = list.filter((p) => p.project !== null && memories.projectNamed(p.project) === real);

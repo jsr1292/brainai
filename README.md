@@ -102,6 +102,11 @@ server later without losing a memory.
   past its date. When two facts can't both be true, you pick the one that is right.
 - **Bring what you already have.** Paste what ChatGPT, Claude or Gemini remember about you and tick what to keep, let a
   coding assistant propose facts from your project folders, or add a Markdown file as a page.
+- **Sub-projects.** A project can have sub-projects, written as a path of up to 3 levels: `conciliaciones`,
+  `conciliaciones/grupo-x`, `conciliaciones/grupo-x/sucursal-1`. A sub-project needs its parent to exist first. Its
+  briefing also carries its ancestors' decisions and pages, nearest first, each labelled with where it comes from; when
+  two rules differ, the nearest project's rule wins. A read-only connection granted a project can read its sub-projects
+  too (never its parents), and moving or renaming a parent moves its whole tree.
 - **The dashboard:** projects and their pages, a weekly review of what moved, brain health, pictures and diagrams in
   pages, on a computer or a phone.
 - **Discussions:** ask several assistants the same question and let them answer each other in rounds.

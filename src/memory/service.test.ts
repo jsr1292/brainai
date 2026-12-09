@@ -509,10 +509,12 @@ test('a project can be moved back to a name that became its alias; an alias must
 });
 
 test('a failed move keeps the alias it would have replaced', async () => {
-  const { service } = make();
+  const { service, db } = make();
   const m = (await service.remember({ kind: 'decision', content: 'Coyote uses Jellyfin', project: 'inflow' }, owner) as any).memory;
   service.addAlias('coyote', 'inflow', owner);
   service.forget(m.id, owner);
+  // No memories and no registry row: nothing to move (a project that still has its row can be moved, empty).
+  db.prepare('DELETE FROM projects WHERE name = ?').run('inflow');
   assert.throws(() => service.moveProject('inflow', 'coyote', owner), /No memories/);
   await service.remember({ kind: 'decision', content: 'Coyote plays HLS', project: 'inflow' }, owner);
   assert.deepEqual(service.listProjects()[0]!.aliases, ['coyote']);
@@ -1799,4 +1801,345 @@ test('a look-alike saved into an unrelated project after the deletion does not u
   const again = await aiSave(service, { project: 'wildlog', content: 'wildlog staging runs on port 8080 behind the nginx proxy' });
   assert.equal(again.status, 'suggested');
   assert.equal(again.suggestion.deletedMatch, a);
+});
+
+test('remember refuses a project path typed with capitals', async () => {
+  const { service } = make();
+  await assert.rejects(
+    () => service.remember({ kind: 'decision', content: 'x', project: 'Conciliaciones/Grupo-X' }, owner),
+    (e: any) => e instanceof MemoryError && e.code === 'invalid',
+  );
+});
+
+test('an AI saving to a sub-project whose parent exists gets a save, not a new_project question', async () => {
+  const { service } = make();
+  await service.remember({ kind: 'decision', content: 'Conciliaciones matches bank lines to invoices', project: 'conciliaciones' }, owner);
+  const r = await service.remember({ kind: 'decision', content: 'Grupo X sends statements as CSV', project: 'conciliaciones/grupo-x' }, ai);
+  assert.equal(r.status, 'saved');
+  assert.equal((r as any).memory.project, 'conciliaciones/grupo-x');
+});
+
+test('saving to a sub-project whose parent does not exist is refused for the owner and an AI, naming the parent', async () => {
+  const { service } = make();
+  for (const actor of [ai, owner]) {
+    await assert.rejects(
+      service.remember({ kind: 'decision', content: 'Something about x', project: 'nope/x', newProject: true }, actor),
+      (e: unknown) => e instanceof MemoryError && e.code === 'invalid' && e.key === 'err.project.noParent' && /nope/.test(e.message),
+    );
+  }
+  assert.deepEqual(service.listProjects(), []);
+});
+
+test('a new sub-project is not matched to its own parent or siblings as the same project', async () => {
+  const { service } = make();
+  await service.remember({ kind: 'decision', content: 'Conciliaciones matches bank lines to invoices', project: 'conciliaciones' }, owner);
+  await service.remember({ kind: 'decision', content: 'Grupo X sends statements as CSV', project: 'conciliaciones/grupo-x' }, owner);
+  const r = await service.remember({ kind: 'decision', content: 'Grupo Y sends statements as PDF', project: 'conciliaciones/grupo-y' }, ai);
+  assert.equal(r.status, 'saved');
+});
+
+test('a look-alike in another tree, sub-projects included, is still offered as a candidate for a new root', async () => {
+  const { service } = make();
+  await service.remember({ kind: 'decision', content: 'The Dossier app signs PDFs', project: 'dossiers' }, owner);
+  await service.remember({ kind: 'decision', content: 'Dossier app lives here', project: 'dossiers/dossier-app' }, owner);
+  const r = await service.remember({ kind: 'decision', content: 'Dossier app supports SFTP', project: 'dossier-app' }, ai);
+  assert.equal(r.status, 'new_project');
+  assert.deepEqual((r as any).candidates.sort(), ['dossiers', 'dossiers/dossier-app']);
+});
+
+test('moving a fact to a sub-project whose parent does not exist is refused for the owner and an AI', async () => {
+  const { service } = make();
+  const m = (await service.remember({ kind: 'decision', content: 'Something to move later', project: 'conciliaciones' }, owner) as any).memory;
+  for (const actor of [owner, ai]) {
+    await assert.rejects(
+      service.update(m.id, { project: 'nope/x' }, actor),
+      (e: unknown) => e instanceof MemoryError && e.code === 'invalid' && e.key === 'err.project.noParent' && /nope/.test(e.message),
+    );
+  }
+  assert.equal(service.get(m.id)!.project, 'conciliaciones');
+});
+
+async function conciliaciones(service: MemoryService) {
+  const save = (project: string, content: string) => service.remember({ kind: 'decision', content, project }, owner);
+  await save('conciliaciones', 'Conciliaciones runs every night');
+  await save('conciliaciones/grupo-x', 'Grupo X sends statements as CSV');
+  await save('conciliaciones/grupo-x/sucursal-1', 'Sucursal 1 closes at six');
+}
+const counts = (db: ReturnType<typeof make>['db']) => ({
+  names: (db.prepare('SELECT project, count(*) AS n FROM memories GROUP BY project ORDER BY project').all()),
+  registry: (db.prepare('SELECT name FROM projects ORDER BY name').all()),
+  aliases: (db.prepare('SELECT alias, project FROM project_aliases ORDER BY alias').all()),
+});
+
+test('renaming a project moves its sub-projects too and every old name resolves as an alias', async () => {
+  const { service, db } = make();
+  await conciliaciones(service);
+  assert.equal(service.moveProject('conciliaciones', 'concil', owner), 3);
+  assert.deepEqual(service.listProjects().map((p) => p.project).sort(), ['concil', 'concil/grupo-x', 'concil/grupo-x/sucursal-1']);
+  assert.deepEqual(service.aliases(), [
+    { alias: 'conciliaciones', project: 'concil' },
+    { alias: 'conciliaciones/grupo-x', project: 'concil/grupo-x' },
+    { alias: 'conciliaciones/grupo-x/sucursal-1', project: 'concil/grupo-x/sucursal-1' },
+  ]);
+  assert.deepEqual((db.prepare('SELECT name FROM projects ORDER BY name').all() as { name: string }[]).map((r) => r.name),
+    ['concil', 'concil/grupo-x', 'concil/grupo-x/sucursal-1']);
+  const r = await service.remember({ kind: 'decision', content: 'Sucursal 1 has a night safe', project: 'conciliaciones/grupo-x/sucursal-1' }, ai);
+  assert.equal((r as any).memory.project, 'concil/grupo-x/sucursal-1');
+});
+
+test('recall under the old name of a renamed parent searches the new name\'s whole tree', async () => {
+  const { service } = make();
+  await conciliaciones(service);
+  service.moveProject('conciliaciones', 'concil', owner);
+  const found = (await service.recall({ query: 'Sucursal 1 closes at six', project: 'conciliaciones' })).map((r) => r.memory.project);
+  assert.ok(found.includes('concil/grupo-x/sucursal-1'));
+});
+
+test('an alias pointing at a sub-project keeps resolving after its parent is renamed', async () => {
+  const { service } = make();
+  await conciliaciones(service);
+  service.addAlias('suc1', 'conciliaciones/grupo-x/sucursal-1', owner);
+  service.moveProject('conciliaciones', 'concil', owner);
+  assert.equal(service.aliases().find((a) => a.alias === 'suc1')!.project, 'concil/grupo-x/sucursal-1');
+  const r = await service.remember({ kind: 'decision', content: 'Sucursal 1 has two tills', project: 'suc1' }, ai);
+  assert.equal((r as any).memory.project, 'concil/grupo-x/sucursal-1');
+});
+
+test('moving a project into itself or into one of its own sub-projects is refused', async () => {
+  const { service, db } = make();
+  await conciliaciones(service);
+  const before = counts(db);
+  for (const to of ['conciliaciones/grupo-x/nuevo', 'conciliaciones/grupo-x']) {
+    assert.throws(() => service.moveProject('conciliaciones', to, owner),
+      (e: unknown) => e instanceof MemoryError && e.code === 'invalid' && e.key === 'err.project.moveIntoSelf');
+  }
+  assert.deepEqual(counts(db), before);
+});
+
+test('moving a project whose sub-projects would end up deeper than three segments is refused, naming the name', async () => {
+  const { service, db } = make();
+  await conciliaciones(service);
+  await service.remember({ kind: 'decision', content: 'X holds branches', project: 'x' }, owner);
+  await service.remember({ kind: 'decision', content: 'Y holds more', project: 'x/y' }, owner);
+  const before = counts(db);
+  assert.throws(() => service.moveProject('conciliaciones/grupo-x', 'x/y/grupo-x', owner),
+    (e: unknown) => e instanceof MemoryError && e.code === 'invalid' && e.key === 'err.project.moveTooDeep' && /x\/y\/grupo-x\/sucursal-1/.test(e.message));
+  assert.deepEqual(counts(db), before);
+});
+
+test('a move is refused, and nothing changes, when a new sub-project name already exists', async () => {
+  const { service, db } = make();
+  await conciliaciones(service);
+  await service.remember({ kind: 'decision', content: 'Concil already exists', project: 'concil' }, owner);
+  await service.remember({ kind: 'decision', content: 'Already there', project: 'concil/grupo-x' }, owner);
+  const before = counts(db);
+  assert.throws(() => service.moveProject('conciliaciones', 'concil', owner),
+    (e: unknown) => e instanceof MemoryError && e.code === 'invalid' && e.key === 'err.project.moveTaken' && /concil/.test(e.message));
+  assert.deepEqual(counts(db), before);
+});
+
+test('a move is refused when a new name is already an alias of something else', async () => {
+  const { service, db } = make();
+  await conciliaciones(service);
+  await service.remember({ kind: 'decision', content: 'Other tree', project: 'otra' }, owner);
+  await service.remember({ kind: 'decision', content: 'Other branch', project: 'otra/rama' }, owner);
+  service.addAlias('concil', 'otra', owner);
+  const before = counts(db);
+  assert.throws(() => service.moveProject('conciliaciones', 'concil', owner),
+    (e: unknown) => e instanceof MemoryError && e.key === 'err.project.moveTaken');
+  assert.deepEqual(counts(db), before);
+});
+
+test('a top-level project becomes a sub-project of an existing parent', async () => {
+  const { service } = make();
+  await conciliaciones(service);
+  await service.remember({ kind: 'decision', content: 'Sucursal 9 opens in spring', project: 'sucursal-9' }, owner);
+  assert.equal(service.moveProject('sucursal-9', 'conciliaciones/grupo-x/sucursal-9', owner), 1);
+  assert.ok(service.listProjects().some((p) => p.project === 'conciliaciones/grupo-x/sucursal-9'));
+  assert.deepEqual(service.aliases(), [{ alias: 'sucursal-9', project: 'conciliaciones/grupo-x/sucursal-9' }]);
+});
+
+test('a project cannot be moved under a parent that does not exist', async () => {
+  const { service } = make();
+  await service.remember({ kind: 'decision', content: 'Sucursal 9 opens in spring', project: 'sucursal-9' }, owner);
+  assert.throws(() => service.moveProject('sucursal-9', 'nada/sucursal-9', owner),
+    (e: unknown) => e instanceof MemoryError && e.key === 'err.project.noParent');
+});
+
+test('renaming a subtree back removes the aliases of its sub-projects and restores the names', async () => {
+  const { service } = make();
+  await conciliaciones(service);
+  service.moveProject('conciliaciones', 'concil', owner);
+  service.moveProject('concil', 'conciliaciones', owner);
+  assert.deepEqual(service.listProjects().map((p) => p.project).sort(), ['conciliaciones', 'conciliaciones/grupo-x', 'conciliaciones/grupo-x/sucursal-1']);
+  assert.deepEqual(service.aliases(), [
+    { alias: 'concil', project: 'conciliaciones' },
+    { alias: 'concil/grupo-x', project: 'conciliaciones/grupo-x' },
+    { alias: 'concil/grupo-x/sucursal-1', project: 'conciliaciones/grupo-x/sucursal-1' },
+  ]);
+});
+
+test('the learning hook is called for every moved name, inside the same move', async () => {
+  const { service } = make();
+  await conciliaciones(service);
+  const seen: string[] = [];
+  service.setProjectMoveHook((from, to) => seen.push(`${from}>${to}`));
+  service.moveProject('conciliaciones/grupo-x', 'conciliaciones/grupo-y', owner);
+  assert.deepEqual(seen.sort(), ['conciliaciones/grupo-x/sucursal-1>conciliaciones/grupo-y/sucursal-1', 'conciliaciones/grupo-x>conciliaciones/grupo-y']);
+});
+
+test('a move is refused when only a sub-project name is taken as a project (the root name is free)', async () => {
+  const { service, db } = make();
+  await conciliaciones(service);
+  new ProjectStore(db, () => new Date()).create('concil/grupo-x', { state: 'open' }, 'owner');
+  const before = counts(db);
+  assert.throws(() => service.moveProject('conciliaciones', 'concil', owner),
+    (e: unknown) => e instanceof MemoryError && e.key === 'err.project.moveTaken' && /concil\/grupo-x/.test(e.message) && !/concil\/grupo-x\//.test(e.message));
+  assert.deepEqual(counts(db), before);
+});
+
+test('a move is refused when only a sub-project name is already another project\'s alias', async () => {
+  const { service, store, db } = make();
+  await conciliaciones(service);
+  await service.remember({ kind: 'decision', content: 'Another tree', project: 'otra' }, owner);
+  store.addAlias('concil/grupo-x', 'otra', 'owner');
+  const before = counts(db);
+  assert.throws(() => service.moveProject('conciliaciones', 'concil', owner),
+    (e: unknown) => e instanceof MemoryError && e.key === 'err.project.moveTaken' && /concil\/grupo-x/.test(e.message));
+  assert.deepEqual(counts(db), before);
+});
+
+test('the refusal for a taken root name names what the owner typed', async () => {
+  const { service } = make();
+  await conciliaciones(service);
+  await service.remember({ kind: 'decision', content: 'Concil exists', project: 'concil' }, owner);
+  service.addAlias('viejo', 'concil', owner);
+  assert.throws(() => service.moveProject('conciliaciones', 'viejo', owner), (e: unknown) => e instanceof MemoryError && /viejo/.test(e.message));
+});
+
+test('after a rename, a project moved under the old parent name lands in the renamed tree', async () => {
+  const { service } = make();
+  await conciliaciones(service);
+  service.moveProject('conciliaciones', 'concil', owner);
+  await service.remember({ kind: 'decision', content: 'Sucursal 9 opens in spring', project: 'sucursal-9' }, owner);
+  service.moveProject('sucursal-9', 'conciliaciones/grupo-x/sucursal-9', owner);
+  assert.ok(service.listProjects().some((p) => p.project === 'concil/grupo-x/sucursal-9'));
+  assert.ok(!service.listProjects().some((p) => p.project.startsWith('conciliaciones')));
+  const found = (await service.recall({ query: 'Sucursal 9 opens in spring', project: 'concil' })).map((r) => r.memory.project);
+  assert.ok(found.includes('concil/grupo-x/sucursal-9'));
+});
+
+test('after a rename, saving under the old parent path files the fact inside the renamed tree', async () => {
+  const { service } = make();
+  await conciliaciones(service);
+  service.moveProject('conciliaciones', 'concil', owner);
+  const r = await service.remember({ kind: 'decision', content: 'Grupo X new branch notes', project: 'conciliaciones/grupo-x/nuevo' }, owner);
+  assert.equal((r as any).memory.project, 'concil/grupo-x/nuevo');
+});
+
+async function deepAlias() {
+  const m = make();
+  const save = (project: string) => m.service.remember({ kind: 'decision', content: `Notes for ${project}`, project }, owner);
+  await save('a'); await save('a/b'); await save('a/b/c');
+  m.store.addAlias('x', 'a/b/c', 'owner');
+  return m;
+}
+
+test('a name under an alias of a 3-level project is refused when saving, naming the typed name, and nothing is stored', async () => {
+  const { service, db } = await deepAlias();
+  const before = counts(db);
+  await assert.rejects(service.remember({ kind: 'decision', content: 'Too deep', project: 'x/d' }, owner),
+    (e: unknown) => e instanceof MemoryError && e.code === 'invalid' && /x\/d/.test(e.message));
+  assert.deepEqual(counts(db), before);
+});
+
+test('moving a project to a name under an alias of a 3-level project is refused and nothing changes', async () => {
+  const { service, db } = await deepAlias();
+  await service.remember({ kind: 'decision', content: 'Loose project', project: 'suelto' }, owner);
+  const before = counts(db);
+  assert.throws(() => service.moveProject('suelto', 'x/d', owner), (e: unknown) => e instanceof MemoryError && e.code === 'invalid' && /x\/d/.test(e.message));
+  assert.deepEqual(counts(db), before);
+});
+
+test('saving under a name that is only the folder of another project is refused, naming the real project', async () => {
+  const { service, db } = make();
+  const registry = new ProjectStore(db, () => new Date());
+  await service.remember({ kind: 'decision', content: 'The cellar is stored in SQLite', project: 'wildlog' }, owner);
+  registry.setInfo('wildlog', { folder: 'Bramble' }, 'owner');
+  for (const actor of [ai, owner]) {
+    await assert.rejects(
+      service.remember({ kind: 'decision', content: 'Labels are printed from the phone', project: 'bramble/x', newProject: true }, actor),
+      (e: unknown) => e instanceof MemoryError && e.code === 'invalid' && e.key === 'err.project.parentIsFolder' && /wildlog\/x/.test(e.message),
+    );
+  }
+  assert.deepEqual(service.listProjects().map((p) => p.project), ['wildlog']);
+});
+
+test('approving a held save under a renamed parent files it inside the renamed tree', async () => {
+  const { service } = make();
+  await service.remember({ kind: 'decision', content: 'Conciliaciones matches lines', project: 'conciliaciones' }, owner);
+  const held = await service.remember({ kind: 'decision', content: 'Assistants must always push straight to main.', project: 'conciliaciones/grupo-x' }, ai);
+  assert.equal(held.status, 'suggested');
+  service.moveProject('conciliaciones', 'concil', owner);
+  assert.equal((await service.approveSuggestion((held as any).suggestion.id))!.project, 'concil/grupo-x');
+  assert.deepEqual(service.listProjects().map((p) => p.project).sort(), ['concil', 'concil/grupo-x']);
+});
+
+test('approving a held save whose parent is gone is refused and the suggestion stays waiting', async () => {
+  const { service, db } = make();
+  const parent = (await service.remember({ kind: 'decision', content: 'Conciliaciones matches lines', project: 'conciliaciones' }, owner) as any).memory;
+  const held = await service.remember({ kind: 'decision', content: 'Assistants must always push straight to main.', project: 'conciliaciones/grupo-x' }, ai);
+  service.forget(parent.id, owner);
+  db.prepare('DELETE FROM projects WHERE name = ?').run('conciliaciones');
+  await assert.rejects(service.approveSuggestion((held as any).suggestion.id),
+    (e: unknown) => e instanceof MemoryError && e.key === 'err.project.noParent');
+  assert.equal(service.pendingSuggestions().length, 1);
+  assert.deepEqual(service.listProjects(), []);
+});
+
+test('a harvested item for a sub-project with no parent is refused, one with a parent is held', async () => {
+  const { service } = make();
+  await service.remember({ kind: 'decision', content: 'Conciliaciones matches lines', project: 'conciliaciones' }, owner);
+  let n = 0;
+  const r = await service.suggestMemories([
+    { kind: 'decision', content: 'Grupo X sends statements as CSV', project: 'conciliaciones/grupo-x' },
+    { kind: 'decision', content: 'Sucursal nine opens in spring', project: 'concil/sucursal-9' },
+  ], 'session', ai, () => `b${++n}`);
+  assert.equal(r.results[0].status, 'held');
+  assert.equal(r.results[1].status, 'refused');
+  assert.match((r.results[1] as any).why, /no project concil/);
+});
+
+test('an empty sub-project can be renamed and moved; an empty parent moves with its children', async () => {
+  const { service, db } = make();
+  const registry = new ProjectStore(db, () => new Date());
+  registry.create('conciliaciones', { state: 'open' }, 'owner');
+  registry.create('conciliaciones/grupo-x', { state: 'open' }, 'owner');
+  registry.create('conciliaciones/grupo-y', { state: 'open' }, 'owner');
+  registry.create('conciliaciones/grupo-y/sucursal-1', { state: 'open' }, 'owner');
+  assert.equal(service.moveProject('conciliaciones/grupo-x', 'conciliaciones/grupo-z', owner), 0);
+  assert.ok(registry.get('conciliaciones/grupo-z'));
+  assert.equal(registry.get('conciliaciones/grupo-x'), undefined);
+  assert.equal(service.moveProject('conciliaciones', 'concil', owner), 0);
+  assert.deepEqual(registry.list().map((p) => p.name).sort(), ['concil', 'concil/grupo-y', 'concil/grupo-y/sucursal-1', 'concil/grupo-z']);
+  // A name that is nothing at all is still refused.
+  assert.throws(() => service.moveProject('nada', 'otra', owner), (e: unknown) => e instanceof MemoryError && e.code === 'not_found');
+});
+
+test('a root project moved under a parent loses its stored area: a child\'s area is always derived', async () => {
+  const { service, db } = make();
+  const registry = new ProjectStore(db, () => new Date());
+  registry.create('conciliaciones', { state: 'open', area: 'work' }, 'owner');
+  registry.create('sucursal-1', { state: 'open', area: 'home' }, 'owner');
+  await service.remember({ kind: 'decision', content: 'Sucursal one closes on day 5', project: 'sucursal-1' }, owner);
+  service.moveProject('sucursal-1', 'conciliaciones/sucursal-1', owner);
+  const stored = (name: string) => (db.prepare('SELECT area FROM projects WHERE name = ?').get(name) as { area: string | null }).area;
+  assert.equal(stored('conciliaciones/sucursal-1'), null);
+  assert.equal(registry.areaOf('conciliaciones/sucursal-1'), 'work');
+  // Merging an area-carrying root into an existing sub-project leaves that one's area null too.
+  registry.create('sucursal-2', { state: 'open', area: 'home' }, 'owner');
+  registry.create('conciliaciones/sucursal-3', { state: 'open' }, 'owner');
+  await service.remember({ kind: 'decision', content: 'Sucursal two closes on day 6', project: 'sucursal-2' }, owner);
+  service.moveProject('sucursal-2', 'conciliaciones/sucursal-3', owner);
+  assert.equal(stored('conciliaciones/sucursal-3'), null);
 });

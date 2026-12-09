@@ -1034,3 +1034,15 @@ test('packArchive writes its pid into the staging folder while it works', async 
   try { await packArchive(db, dir, join(tmp(t), 'out.tar.gz'), T); } finally { clearInterval(watcher); }
   assert.ok(seen.includes(`${process.pid} ${hostname()}`));
 });
+
+test('a saved copy with sub-project rows is accepted, and a malformed project path is refused', (t) => {
+  const file = join(tmp(t), 'memory.db');
+  const c = new Database(file);
+  c.exec("CREATE TABLE memories(id TEXT, project TEXT); INSERT INTO memories VALUES ('m1', 'conciliaciones/grupo-x')");
+  c.close();
+  assert.equal(restoredRowsProblem(file), null);
+  const d = new Database(file);
+  d.exec("INSERT INTO memories VALUES ('m2', 'a//b')");
+  d.close();
+  assert.equal(restoredRowsProblem(file), 'memories.project: "a//b"');
+});

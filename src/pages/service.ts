@@ -395,7 +395,7 @@ export class PageService {
 
   /** The page's own area, or for a project's page its project's area (null: Unsorted). */
   areaOf(p: Pick<Page, 'project' | 'area'>): PageArea | null {
-    return p.project === null ? p.area : (this.registry.get(this.memories.projectNamed(p.project))?.area ?? null);
+    return p.project === null ? p.area : this.registry.areaOf(this.memories.projectNamed(p.project));
   }
 
   /** How [[links]] render now: a page by title, then a project, then fact:<id>. */

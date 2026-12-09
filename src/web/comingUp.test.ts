@@ -7,7 +7,7 @@ test('home shows coming-up facts in English and Spanish and hides the empty sect
   const input: HomeViewInput = {
     home: {
       sections: [], onTheGo: [], open: [], quiet: [], ideas: [], parked: [], done: [], personal: [], suggestions: [],
-      folders: { unmatched: [], receivedAt: null, device: null }, healthCounts: { waiting: 0, stuck: 0 },
+      folders: { unmatched: [], receivedAt: null, device: null }, healthCounts: { waiting: 0, stuck: 0 }, subs: {},
     },
     selected: undefined, approvals: { count: 0, first: null }, backupProblem: null, now: new Date('2026-10-01T12:00:00Z'),
   };

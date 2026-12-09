@@ -6,11 +6,12 @@ import type { DB } from '../db.js';
 import { splitSections } from '../pages/markdown.js';
 import type { PageService } from '../pages/service.js';
 import { PageError } from '../pages/types.js';
-import { MemoryError, type MemoryService } from './service.js';
+import { checkProject, MemoryError, type MemoryService } from './service.js';
 import type { MemoryStore } from './store.js';
 import { MAX_SUPERSEDES, replaceableKind } from './supersessions.js';
 import { buildClusters, MAX_CLUSTER, type TidyCluster } from './tidyClusters.js';
 import { OWNER_LABEL, type Memory } from './types.js';
+import { inSameTree, rootOf } from '../projects/tree.js';
 
 /**
  * B2: assistant-run tidy sessions. The server does the cheap, deterministic half on demand only (clusters of facts, built
@@ -28,12 +29,16 @@ export type TidyBody =
   | { type: 'supersede'; keepId: string; replacedIds: string[] }
   | { type: 'merge'; ids: string[]; content: string; kind: 'decision' | 'summary' }
   | { type: 'move_to_page'; ids: string[]; pageId: string; section: string; baseVersion: number; sectionHash: string }
-  | { type: 'keep'; ids: string[] };
+  | { type: 'keep'; ids: string[] }
+  /** Sorting a project into its sub-projects: each fact or page with the project it should move to. */
+  | { type: 'move_to_project'; items: MoveItem[] };
+
+export interface MoveItem { id: string; kind: 'fact' | 'page'; to: string }
 
 export interface TidyProposal {
   id: string; project: string; body: TidyBody; stamps: Record<string, string>; reason: string;
   proposedBy: string; proposedAt: string; status: 'pending' | 'approved' | 'rejected'; decidedAt: string | null;
-  result: { rows?: number[]; mergedId?: string; page?: number; retired?: string[] } | null;
+  result: { rows?: number[]; mergedId?: string; page?: number; retired?: string[]; moved?: { id: string; kind: 'fact' | 'page'; from: string; to: string }[] } | null;
 }
 interface Row {
   id: string; project: string; kind: string; payload: string; stamps: string; reason: string; proposed_by: string; proposed_at: string;
@@ -79,13 +84,14 @@ export function moveLine(m: Pick<Memory, 'id' | 'createdAt' | 'content'>, style:
 export const CHANGED_SINCE = 'These facts changed since the proposal. Ask the assistant to look again.';
 
 /** The facts a proposal touches. */
-export const factsOf = (b: TidyBody): string[] => (b.type === 'supersede' ? [b.keepId, ...b.replacedIds] : b.ids);
+export const factsOf = (b: TidyBody): string[] => (b.type === 'supersede' ? [b.keepId, ...b.replacedIds] : b.type === 'move_to_project' ? b.items.filter((i) => i.kind === 'fact').map((i) => i.id) : b.ids);
 
 export const ALLOWED_PROPOSALS = [
   'supersede: {keep_id, replaced_ids[]} (the kept fact replaces the others; they stay as replaced history)',
   'merge: {ids[], content, kind} (one new fact replaces them all; they stay as replaced history)',
   `move_to_page: {ids[], page_id, section?} (appends one line per decision to the page's Key decisions; the facts stay)`,
   'keep: {ids[]} (mark as looked at: not offered again until one of them changes)',
+  'move_to_project: {items[{id, kind: fact|page, to}]} (sorts a project into its sub-projects; every target in the same tree as the item; the owner can untick or retarget items; each fact keeps its id and the change shows in its history)',
 ] as const;
 
 const sha = (t: string): string => createHash('sha1').update(t).digest('hex');
@@ -228,19 +234,20 @@ export class TidyService {
 
   propose(input: {
     clusterId?: string; ids?: string[];
-    proposal: { supersede?: { keep_id: string; replaced_ids: string[] }; merge?: { ids: string[]; content: string; kind: string }; move_to_page?: { ids: string[]; page_id: string; section?: string }; keep?: { ids: string[] } };
+    proposal: { supersede?: { keep_id: string; replaced_ids: string[] }; merge?: { ids: string[]; content: string; kind: string }; move_to_page?: { ids: string[]; page_id: string; section?: string }; keep?: { ids: string[] }; move_to_project?: { items: MoveItem[] } };
     reason: string;
   }, by: string): TidyProposal {
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     if (reason === '' || reason.length > MAX_REASON_CHARS) throw new TidyError('invalid', `reason: say why, in 1 to ${MAX_REASON_CHARS} characters.`, { key: 'err.tidy.reason', params: { max: MAX_REASON_CHARS } });
-    const kinds = (['supersede', 'merge', 'move_to_page', 'keep'] as const).filter((k) => input.proposal?.[k] !== undefined);
+    const kinds = (['supersede', 'merge', 'move_to_page', 'keep', 'move_to_project'] as const).filter((k) => input.proposal?.[k] !== undefined);
     if (kinds.length !== 1) {
-      const text = `proposal: give exactly one of supersede, merge, move_to_page, keep (got ${kinds.length === 0 ? 'none' : kinds.join(' and ')}).`;
+      const text = `proposal: give exactly one of supersede, merge, move_to_page, keep, move_to_project (got ${kinds.length === 0 ? 'none' : kinds.join(' and ')}).`;
       throw new TidyError('invalid', text, kinds.length === 0 ? { key: 'err.tidy.oneProposalNone' } : { key: 'err.tidy.oneProposal', params: { kinds: kinds.join(' / ') } });
     }
     // The group the proposal is about: its facts are the most it may touch.
     let scope: string[];
-    if (input.clusterId !== undefined) {
+    if (input.proposal.move_to_project !== undefined) scope = [];
+    else if (input.clusterId !== undefined) {
       const c = this.clusterById(input.clusterId);
       if (!c) throw new TidyError('not_found', `No group ${input.clusterId} any more (the facts changed, or it was handled). Call tidy_session again.`, { key: 'err.tidy.noGroup', params: { id: input.clusterId } });
       scope = c.ids;
@@ -256,8 +263,9 @@ export class TidyService {
       if (outside.length > 0) throw new TidyError('invalid', `${what}: ${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'} not in the group you gave.`, { key: 'err.tidy.outside', params: { what, ids: outside.join(', '), count: outside.length } });
       return u;
     };
-    let body: TidyBody;
     const p = input.proposal;
+    if (p.move_to_project) return this.proposeMove(p.move_to_project.items, reason, by);
+    let body: TidyBody;
     if (p.supersede) {
       const replacedIds = unique(p.supersede.replaced_ids ?? [], 'replaced_ids', MAX_SUPERSEDES);
       const keepId = p.supersede.keep_id;
@@ -341,6 +349,13 @@ export class TidyService {
       const m = this.d.store.get(id);
       if (!m || m.deletedAt || m.updatedAt !== p.stamps[id] || this.d.store.supersessions.liveFor(id)) return { text: CHANGED_SINCE, say: { key: 'err.tidy.stale.facts' } };
     }
+    if (p.body.type === 'move_to_project') {
+      for (const i of p.body.items) {
+        if (i.kind !== 'page') continue;
+        const page = this.d.pages.get(i.id);
+        if (!page || page.deletedAt || String(page.version) !== p.stamps[`page:${i.id}`]) return { text: CHANGED_SINCE, say: { key: 'err.tidy.stale.facts' } };
+      }
+    }
     if (p.body.type === 'move_to_page') {
       const page = this.d.pages.get(p.body.pageId);
       if (!page || page.deletedAt) return { text: 'The page is gone. Ask the assistant to look again.', say: { key: 'err.tidy.stale.pageGone' } };
@@ -383,8 +398,113 @@ export class TidyService {
     return p;
   }
 
+
+  /**
+   * Checks each item the way an edit of its project would be: the target is canonicalised (an aliased ancestor is
+   * rewritten, nothing deeper than 3 levels), needs an existing parent, and must lie in the same tree as the item's
+   * project now. Returns each item with where it is and where it goes.
+   */
+  private resolveMoves(items: MoveItem[]): { id: string; kind: 'fact' | 'page'; from: string; to: string; roadmap: boolean }[] {
+    const seen = new Set<string>();
+    const out: { id: string; kind: 'fact' | 'page'; from: string; to: string; roadmap: boolean }[] = [];
+    for (const i of items) {
+      const key = `${i.kind}:${i.id}`;
+      if (seen.has(key)) throw new TidyError('invalid', `${i.id} is listed twice.`, { key: 'err.tidy.moveTwice', params: { id: i.id } });
+      seen.add(key);
+      let from: string | null;
+      let roadmap = false;
+      if (i.kind === 'page') {
+        const page = this.d.pages.get(i.id);
+        if (!page || page.deletedAt) throw new TidyError('not_found', `No page ${i.id}.`, { key: 'err.tidy.noPage', params: { id: i.id } });
+        from = page.project === null ? null : this.d.service.projectNamed(page.project);
+      } else {
+        const m = this.d.store.get(i.id);
+        if (!m || m.deletedAt) throw new TidyError('not_found', `No current fact ${i.id}. Call tidy_session again.`, { key: 'err.tidy.noFact', params: { id: i.id } });
+        roadmap = m.kind === 'roadmap';
+        if (this.d.store.supersessions.liveFor(i.id)) throw new TidyError('changed', `Fact ${i.id} was replaced meanwhile. Call tidy_session again.`, { key: 'err.tidy.factReplaced', params: { id: i.id } });
+        from = m.project === null ? null : this.d.service.projectNamed(m.project);
+      }
+      if (from === null) throw new TidyError('invalid', `${i.id} belongs to no project, so there is nothing to sort.`, { key: 'err.tidy.moveNoProject', params: { id: i.id } });
+      let to: string;
+      try {
+        to = this.d.service.canonicalPath(checkProject(i.to) ?? '');
+        this.d.service.requireParent(to);
+      } catch (e) {
+        if (e instanceof MemoryError) throw new TidyError('invalid', e.message, sayOf(e));
+        throw e;
+      }
+      if (!inSameTree(from, to)) throw new TidyError('invalid', `${i.id} is in ${from}: it can only move inside that tree (${rootOf(from)}), not to ${to}.`, { key: 'err.tidy.moveOutsideTree', params: { id: i.id, from, root: rootOf(from), to } });
+      if (roadmap && to !== from) {
+        // The one-roadmap rule an edit of the project keeps: no second roadmap in the target, nor two arriving together.
+        if (this.d.service.roadmapOf(to) || out.some((o) => o.roadmap && o.to === to)) throw new TidyError('invalid', `Project ${to} already has a roadmap: ${i.id} cannot move there.`, { key: 'err.tidy.moveRoadmap', params: { id: i.id, to } });
+      }
+      out.push({ id: i.id, kind: i.kind, from, to, roadmap });
+    }
+    return out;
+  }
+
+  private proposeMove(items: MoveItem[], reason: string, by: string): TidyProposal {
+    if (items.length < 1 || items.length > MAX_CLUSTER) {
+      throw new TidyError('invalid', `move_to_project.items: 1 to ${MAX_CLUSTER} items (got ${items.length}).`, { key: 'err.tidy.idsRange', params: { what: 'move_to_project.items', min: 1, max: MAX_CLUSTER, got: items.length } });
+    }
+    const moves = this.resolveMoves(items);
+    if (moves.every((m) => m.from === m.to)) throw new TidyError('invalid', 'Every item is already in the project you gave: nothing to move.', { key: 'err.tidy.moveNothing' });
+    const trees = new Set(moves.map((m) => rootOf(m.from)));
+    if (trees.size !== 1) throw new TidyError('invalid', 'All the items must be in one project tree.', { key: 'err.tidy.oneTree' });
+    const body: TidyBody = { type: 'move_to_project', items: moves.map((m) => ({ id: m.id, kind: m.kind, to: m.to })) };
+    const factIds = factsOf(body);
+    const waiting = this.pendingFactIds();
+    const busy = factIds.filter((id) => waiting.has(id));
+    if (busy.length > 0) throw new TidyError('invalid', `${busy.join(', ')} already ${busy.length === 1 ? 'waits' : 'wait'} in another proposal for the owner.`, { key: 'err.tidy.busy', params: { ids: busy.join(', '), count: busy.length } });
+    if (this.pendingCount() >= MAX_PENDING_TIDY) throw new TidyError('invalid', `${MAX_PENDING_TIDY} tidy proposals already wait for the owner. Ask the owner to answer them first.`, { key: 'err.tidy.tooManyPending', params: { max: MAX_PENDING_TIDY } });
+    const stamps: Record<string, string> = {};
+    for (const m of moves) {
+      if (m.kind === 'fact') stamps[m.id] = this.d.store.get(m.id)!.updatedAt;
+      else stamps[`page:${m.id}`] = String(this.d.pages.get(m.id)!.version);
+    }
+    const id = randomUUID().slice(0, 8);
+    this.d.db.prepare(`INSERT INTO tidy_proposals(id, project, kind, payload, stamps, reason, proposed_by, proposed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, [...trees][0]!, body.type, JSON.stringify(body), JSON.stringify(stamps), reason, by, this.ts());
+    this.rev++;
+    return this.get(id)!;
+  }
+
+  /**
+   * Applies the owner's list (the proposed items they left ticked, with any retargeting), validated again as an edit of
+   * the project would be. The facts move in one transaction; pages are saved first and put back if anything fails.
+   */
+  private async applyMove(id: string, p: TidyProposal, proposed: MoveItem[], edited: { id: string; to: string }[] | undefined): Promise<{ message: string; undoable: boolean; say: Say }> {
+    const kindOf = new Map(proposed.map((i) => [i.id, i.kind] as const));
+    const list = edited ?? proposed;
+    const strangers = list.filter((i) => !kindOf.has(i.id));
+    if (strangers.length > 0) throw new TidyError('invalid', `${strangers.map((i) => i.id).join(', ')} ${strangers.length === 1 ? 'was' : 'were'} not in the proposal.`, { key: 'err.tidy.moveNotProposed', params: { ids: strangers.map((i) => i.id).join(', '), count: strangers.length } });
+    if (list.length === 0) throw new TidyError('invalid', 'Nothing is ticked. Reject the proposal instead.', { key: 'err.tidy.moveNone' });
+    const moves = this.resolveMoves(list.map((i) => ({ id: i.id, kind: kindOf.get(i.id)!, to: i.to })));
+    const todo = moves.filter((m) => m.from !== m.to);
+    if (todo.length === 0) throw new TidyError('invalid', 'Every item is already in the project you gave: nothing to move.', { key: 'err.tidy.moveNothing' });
+    const pagesDone: { id: string; from: string }[] = [];
+    try {
+      for (const m of todo.filter((x) => x.kind === 'page')) {
+        const page = this.d.pages.get(m.id)!;
+        await this.d.pages.save(page.id, { base: page.version, project: m.to, body: page.body }, OWNER_LABEL);
+        pagesDone.push({ id: m.id, from: m.from });
+      }
+      this.d.service.moveFacts(todo.filter((x) => x.kind === 'fact').map((m) => ({ id: m.id, project: m.to, from: m.from })), OWNER_LABEL);
+    } catch (e) {
+      for (const done of pagesDone.reverse()) {
+        const page = this.d.pages.get(done.id)!;
+        await this.d.pages.save(page.id, { base: page.version, project: done.from, body: page.body }, OWNER_LABEL)
+          .catch((err: unknown) => console.error(`tidy: could not put page ${done.id} back in ${done.from}:`, err));
+      }
+      throw e;
+    }
+    this.setStatus(id, 'approved', { moved: todo });
+    const undoable = todo.every((m) => m.kind === 'fact');
+    return { message: `Done: ${todo.length === 1 ? '1 item' : `${todo.length} items`} moved to ${todo.length === 1 ? 'its sub-project' : 'their sub-projects'}.`, undoable, say: { key: 'err.tidy.done.moveProject', params: { count: todo.length } } };
+  }
+
   /** Applies a waiting proposal as the owner. `retire`: for move_to_page, also move the facts to Deleted (they can be restored). */
-  async approve(id: string, o: { retire?: boolean } = {}): Promise<{ message: string; undoable: boolean; say: Say }> {
+  async approve(id: string, o: { retire?: boolean; items?: { id: string; to: string }[] } = {}): Promise<{ message: string; undoable: boolean; say: Say }> {
     const p = this.pendingOf(id);
     const stale = this.staleWhy(p);
     if (stale) throw new TidyError('changed', stale.text, stale.say);
@@ -401,6 +521,7 @@ export class TidyService {
         this.setStatus(id, 'approved', { rows: made.rows.map((r) => r.id), mergedId: made.memory.id });
         return { message: `Done: ${b.ids.length} facts are replaced by one merged fact. They stay as history.`, undoable: true, say: { key: 'err.tidy.done.merge', params: { count: b.ids.length } } };
       }
+      if (b.type === 'move_to_project') return await this.applyMove(id, p, b.items, o.items);
       if (b.type === 'keep') {
         this.markLooked(b.ids, p.stamps, OWNER_LABEL);
         this.setStatus(id, 'approved');
@@ -444,10 +565,23 @@ export class TidyService {
   /** Takes back an approved supersede or merge when that is still clean; the proposal waits again. */
   undoApproved(id: string): void {
     const p = this.get(id);
-    if (!p || p.status !== 'approved' || !p.result?.rows) throw new TidyError('invalid', 'That can no longer be undone.', { key: 'err.tidy.cannotUndo' });
+    if (!p || p.status !== 'approved' || !(p.result?.rows || p.result?.moved)) throw new TidyError('invalid', 'That can no longer be undone.', { key: 'err.tidy.cannotUndo' });
     try {
-      if (p.body.type === 'merge' && p.result.mergedId) this.d.service.undoMerge(p.result.mergedId, p.result.rows);
-      else if (p.body.type === 'supersede') {
+      if (p.body.type === 'move_to_project') {
+        const moved = (p.result.moved ?? []).filter((m) => m.kind === 'fact');
+        if (moved.length !== (p.result.moved ?? []).length) throw new TidyError('invalid', 'That can no longer be undone.', { key: 'err.tidy.cannotUndo' });
+        const gone = moved.filter((m) => { const f = this.d.store.get(m.id); return !f || f.deletedAt || f.project === null || this.d.service.projectNamed(f.project) !== m.to; });
+        if (gone.length > 0) throw new TidyError('invalid', 'That can no longer be undone: a fact was moved or deleted since.', { key: 'err.tidy.cannotUndoMoved' });
+        // The one-roadmap rule holds on the way back too: a roadmap written meanwhile in its old project would make two.
+        const back = new Set<string>();
+        for (const m of moved) {
+          if (this.d.store.get(m.id)?.kind !== 'roadmap' || m.from === m.to) continue;
+          if (this.d.service.roadmapOf(m.from) || back.has(m.from)) throw new TidyError('invalid', `That can no longer be undone: ${m.from} has a roadmap again, and a project has only one.`, { key: 'err.tidy.cannotUndoRoadmap', params: { to: m.from } });
+          back.add(m.from);
+        }
+        this.d.service.moveFacts(moved.map((m) => ({ id: m.id, project: m.from, from: m.to })), OWNER_LABEL);
+      } else if (p.body.type === 'merge' && p.result.mergedId && p.result.rows) this.d.service.undoMerge(p.result.mergedId, p.result.rows);
+      else if (p.body.type === 'supersede' && p.result.rows) {
         const rows = p.result.rows.map((r) => this.d.store.supersessions.get(r));
         if (rows.some((r) => !r || r.undoneAt !== null)) throw new TidyError('invalid', 'That can no longer be undone: a replacement was already brought back.', { key: 'err.tidy.cannotUndoBrought' });
         for (const r of p.result.rows) this.d.service.undoSupersession(r, { type: 'owner' });

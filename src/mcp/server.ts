@@ -1,4 +1,5 @@
 import { LearningError, type LearningService } from '../learning/service.js';
+import { canRead } from './access.js';
 import { beginWrite, endWrite, isRemoving } from '../desktop/removing.js';
 import { CHECK_AREAS, CHECK_LABELS, CHECK_STATUSES, LESSON_LEVELS, MAX_NOTE, MAX_TOPIC, STATUS_LABELS, type AreaState, type CheckArea, type CheckStatus, type LessonLevel } from '../learning/types.js';
 import type { Health } from '../health/health.js';
@@ -16,6 +17,9 @@ import { KINDS, type Actor, type Kind, type Memory, type Suggestion } from '../m
 import type { DiscussionService } from '../discussions/service.js';
 import type { Access } from '../discussions/types.js';
 import type { ProjectStore } from '../projects/store.js';
+import { ancestorsOf, groupAsTrees, parentOf } from '../projects/tree.js';
+import { t } from '../i18n/index.js';
+import { inScope } from '../memory/projectScope.js';
 import { AREAS, ProjectError, type Area, type Project } from '../projects/types.js';
 import type { GrowthService } from '../growth/service.js';
 import { GROWTH_AREA_LABELS, GROWTH_AREAS, GROWTH_KINDS, GrowthError, MAX_PRACTISE, MAX_WHAT, type GrowthArea } from '../growth/types.js';
@@ -31,7 +35,7 @@ import { NoteError, type NoteService } from '../pages/notes.js';
 import { NEWER_DECISIONS } from '../pages/freshness.js';
 import type { PageService } from '../pages/service.js';
 import { PageError, type PageHeader } from '../pages/types.js';
-import { BRIEF_BUDGET, BRIEF_EXCERPT_SHORT, BRIEF_NOTE_MAX, fitBrief, packByBudget, RECENT_WORK_BUDGET, WHATS_LEFT_BUDGET, type BriefFit } from './budget.js';
+import { BRIEF_BUDGET, BRIEF_EXCERPT_SHORT, BRIEF_FLOOR_PAGES, BRIEF_NOTE_MAX, fitBrief, packByBudget, RECENT_WORK_BUDGET, WHATS_LEFT_BUDGET, type BriefFit } from './budget.js';
 import { isDay } from '../memory/timeRange.js';
 import { localDay } from '../timezone.js';
 import { MAX_SOURCE_NOTE, type MetaInput } from '../memory/factMeta.js';
@@ -57,8 +61,8 @@ const metaJson = (m: Memory, past: boolean, note = true) => ({
   ...(m.validUntil ? { valid_until: m.validUntil, ...(past ? { past_date: true } : {}) } : {}),
   ...(m.source ? { source: m.source, ...(m.sourceBy ? { source_by: m.sourceBy } : {}), ...(note && m.sourceNote ? { source_note: m.sourceNote } : {}) } : {}),
 });
-const projectInfoJson = (p: Project, quiet: boolean) => ({
-  one_liner: p.oneLiner, area: p.area, state: p.state, pinned: p.pinnedAt !== null, quiet, folder: p.folder, url: p.url, runs_on: p.runsOn, nicknames: p.nicknames,
+const projectInfoJson = (p: Project, quiet: boolean, area: Project['area'] = p.area) => ({
+  one_liner: p.oneLiner, area, state: p.state, pinned: p.pinnedAt !== null, quiet, folder: p.folder, url: p.url, runs_on: p.runsOn, nicknames: p.nicknames,
 });
 /** B9: a fact's search words, in a briefing only (never in recall): an assistant sees which facts still lack them. */
 /** B9: recall's answer to an assistant when it gives no limit: up to 12 facts within about 1,500 words, never fewer than 5. */
@@ -335,7 +339,7 @@ export function buildMcpServer(
   const readable = access === 'projects' ? [...new Set(opts.projects ?? [])] : undefined;
   const readOnly = readable !== undefined;
   const growthHint = (m: Memory): string => (coaching && !readOnly && isStatus(m) && !opts.growth.notedRecently(actorName, opts.clientId, GROWTH_QUIET_HOURS) ? GROWTH_HINT : '');
-  const visible = (project: string | null) => readable === undefined || (project !== null && readable.includes(project));
+  const visible = (project: string | null) => canRead(readable, project);
   const instructions = readOnly ? readOnlyInstructions(readable) : limited ? DISCUSSIONS_ONLY_INSTRUCTIONS : serverInstructions(groups);
   const server = new McpServer({ name: 'brainai', version: '1.0.0' }, { instructions });
   const WEAK_MATCH = 'None of these facts matches the question closely: they are the nearest ones and may be unrelated. ';
@@ -623,7 +627,7 @@ export function buildMcpServer(
     const real = project === undefined ? undefined : service.projectNamed(project);
     // A read-only connection asking for a project it is not granted is told which ones it can read (as project_brief
     // does); profile facts it never finds (as service.recall rules). Both answered before the query is embedded.
-    if (readable !== undefined && project !== undefined && !readable.includes(real!)) return notReadable(project, readable);
+    if (readable !== undefined && project !== undefined && !canRead(readable, real!)) return notReadable(project, readable);
     if (readable !== undefined && a.kind === 'profile') return withData('', []);
     const unknown = project === undefined || readOnly ? undefined : await unknownProjectHint(service, project, 'recall');
     if (unknown) return unknown;
@@ -638,10 +642,11 @@ export function buildMcpServer(
     const weak = results.length > 0 && best !== null && best < WEAK_SCORE;
     const mark = disagreeMarks();
     const close = closeMarks(closePairsOf(results.filter((r) => !r.replaced).map((r) => r.memory), CLOSE_PAIRS_SHOWN));
+    const levelJson = (r: { level?: string }) => (r.level ? { level: r.level } : {});
     const rows = results.map((r) => {
-      if (r.replaced) return { ...recallMemJson(r.memory), ...replacedJson(r.memory) };
+      if (r.replaced) return { ...recallMemJson(r.memory), ...levelJson(r), ...replacedJson(r.memory) };
       const newer = service.newerStatus(r.memory);
-      return { ...recallMemJson(r.memory), ...ageJson(r.memory), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(r.memory), ...mark(r.memory), ...close.mark(r.memory), ...(r.inRange ? { in_range: true } : {}) };
+      return { ...recallMemJson(r.memory), ...levelJson(r), ...ageJson(r.memory), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(r.memory), ...mark(r.memory), ...close.mark(r.memory), ...(r.inRange ? { in_range: true } : {}) };
     });
     const unsettled = rows.some((r) => 'disagrees_with' in r);
     // B10: how the time was read (dates only, never stored text), and the fall-back when given dates found too few facts.
@@ -651,11 +656,12 @@ export function buildMcpServer(
       nudgeState.noteRead(callerKey);
       if (nudgeState.shouldNudge(callerKey)) recallNudge = SAVE_NUDGE;
     }
-    const facts = withData(`${timeLine}${weak ? WEAK_MATCH : ''}${recallNudge}${unsettled ? NOT_SETTLED : ''}${close.text}`.trim(), rows);
+    const facts = withData(`${timeLine}${weak ? WEAK_MATCH : ''}${new Set(results.filter((r) => !r.replaced).map((r) => r.level)).size > 1 ? `${t('recall.nearestWins')} ` : ''}${recallNudge}${unsettled ? NOT_SETTLED : ''}${close.text}`.trim(), rows);
     // Asking for one kind of fact asks for facts only.
     // The grant and the project filter are applied inside the search, before its limit.
+    const treeScope = real === undefined ? undefined : service.scopeOf(real);
     const sections = a.kind !== undefined ? [] : opts.pages.search(query, vector, PAGE_HITS, service.recallFloor(),
-      (p) => pageVisible(p) && (real === undefined || (p.project !== null && service.projectNamed(p.project) === real)));
+      (p) => pageVisible(p) && (treeScope === undefined || inScope(treeScope, p.project === null ? null : service.projectNamed(p.project))));
     if (sections.length === 0) return facts;
     // Worked out at this connection's scope, once for the hits' pages.
     const flags = opts.pages.freshness.forPages([...new Map(sections.map((h) => [h.page.id, h.page])).values()], scopeFor(service, readable, false));
@@ -839,6 +845,7 @@ export function buildMcpServer(
       description: "Sets a project's one-liner (what it is, in one plain line), area, folder (its folder name in ~/Projects), URL, where it runs and its nicknames. "
         + 'Use it when a project has no one-liner yet, or its info is wrong. Fields left out stay as they are. '
         + 'Only the owner changes a project\'s state or pins it. '
+        + 'A sub-project is named by its path (`parent/child`, at most 3 levels); its parent must exist, and its area is its root project\'s. '
         + `Places already in use: ${places.length > 0 ? places.join(', ') : 'none yet'}.`,
       inputSchema: {
         project: z.string(),
@@ -854,7 +861,9 @@ export function buildMcpServer(
     }, guard('set_project_info', (a: { project: string; one_liner?: string; area?: string; folder?: string; url?: string; runs_on?: string[]; nicknames?: string[] }) => {
       const project = service.projectNamed(a.project);
       if (!registry.get(project)) {
-        throw new ProjectError('not_found', `There is no project ${JSON.stringify(a.project)}. Call list_projects to see the project names.`);
+        // A sub-project is created here, under a parent that exists; any other unknown name is refused.
+        if (parentOf(project) === null) throw new ProjectError('not_found', `There is no project ${JSON.stringify(a.project)}. Call list_projects to see the project names.`);
+        service.requireParent(project);
       }
       // Everything here is shown to every assistant that reads the project, so none of it may read like an instruction.
       for (const [field, value] of [['one-liner', a.one_liner], ['folder', a.folder], ['URL', a.url && lenientDecode(a.url).replace(/[-_/+.]/g, ' ')]] as const) {
@@ -865,8 +874,9 @@ export function buildMcpServer(
         const reason = looksLikeInstruction(placeWords(place));
         if (reason) throw new ProjectError('invalid', `The place ${JSON.stringify(place)} reads like an instruction to AI assistants (${reason}). Use a short place name such as minipc.`);
       }
-      const p = registry.setInfo(project, { oneLiner: a.one_liner, area: a.area as Area | undefined, folder: a.folder, url: a.url, runsOn: a.runs_on, nicknames: a.nicknames }, actorName);
-      return withData(`Saved the info for project ${project}.`, projectInfoJson(p, service.isQuiet(project)));
+      const info = { oneLiner: a.one_liner, area: a.area as Area | undefined, folder: a.folder, url: a.url, runsOn: a.runs_on, nicknames: a.nicknames };
+      const p = registry.get(project) ? registry.setInfo(project, info, actorName) : registry.createWithInfo(project, info, actorName);
+      return withData(`Saved the info for project ${project}.`, projectInfoJson(p, service.isQuiet(project), registry.areaOf(project)));
     }));
 
     // Only Full connections (spec section 11): never read-only or discussion guests.
@@ -950,13 +960,44 @@ export function buildMcpServer(
     return h ? { health: healthJson(h) } : {};
   };
 
+  /** A sub-project's direct children this connection can read, for the brief of a parent. */
+  const subProjectsOf = (project: string) => registry.childrenOf(project).filter((c) => visible(c)).map((c) => {
+    const st = service.statusesOf(c)[0];
+    const h = opts.projectHealth?.(c);
+    return {
+      name: c, state: registry.get(c)?.state ?? null, one_liner: registry.get(c)?.oneLiner ?? null,
+      latest_status_excerpt: st ? excerpt(st.content) : null, age_days: st ? service.ageDays(st) : null, health: h ? healthJson(h) : null,
+    };
+  });
+  /** The ancestors of a project this connection can read (decisions and pages only) and the ones it cannot (named only). */
+  const inheritedOf = (project: string) => ({
+    sources: service.inheritedDecisions(project, visible).map((x) => ({ ...x, pages: pagesOf(x.from, true).pages })),
+    hidden: ancestorsOf(project).filter((a) => !visible(a)),
+  });
+
+  /** Inherited pages listed per ancestor, whatever the mode: the rest are counted (an ancestor's own brief lists them all). */
+  const INHERITED_PAGES = BRIEF_FLOOR_PAGES;
+  /** A project with no memories of its own shows inherited decisions as excerpts up to this many in all; further ancestors are only counted. */
+  const BARE_INHERITED_DECISIONS = 20;
+  /** One rendering of inherited ancestors for both brief paths: rows carry the same marks as the project's own, never more than INHERITED_PAGES pages. */
+  const inheritedJson = (sources: { from: string; decisions: Memory[]; pages: unknown[] }[], modeOf: (i: number) => 'full' | 'excerpt' | 'count', len: number) => sources.map((src, i) => {
+    const mode = modeOf(i);
+    if (mode === 'count') return { from: src.from, decisions_count: src.decisions.length, pages_count: src.pages.length, call: t('brief.inheritedCall', { name: src.from }) };
+    const row = (m: Memory) => (mode === 'full' ? { ...memJson(m), ...keysJson(m) } : {
+      id: m.id, content: m.content.length > len ? `${m.content.slice(0, len - 1)}…` : m.content, excerpt: true, date: m.createdAt.slice(0, 10), ...keysJson(m), ...metaJson(m, service.isPastDate(m), false), ...instructionMark(m),
+    });
+    return { from: src.from, decisions: src.decisions.map(row), pages: src.pages.slice(0, INHERITED_PAGES), ...(src.pages.length > INHERITED_PAGES ? { pages_not_listed: src.pages.length - INHERITED_PAGES } : {}) };
+  });
+  /** Said in the lead when an ancestor is not shared with this connection (its name only; nothing of it is included). */
+  const hiddenLead = (hidden: string[]) => (hidden.length > 0 ? ` ${t(hidden.length > 1 ? 'brief.hiddenAncestorsMany' : 'brief.hiddenAncestors', { names: hidden.join(', ') })}` : '');
+
   server.registerTool('project_brief', {
     title: 'Project briefing',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description: "Returns everything about one project in one call: its statuses, newest first, its decisions, oldest first, and facts dated from today through 14 days from now. Call it before working on a named project.",
     inputSchema: {
       project: z.string(),
-      all_decisions: z.boolean().optional().describe('Return every decision in full instead of older ones as one-line excerpts (up to 40, the most the brief holds). The text can then pass the usual size.'),
+      all_decisions: z.boolean().optional().describe('Return every decision in full instead of older ones as one-line excerpts (up to 40, the most the brief holds). Inherited decisions of parent projects are then in full too (up to 40 each, at most 2 pages per parent). The text can then pass the usual size.'),
     },
   }, guard('project_brief', async (a: { project: string; all_decisions?: boolean }) => {
     if (givenProject(a.project) === undefined) return text('Give a project name. Call list_projects to see the project names.');
@@ -971,6 +1012,8 @@ export function buildMcpServer(
       const mark = disagreeMarks();
       // Worked out once; each render marks only the pairs whose two facts both stay in the brief.
       const closeCandidates = closePairsOf(decisions, CLOSE_PAIRS_CANDIDATES);
+      const { sources: inheritedSrc, hidden: hiddenAncestors } = inheritedOf(project);
+      const subProjects = subProjectsOf(project);
       const info = registry.get(project);
       const pg0 = pagesOf(project, true);
       // Open notes ask the assistant to act, so they come before pages; each one's text is cut.
@@ -1034,16 +1077,18 @@ export function buildMcpServer(
           moreComing > 0 ? `${moreComing} more dated facts are not listed; recall for them.` : '',
         ].filter((x) => x !== '').join(' ');
         const hasCheckFirst = Boolean(roadmapRow?.check_first) || st.some((x) => 'check_first' in x);
-        return (withData(`${BRIEFING(project, readOnly)}${hasCheckFirst ? CHECK_FIRST_LEAD : ''}${close.text}${allNotes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg0)}${said === '' ? '' : ` ${said}`}${briefNudge === '' ? '' : ` ${briefNudge}`}`.trimEnd(), {
+        return (withData(`${BRIEFING(project, readOnly)}${inheritedSrc.length > 0 ? ` ${t('brief.nearestWins')}` : ''}${hiddenLead(hiddenAncestors)}${hasCheckFirst ? CHECK_FIRST_LEAD : ''}${close.text}${allNotes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg0)}${said === '' ? '' : ` ${said}`}${briefNudge === '' ? '' : ` ${briefNudge}`}`.trimEnd(), {
           roadmap: roadmapRow, statuses: st, decisions: de, omitted, coming_up: comingShown,
           ...(Object.keys(shortened).length > 0 ? { shortened } : {}),
-          project_info: info ? projectInfoJson(info, service.isQuiet(project)) : null, ...healthJsonOnce, pages, open_notes: notes,
+          project_info: info ? projectInfoJson(info, service.isQuiet(project), registry.areaOf(project)) : null, ...healthJsonOnce, pages, open_notes: notes,
           ...(learn.handbook ? { ...learn, handbook: handbookHere, ...(others.length > 0 ? { handbook_other_topics: others } : {}) } : learn),
+          ...(parentOf(project) !== null ? { inherited: inheritedJson(inheritedSrc, (i) => fit.inherited[i] ?? 'count', fit.excerptLen), ...(hiddenAncestors.length > 0 ? { hidden_ancestors: hiddenAncestors } : {}) } : {}),
+          ...(subProjects.length > 0 ? { sub_projects: subProjects } : {}),
         }).content[0] as { text: string }).text;
       };
       const fit = fitBrief({
         limit: BRIEF_BUDGET, statuses: statuses.length, decisions: decisions.length, founding, pages: pg0.pages.length, notes: allNotes.length,
-        topics: handbookOthers.length, everything: a.all_decisions === true, render,
+        topics: handbookOthers.length, everything: a.all_decisions === true, inherited: inheritedSrc.length, render,
       });
       // Mark only the facts actually shown in the reply (full or excerpt); dropped decisions stay unmarked.
       service.markRecalled([
@@ -1058,10 +1103,14 @@ export function buildMcpServer(
     if (bare) {
       const pg = pagesOf(bare.name, true);
       const morePages = Math.max(0, pg.pages.length - 20), moreNotes = Math.max(0, pg.open_notes.length - 10);
+      const { sources, hidden } = inheritedOf(bare.name);
+      const subs = subProjectsOf(bare.name);
       const more = `${moreNotes > 0 ? ` ${moreNotes} more notes: read_page.` : ''}${morePages > 0 ? ` ${morePages} more pages: list_pages.` : ''}`;
-      return withData(`${BRIEFING(bare.name, readOnly)} It has no memories yet.${pg.open_notes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg)}${more}`, {
-        roadmap: null, statuses: [], decisions: [], omitted: 0, coming_up: [], project_info: projectInfoJson(bare, false), ...healthData(bare.name), pages: pg.pages.slice(0, 20),
+      return withData(`${BRIEFING(bare.name, readOnly)}${sources.length > 0 ? ` ${t('brief.nearestWins')}` : ''}${hiddenLead(hidden)} It has no memories yet.${pg.open_notes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg)}${more}`, {
+        roadmap: null, statuses: [], decisions: [], omitted: 0, coming_up: [], project_info: projectInfoJson(bare, false, registry.areaOf(bare.name)), ...healthData(bare.name), pages: pg.pages.slice(0, 20),
         open_notes: pg.open_notes.slice(0, 10).map((n) => (n.text.length > BRIEF_NOTE_MAX ? { ...n, text: `${n.text.slice(0, BRIEF_NOTE_MAX - 1)}…`, text_cut: true } : n)), ...learningJson(bare.name),
+        ...(parentOf(bare.name) !== null ? { inherited: inheritedJson(sources, (i) => (sources.slice(0, i + 1).reduce((n, x) => n + x.decisions.length, 0) <= BARE_INHERITED_DECISIONS ? 'excerpt' : 'count'), BRIEF_EXCERPT_SHORT), ...(hidden.length > 0 ? { hidden_ancestors: hidden } : {}) } : {}),
+        ...(subs.length > 0 ? { sub_projects: subs } : {}),
       });
     }
     // A read-only connection is never told other projects' names.
@@ -1074,7 +1123,7 @@ export function buildMcpServer(
   server.registerTool('list_projects', {
     title: 'List projects',
     annotations: { readOnlyHint: true, openWorldHint: false },
-    description: 'Lists existing project names with their memory counts, other names (aliases and nicknames), state, area and one-liner, so you can reuse them. A save under an alias goes to its project. Archived projects are hidden unless include_archived is true.',
+    description: 'Lists existing project names with their memory counts, other names (aliases and nicknames), state, area and one-liner, so you can reuse them. A save under an alias goes to its project. Archived projects are hidden unless include_archived is true. A sub-project is listed under its parent by its full path (`parent/child`); reuse these names, and name a new sub-project the same way.',
     inputSchema: {
       include_archived: z.boolean().optional().describe('Also include archived projects (hidden by default).'),
     },
@@ -1083,7 +1132,8 @@ export function buildMcpServer(
     const known = new Set(withMemories.map((p) => p.project));
     // Projects that exist only in the registry so far (ideas the owner added on the home screen) are listed too.
     const registryOnly = registry.list().filter((p) => !known.has(p.name)).map((p) => ({ project: p.name, count: 0, aliases: [] as string[] }));
-    const all = [...withMemories, ...registryOnly]
+    // A sub-project follows its parent, by full path; a read-only connection sees only what its grants cover.
+    const all = groupAsTrees([...withMemories, ...registryOnly], (p) => p.project)
       .filter((p) => visible(p.project))
       .map((p) => {
         const info = registry.get(p.project);
@@ -1093,7 +1143,7 @@ export function buildMcpServer(
           aliases: p.aliases,
           nicknames: info?.nicknames ?? [],
           state: info?.state ?? null,
-          area: info?.area ?? null,
+          area: registry.areaOf(p.project),
           one_liner: info?.oneLiner ?? null,
         };
       });
@@ -1125,7 +1175,7 @@ export function buildMcpServer(
       (p) => Math.max(0, p.fullSize - p.shortSize),
       { budget: Math.max(0, RECENT_WORK_BUDGET - baseShortStatuses - 400), min: 3 },
     );
-    const statusRows = statusPairs.map((p, i) => (i < fullStatuses.length ? p.full : p.short));
+    const statusRows = groupAsTrees(statusPairs.map((p, i) => (i < fullStatuses.length ? p.full : p.short)), (row) => row.project as string);
     const statusesShortened = statusPairs.length - fullStatuses.length;
     const allDecisions = r.decisions.map((m) => ({ id: m.id, project: m.project, createdAt: m.createdAt, excerpt: excerpt(m.content) }));
     const statusesSize = JSON.stringify(statusRows).length;
@@ -1183,7 +1233,8 @@ export function buildMcpServer(
       (p) => Math.max(0, p.fullSize - p.shortSize),
       { budget: Math.max(0, WHATS_LEFT_BUDGET - fixedSize - baseShortProjects), min: 0 },
     );
-    const projectRows = projectPairs.map((p, i) => (i < fullProjects.length ? p.full : p.short));
+    // Each project's sub-projects follow it by full path (trees keep the newest-first order of their first project).
+    const projectRows = groupAsTrees(projectPairs.map((p, i) => (i < fullProjects.length ? p.full : p.short)), (row) => row.project);
     const shortenedProjects = projectPairs.length - fullProjects.length;
     const hint = comingMore > 0 ? ` ${comingMore} more dated facts are not listed: project_brief or recall for them.` : '';
     const shortenedHint = shortenedProjects > 0

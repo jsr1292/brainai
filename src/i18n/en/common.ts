@@ -37,7 +37,7 @@ export const common = {
   'err.fact.contentLongRoadmap': 'The roadmap is {n} characters; the limit is {max}. Shorten it, drop detail that is finished or already in the project\'s files, then save again.',
   'err.fact.tagsMax': 'Tags: use at most {max}.',
   'err.fact.tagBad': 'Tags: "{tag}" is not allowed. Use lowercase letters, digits and hyphens, up to 40 characters.',
-  'err.fact.project': 'Project: use lowercase letters, digits and hyphens, up to 63 characters.',
+  'err.fact.project': 'Project: use lowercase letters, digits and hyphens, up to 63 characters, in up to 3 levels joined by "/", such as a/b/c.',
   'err.fact.keysWords': 'Search words: use at most {max} words (you wrote {n}).',
   'err.fact.keysChars': 'Search words: use at most {max} characters (you wrote {n}).',
   'err.meta.date': 'Valid until: pick a real date.',

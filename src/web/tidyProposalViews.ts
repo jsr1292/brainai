@@ -21,6 +21,7 @@ export function tidyProposalTitle(p: TidyProposal): string {
   const n = factsOf(p.body).length;
   const facts = t('inbox.tp.nFacts', { count: n });
   const b = p.body;
+  if (b.type === 'move_to_project') return t('inbox.tp.moveProject', { items: t('inbox.tp.nItems', { count: b.items.length }), project: p.project });
   return b.type === 'supersede' ? t('inbox.tp.supersede', { count: b.replacedIds.length, project: p.project })
     : b.type === 'merge' ? t('inbox.tp.merge', { facts, project: p.project })
     : b.type === 'move_to_page' ? t('inbox.tp.move', { facts, project: p.project })
@@ -48,6 +49,22 @@ export interface TidyCardInput {
   /** A stale card: each fact's text when the assistant proposed, and what became of it since. */
   asProposed?: Map<string, string>;
   now?: Map<string, FactNow>;
+  /** move_to_project: the projects of the item's tree (the choices for each row's target) and the titles of the pages in it. */
+  move?: { projects: string[]; pageTitles: Map<string, string> };
+}
+
+const EXCERPT = 120;
+const excerpt = (text: string): string => { const o = oneLine(text); return o.length > EXCERPT ? `${o.slice(0, EXCERPT - 1)}…` : o; };
+
+/** One row per item: a tick, `fact excerpt → target`, the target a select limited to the item's tree. Ticked rows are applied. */
+function moveRows(b: Extract<TidyBody, { type: 'move_to_project' }>, i: TidyCardInput): SafeHtml {
+  const choices = [...new Set([...(i.move?.projects ?? []), ...b.items.map((x) => x.to)])].sort();
+  return html`<p>${t('inbox.tp.moveLede')}</p><input type="hidden" name="edited" value="1">
+<ul class="move-items">${b.items.map((x) => {
+    const m = i.facts.get(x.id);
+    const label = x.kind === 'page' ? html`<span class="meta">${t('inbox.tp.movePage')}</span> ${i.move?.pageTitles.get(x.id) ?? ''}` : m ? html`${excerpt(m.content)}` : html`<span class="dim">${t('inbox.tp.gone')}</span>`;
+    return html`<li><label class="choice"><input type="checkbox" name="move" value="${x.id}" checked aria-label="${t('inbox.tp.moveRow')}"><span>${label}</span></label><span class="move-to">→ <select name="to_${x.id}" aria-label="${t('inbox.tp.moveTarget')}">${choices.map((c) => html`<option value="${c}"${c === x.to ? raw(' selected') : ''}>${c}</option>`)}</select></span></li>`;
+  })}</ul>`;
 }
 
 function after(b: TidyBody, i: TidyCardInput): SafeHtml {
@@ -69,6 +86,7 @@ function after(b: TidyBody, i: TidyCardInput): SafeHtml {
     return html`<p class="label">${i.page ? tHtml('inbox.tp.moveTo', { page: html`<b>${i.page.title}</b>, ${i.page.section}` }) : t('inbox.tp.moveToPage')}</p><div class="sk-text">${raw(lines.map((l) => `<div>${renderInline(l.replace(/^- /, '').replace(/\|fact\]\]$/, `|${factLabel}]]`), (target) => (target.startsWith('fact:') ? { href: `/memories/${target.slice(5)}`, label: factLabel } : null)).value}</div>`).join(''))}</div>
 <p>${t('inbox.tp.factsStay')}</p>`;
   }
+  if (b.type === 'move_to_project') return html``;
   return html`<p class="label">${t('inbox.tp.afterApproval')}</p><p>${b.ids.length === 1 ? t('inbox.tp.markedOne') : t('inbox.tp.markedMany')}</p>`;
 }
 
@@ -104,6 +122,12 @@ ${metaLine([when(p.proposedAt), t('inbox.tp.kindLabel'), p.project])}
     ? html`<label class="choice retire-opt"><input type="checkbox" name="retire" value="1"><span>${t('inbox.tp.retire')} <small>${t('inbox.tp.retireNote')}</small></span></label>`
     : '';
   const replacing = b.type === 'supersede' || b.type === 'merge';
+  if (b.type === 'move_to_project') {
+    return html`<article class="card suggestion approval-card tidy-proposal">${head}
+<form method="post" action="/tidy-proposals/${p.id}/approve">${next}${moveRows(b, i)}
+<div class="actions"><button type="submit" class="primary">${t('inbox.tp.approve')}</button><button type="submit" formaction="/tidy-proposals/${p.id}/reject" formnovalidate class="ghost push-right">${t('inbox.tp.reject')}</button></div></form>
+<p class="meta approval-foot">${t('inbox.tp.moveNote')}</p></article>`;
+  }
   return html`<article class="card suggestion approval-card tidy-proposal">${head}
 <p class="label">${t('inbox.tp.before')}</p>${ids.map((id) => factBlock(i.facts.get(id), label(id)))}
 ${after(b, i)}

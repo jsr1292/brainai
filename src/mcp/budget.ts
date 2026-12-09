@@ -56,7 +56,10 @@ export const BRIEF_MIN_FULL_DECISIONS = 3;
  * `pages`, `notes`, `topics`: how many of the (relevance-sorted) pages, open notes and other projects' handbook topics
  * are listed; the rest are only counted.
  */
-export interface BriefFit { fullStatuses: Set<number>; fullDecisions: Set<number>; excerptLen: number; dropped: Set<number>; pages: number; notes: number; topics: number }
+export interface BriefFit { fullStatuses: Set<number>; fullDecisions: Set<number>; excerptLen: number; dropped: Set<number>; pages: number; notes: number; topics: number;
+  /** Per inherited ancestor, nearest first: its decisions in full, as one-line excerpts, or only a count with a pointer to its own brief. */
+  inherited: InheritedMode[] }
+export type InheritedMode = 'full' | 'excerpt' | 'count'
 
 /**
  * Starts with the floor (see the priority above) and everything else as excerpts, then upgrades while the rendered
@@ -68,11 +71,14 @@ export interface BriefFit { fullStatuses: Set<number>; fullDecisions: Set<number
  */
 export function fitBrief(opts: {
   limit: number; statuses: number; decisions: number; founding: number; pages: number; notes: number; topics: number; everything?: boolean;
+  /** How many inherited ancestors there are (nearest first); they are fitted after all of the project's own content. */
+  inherited?: number;
   render: (fit: BriefFit) => string;
 }): BriefFit {
   const n = opts.decisions;
   const want = Math.min(BRIEF_MIN_FULL_DECISIONS, n);
-  const fit: BriefFit = { fullStatuses: new Set(opts.statuses > 0 ? [0] : []), fullDecisions: new Set(), excerptLen: BRIEF_EXCERPT, dropped: new Set(), pages: Math.min(BRIEF_FLOOR_PAGES, opts.pages), notes: Math.min(BRIEF_FLOOR_NOTES, opts.notes), topics: 0 };
+  const fit: BriefFit = { fullStatuses: new Set(opts.statuses > 0 ? [0] : []), fullDecisions: new Set(), excerptLen: BRIEF_EXCERPT, dropped: new Set(), pages: Math.min(BRIEF_FLOOR_PAGES, opts.pages), notes: Math.min(BRIEF_FLOOR_NOTES, opts.notes), topics: 0,
+    inherited: Array.from({ length: opts.inherited ?? 0 }, (): InheritedMode => 'count') };
   const len = () => opts.render(fit).length;
   const fits = () => opts.everything === true || len() <= opts.limit;
   const range = (a: number, b: number) => Array.from({ length: Math.max(0, b - a) }, (_, k) => a + k);
@@ -100,7 +106,7 @@ export function fitBrief(opts: {
   };
   grow('notes', opts.notes, BRIEF_PAGES_SHARE);
   grow('pages', opts.pages, BRIEF_PAGES_SHARE);
-  if (opts.everything === true) return fit;
+  if (opts.everything === true) return fitInherited(fit, opts.everything === true, fits);
   const upgrade = (set: Set<number>, order: number[]) => {
     for (const i of order.filter((j) => !set.has(j))) {
       set.add(i);
@@ -113,5 +119,17 @@ export function fitBrief(opts: {
   grow('notes', opts.notes);
   grow('topics', opts.topics);
   grow('pages', opts.pages);
+  return fitInherited(fit, false, fits);
+}
+
+/** Inherited ancestors come last: nearest first, each in full if it fits, else as excerpts, else only counted. */
+function fitInherited(fit: BriefFit, everything: boolean, fits: () => boolean): BriefFit {
+  for (let i = 0; i < fit.inherited.length; i++) {
+    for (const mode of (everything ? ['full'] : ['full', 'excerpt']) as InheritedMode[]) {
+      fit.inherited[i] = mode;
+      if (fits()) break;
+      fit.inherited[i] = 'count';
+    }
+  }
   return fit;
 }

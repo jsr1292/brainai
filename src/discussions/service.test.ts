@@ -564,3 +564,15 @@ test('a namesake cannot take another connection\'s reply slot, and no grant id l
   // A caller without a grant is not the voice of a post written with one.
   assert.equal(svc.read(who('Codex', 'GPT-5'), d.id).stage, 'blind');
 });
+
+test('a discussion opened under an old name of a moved project is filed under the real name; an illegal rewrite is refused', async () => {
+  const { svc, memory } = setup();
+  const owner = { type: 'owner' } as const;
+  await memory.remember({ kind: 'decision', content: 'Conciliaciones matches lines', project: 'conciliaciones' }, owner);
+  await memory.remember({ kind: 'decision', content: 'Grupo X sends CSV', project: 'conciliaciones/grupo-x' }, owner);
+  await memory.remember({ kind: 'decision', content: 'Sucursal one closes on day 5', project: 'sucursal-1' }, owner);
+  memory.moveProject('sucursal-1', 'conciliaciones/grupo-x/sucursal-1', owner);
+  assert.equal(svc.open(who('Claude Code', 'Opus'), { ...A, project: 'sucursal-1' }).project, 'conciliaciones/grupo-x/sucursal-1');
+  // sucursal-1/anything would be four levels below the alias.
+  assert.throws(() => svc.open(who('Claude Code', 'Opus'), { ...A, project: 'sucursal-1/anything' }), code('invalid'));
+});

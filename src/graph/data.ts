@@ -7,6 +7,7 @@ import { placeLabel } from '../projects/places.js';
 import { isLifeArea, type ProjectCard, type ProjectsService } from '../projects/service.js';
 import type { ProjectStore } from '../projects/store.js';
 import { AREA_LABELS, AREAS, type Area } from '../projects/types.js';
+import { parentOf } from '../projects/tree.js';
 import { localDay } from '../timezone.js';
 import { memoByKey } from '../web/memo.js';
 import { currentFactCounts, graphCacheKey, newestCurrentDecisions } from './current.js';
@@ -19,7 +20,9 @@ export interface GraphProject {
   oneLiner: string | null; next: string | null; facts: number; pages: string[]; waiting: number; late: number; days: number; runsOn: string[];
 }
 export interface GraphThread { a: number; b: number; strength: number; links: number; words: string[] }
-export interface GraphOverview { projects: GraphProject[]; threads: GraphThread[]; profileFacts: number; places: { id: string; label: string }[] }
+/** A parent project and one of its direct sub-projects, as indexes into `projects`. */
+export interface GraphTreeEdge { parent: number; child: number }
+export interface GraphOverview { projects: GraphProject[]; threads: GraphThread[]; tree: GraphTreeEdge[]; profileFacts: number; places: { id: string; label: string }[] }
 /** unlabelled: an unpinned Personal project; its words are then [] so nothing Personal shows through the thread. */
 export interface GraphRelated { name: string; words: string[]; unlabelled: boolean }
 export interface GraphProjectDetail { name: string; decisions: { id: string; text: string }[]; pages: { id: string; title: string }[]; related: GraphRelated[] }
@@ -77,8 +80,8 @@ export class GraphService {
   private project(c: ProjectCard, facts: Map<string, number>, today: string): GraphProject {
     const p = c.project;
     return {
-      name: p.name, area: p.area, state: p.state as GraphProject['state'], onTheGo: p.state === 'open' && p.pinnedAt !== null,
-      unlabelled: isLifeArea(p), oneLiner: cut(p.oneLiner, ONE_LINER_CHARS), next: cut(c.next, NEXT_CHARS),
+      name: p.name, area: this.d.projects.areaOf(p.name), state: p.state as GraphProject['state'], onTheGo: p.state === 'open' && p.pinnedAt !== null,
+      unlabelled: isLifeArea(p, this.d.projects.areaOf(p.name)), oneLiner: cut(p.oneLiner, ONE_LINER_CHARS), next: cut(c.next, NEXT_CHARS),
       facts: facts.get(p.name) ?? 0, pages: this.d.pages.forProject(p.name).map((x) => x.title),
       waiting: c.waiting, late: c.late, days: Math.max(0, daysBetween(localDay(new Date(c.lastTouched)), today)), runsOn: p.runsOn,
     };
@@ -96,6 +99,7 @@ export class GraphService {
     return {
       projects,
       threads: g.threads.map((t) => ({ a: g.index.get(t.a)!, b: g.index.get(t.b)!, strength: Math.round(t.strength * 1000) / 1000, links: t.links, words: t.words })),
+      tree: g.cards.flatMap((c, child) => { const parent = g.index.get(parentOf(c.project.name) ?? ''); return parent === undefined ? [] : [{ parent, child }]; }),
       profileFacts: counts.profile,
       places,
     };
@@ -104,7 +108,7 @@ export class GraphService {
   private related(g: Drawn, name: string): GraphRelated[] {
     return g.threads.filter((t) => t.a === name || t.b === name).map((t) => {
       const other = t.a === name ? t.b : t.a;
-      const unlabelled = isLifeArea(g.cards[g.index.get(other)!]!.project);
+      const unlabelled = (() => { const o = g.cards[g.index.get(other)!]!.project; return isLifeArea(o, this.d.projects.areaOf(o.name)); })();
       return { name: other, words: unlabelled ? [] : t.words, unlabelled };
     });
   }

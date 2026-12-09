@@ -11,7 +11,7 @@ import { notPushed, REPORT_FRESH_DAYS, type FolderMatch } from '../folders/match
 import { looksLikeInstruction } from '../memory/instructionLike.js';
 import { looksLikeSecret } from '../memory/secrets.js';
 import { isLifeArea } from '../projects/service.js';
-import type { Project } from '../projects/types.js';
+import type { Area, Project } from '../projects/types.js';
 import { LearningStore, type CheckRow } from './store.js';
 import {
   CHECK_AREAS, LESSON_LEVELS, MAX_NOTE, MAX_TOPIC, SNOOZE_DAYS, UPKEEP_DAYS,
@@ -54,14 +54,14 @@ export class LearningService {
     private db: DB,
     private now: Clock,
     private folders: { match(): FolderMatch },
-    private projects: { get(name: string): Project | undefined; named(name: string): string; list?(): Project[] },
+    private projects: { get(name: string): Project | undefined; named(name: string): string; list?(): Project[]; areaOf?(name: string): Area | null },
   ) {
     this.store = new LearningStore(db);
   }
 
   /** Open or parked projects that are not an area of life (finances, health…); ideas and finished ones have none. */
   inScope(p: Project): boolean {
-    return (p.state === 'open' || p.state === 'parked') && !isLifeArea(p) && p.name !== HANDBOOK_PROJECT;
+    return (p.state === 'open' || p.state === 'parked') && !isLifeArea(p, this.projects.areaOf?.(p.name) ?? p.area) && p.name !== HANDBOOK_PROJECT;
   }
 
   private project(name: string): Project | undefined {

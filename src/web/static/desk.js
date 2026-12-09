@@ -761,9 +761,21 @@ function fillSheet(kind, root, sideText, crumb) {
   if (kind === 'fact') setCrumb([T('client.nav.facts', 'Facts'), node.querySelector(':scope > .fact-kind a.project')?.textContent.trim() || node.querySelector(':scope > .fact-kind .kind')?.textContent.trim() || T('client.desk.fact', 'Fact')]);
   else if (crumbs) setCrumb(crumbs.parts, crumbs.ring);
   else setCrumb(crumbParts(kind, crumb));
+  if (kind === 'project') linkCrumb(s, node);
   s.dataset.kind = kind;
   for (const h of hooks.filled) h(kind, node, s);
   return title;
+}
+
+/** A sub-project's crumb in the bar: Projects › each ancestor as a link › the project itself (the panel's own path nav, cloned). */
+function linkCrumb(s, panel) {
+  const path = panel.querySelector(':scope > nav.pcrumb');
+  if (!path) return;
+  const nav = s.querySelector('.desk-crumb');
+  const kids = [nav.firstElementChild];
+  for (const a of path.querySelectorAll(':scope > a')) kids.push(el('span', { class: 'desk-sep', 'aria-hidden': 'true', text: '›' }), a.cloneNode(true));
+  kids.push(el('span', { class: 'desk-sep', 'aria-hidden': 'true', text: '›' }), el('b', { text: path.querySelector(':scope > [aria-current]')?.textContent.trim() ?? '' }));
+  nav.replaceChildren(...kids);
 }
 
 function failLine(href) {

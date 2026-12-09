@@ -12,6 +12,7 @@ import type { Disagreement } from '../memory/disagreements.js';
 import { localDay, shortDay } from '../timezone.js';
 import { projectHealth, waitingNow, type Health } from './health.js';
 import type { ProjectStore } from './store.js';
+import { ancestorsOf, compareAsTree, parentOf, rootOf } from './tree.js';
 import { MAX_PINNED, ProjectError, type Area, type Project, type ProjectStateName } from './types.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -85,6 +86,12 @@ export interface ProjectDetail {
   areas: AreaState[] | null;
   /** The owner's handbook topics applied on this project. */
   handbook: HandbookTopic[];
+  /** Its area: the root's, for a sub-project too (the stored area of a child is always null). */
+  area: Area | null;
+  /** Its direct sub-projects, as cards, in name order. */
+  subs: ProjectCard[];
+  /** What it inherits from its ancestors (decisions and pages only), nearest first. Empty for a root. */
+  inherited: { from: string; decisions: Memory[]; pages: { id: string; title: string }[] }[];
 }
 /** What the panel needs from discussions: the owner's list of every discussion. */
 /** What the panel needs from pages: a project's live pages, and which of them may be out of date. */
@@ -116,6 +123,8 @@ export interface Home {
   folders: { unmatched: FolderState[]; receivedAt: string | null; device: string | null };
   /** The Monday card's live numbers, over the cards above (open projects only have a health). */
   healthCounts: { waiting: number; stuck: number };
+  /** A root project's sub-projects at every depth, parents before children (`sortAsTree`), by the root's name. They are not in `sections`. */
+  subs: Record<string, ProjectCard[]>;
 }
 
 /** "Today", late and Done dates follow the owner's calendar, not UTC (src/timezone.ts). */
@@ -127,7 +136,7 @@ const newestFirst = (a: ProjectCard, b: ProjectCard) => b.lastTouched.localeComp
  * A Personal project that isn't on the go is an area of life (finances, health…), not a project: folded away on the
  * home, and never nudged or named in a weekly review.
  */
-export const isLifeArea = (p: Project | undefined): boolean => p !== undefined && p.area === 'personal' && p.pinnedAt === null;
+export const isLifeArea = (p: Project | undefined, area: Area | null | undefined = p?.area): boolean => p !== undefined && area === 'personal' && p.pinnedAt === null;
 
 /** No registry row, or one nobody set anything on: open, not on the go, no one-liner, folder, link or area. */
 export const nothingSet = (p: Project | undefined): boolean => p === undefined
@@ -153,6 +162,16 @@ export function ideaName(text: string): string {
 export class ProjectsService {
   constructor(private registry: ProjectStore, private memories: MemoryService, private store: MemoryStore, private discussions?: DiscussionList, private pages?: PageList, private folders?: FolderSource,
     private learning?: { safeWarning(name: string, folders?: FolderMatch): boolean; areas?(name: string, folders?: FolderMatch): AreaState[] | null; topics?(project: string): HandbookTopic[] }) {}
+
+  /** The area a project sits in: its root's, for a sub-project too. */
+  areaOf(name: string): Area | null {
+    return this.registry.areaOf(name);
+  }
+
+  /** The names of a project's direct children. */
+  childrenOf(project: string): string[] {
+    return this.registry.childrenOf(project);
+  }
 
   /** Projects something waits on the owner for: a held save or suggestion filed under them, or a discussion round they must answer. */
   private needingOwner(): Set<string> {
@@ -195,7 +214,7 @@ export class ProjectsService {
     const f = folders.byProject.get(p.name);
     const unsafe = f !== undefined && freshNotPushed(f, folders.receivedAt, now);
     return projectHealth({
-      state: p.state, roadmap, statusAt, createdAt: p.createdAt, lifeArea: isLifeArea(p),
+      state: p.state, roadmap, statusAt, createdAt: p.createdAt, lifeArea: isLifeArea(p, this.areaOf(p.name)),
       notPushed: unsafe ? { count: f.unpushed ?? 0, uncommitted: f.uncommitted ?? 0 } : null,
     }, day(now));
   }
@@ -273,13 +292,22 @@ export class ProjectsService {
     const folders = this.match();
     const owner = this.needingOwner();
     const statuses = this.store.latestStatusTimes();
-    const cards = this.registry.list().filter((p) => !this.isEmpty(p)).map((p) => this.card(p, now, statuses.get(p.name) ?? null, folders, owner));
+    const all = this.registry.list();
+    // A project with sub-projects is never "empty", and a sub-project exists to be seen: only a lone root with nothing in it is left out.
+    const parents = new Set(all.filter((p) => parentOf(p.name) !== null).flatMap((p) => ancestorsOf(p.name)));
+    const cards = all.filter((p) => parentOf(p.name) !== null || parents.has(p.name) || !this.isEmpty(p)).map((p) => this.card(p, now, statuses.get(p.name) ?? null, folders, owner));
+    // Sub-projects are listed under their root, not as tiles of their own (unless their root is not among the cards).
+    const roots = new Set(cards.filter((c) => parentOf(c.project.name) === null).map((c) => c.project.name));
+    const top = cards.filter((c) => parentOf(c.project.name) === null || !roots.has(rootOf(c.project.name)));
+    const topSet = new Set(top);
+    const subs: Record<string, ProjectCard[]> = {};
+    for (const c of cards.filter((x) => !topSet.has(x)).sort((a, b) => compareAsTree(a.project.name, b.project.name))) (subs[rootOf(c.project.name)] ??= []).push(c);
     const by = (f: (c: ProjectCard) => boolean) => cards.filter(f).sort(newestFirst);
-    const personal = (c: ProjectCard) => isLifeArea(c.project);
+    const personal = (c: ProjectCard) => isLifeArea(c.project, this.areaOf(c.project.name));
     const pinnedFirst = (a: ProjectCard, b: ProjectCard) =>
       (a.project.pinnedAt === null ? 1 : 0) - (b.project.pinnedAt === null ? 1 : 0) || (a.project.pinnedAt ?? '').localeCompare(b.project.pinnedAt ?? '') || newestFirst(a, b);
     const sections = SECTION_ORDER.map((area): AreaSection => {
-      const mine = cards.filter((c) => c.project.area === area);
+      const mine = top.filter((c) => this.areaOf(c.project.name) === area);
       const open = (c: ProjectCard) => c.project.state === 'open' && !personal(c);
       return {
         area,
@@ -304,6 +332,7 @@ export class ProjectsService {
       suggestions: this.suggestions(cards, now, cards.filter((c) => c.project.state === 'open' && c.project.pinnedAt !== null).length, opts.holdBackPark),
       folders: { unmatched: folders.unmatched, receivedAt: folders.receivedAt, device: folders.device },
       healthCounts: ProjectsService.countHealth(cards.map((c) => c.health)),
+      subs,
     };
   }
 
@@ -330,6 +359,7 @@ export class ProjectsService {
     const today = day(now);
     const soonEnd = day(addDays(now, SOON_DAYS));
     const r = card.roadmap;
+    const statusTimes = this.store.latestStatusTimes();
     return {
       card,
       leftOff,
@@ -346,6 +376,9 @@ export class ProjectsService {
       disagreements: this.memories.openDisagreements(p.name),
       areas: this.learning?.areas?.(p.name) ?? null,
       handbook: this.learning?.topics?.(p.name) ?? [],
+      area: this.areaOf(p.name),
+      subs: this.childrenOf(p.name).flatMap((n) => { const c = this.registry.get(n); return c ? [this.card(c, now, statusTimes.get(n) ?? null, folders)] : []; }),
+      inherited: this.memories.inheritedDecisions(p.name, () => true).map((x) => ({ ...x, pages: this.panelPages(x.from).map(({ id, title }) => ({ id, title })) })),
     };
   }
 

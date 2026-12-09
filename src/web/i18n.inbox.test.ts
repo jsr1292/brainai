@@ -155,9 +155,10 @@ test('every kind of tidy proposal card, fresh and stale, has no English left', a
     { type: 'supersede', keepId: m2.id, replacedIds: [m1.id] }, { type: 'supersede', keepId: m2.id, replacedIds: [m1.id, 'gone'] },
     { type: 'merge', ids: [m1.id, m2.id], content: 'Mustard merged text', kind: 'summary' }, { type: 'merge', ids: [m1.id, m2.id], content: 'Mustard merged text', kind: 'decision' },
     { type: 'move_to_page', ids: [m1.id], pageId: 'p1', section: 'key-decisions', baseVersion: 1, sectionHash: 'x' }, { type: 'keep', ids: [m1.id] }, { type: 'keep', ids: [m1.id, m2.id] },
+    { type: 'move_to_project', items: [{ id: m1.id, kind: 'fact', to: 'garden/herbs' }, { id: 'p1', kind: 'page', to: 'garden/herbs' }] },
   ];
   enablePseudoLocale(true);
-  const allow = FIXTURE.concat(['Paprika first decision', 'Paprika second decision', 'Mustard says so', 'Mustard merged text', 'Fixture section', 'Fixture notes page', 'Codex']);
+  const allow = FIXTURE.concat(['Paprika first decision', 'Paprika second decision', 'Mustard says so', 'Mustard merged text', 'garden/herbs', 'Fixture section', 'Fixture notes page', 'Codex']);
   runWithLocale('xx', () => {
     for (const body of bodies) {
       const p = proposal(body);

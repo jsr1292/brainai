@@ -5,8 +5,9 @@ import { readBackupStatus } from '../backupStatus.js';
 import { folderKey } from '../folders/report.js';
 import { errorText } from './errorText.js';
 import { t } from '../i18n/index.js';
-import { LIST_CHANGED, MemoryError } from '../memory/service.js';
+import { checkProject, LIST_CHANGED, MemoryError } from '../memory/service.js';
 import type { Memory } from '../memory/types.js';
+import { parentOf, SEGMENT_RE } from '../projects/tree.js';
 import { AREAS, ProjectError, type Area, type ProjectStateName } from '../projects/types.js';
 import type { AppDeps } from './app.js';
 import { heldView } from './factMetaViews.js';
@@ -243,10 +244,30 @@ export function projectRoutes(d: AppDeps): Router {
     const area = str(req, 'area');
     if (area !== '' && !(AREAS as readonly string[]).includes(area)) return home(req, res, 400, t('projects.err.areaOneOf', { list: AREAS.join(', ') }));
     const orNull = (v: string) => (v.trim() === '' ? null : v);
+    // A sub-project's area is its root's (read, never stored): its form has no area field, so one is never written to it.
     return act(req, res, (name) => d.registry.setInfo(name, {
-      oneLiner: orNull(str(req, 'oneLiner')), area: area === '' ? null : (area as Area), folder: orNull(str(req, 'folder')), url: orNull(str(req, 'url')),
+      oneLiner: orNull(str(req, 'oneLiner')), ...(parentOf(name) !== null ? {} : { area: area === '' ? null : (area as Area) }), folder: orNull(str(req, 'folder')), url: orNull(str(req, 'url')),
       runsOn: str(req, 'runsOn'), nicknames: str(req, 'nicknames'),
     }, 'owner'));
+  });
+
+  // New sub-project: the segment is the last part only; the path rules and the parent check are the ones an assistant's save meets.
+  router.post('/projects/:name/sub-projects', owner, (req: Request, res) => {
+    const parent = d.service.projectNamed(req.params.name as string);
+    if (!d.registry.get(parent)) return notFound(res);
+    const segment = str(req, 'segment').trim();
+    try {
+      // One segment only: `a/b` would pass the path rule but is two levels, not a name.
+      if (!SEGMENT_RE.test(segment)) throw new MemoryError('invalid', 'The name must be one project segment (lowercase letters, digits, hyphens)', undefined, { key: 'err.fact.project' });
+      const name = d.service.canonicalPath(`${parent}/${segment}`);
+      checkProject(name);
+      d.service.requireParent(name);
+      d.registry.createWithInfo(name, {}, 'owner');
+      return res.redirect(303, panelHref(name));
+    } catch (e) {
+      if (!(e instanceof ProjectError || e instanceof MemoryError)) throw e;
+      return home(req, res, 400, errorText(e), parent);
+    }
   });
 
   // The owner sets one of a project's five areas from its panel (spec 2026-11-11).

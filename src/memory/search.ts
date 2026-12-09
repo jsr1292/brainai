@@ -1,5 +1,6 @@
 import { cosine, isZeroVector } from './embedder.js';
 import { STOPWORDS } from './stopwords.js';
+import type { ProjectScope } from './projectScope.js';
 import type { MemoryStore } from './store.js';
 import type { Kind, Memory } from './types.js';
 
@@ -45,7 +46,7 @@ export function toFtsQuery(text: string): string | null {
 export function hybridSearch(
   store: MemoryStore,
   q: {
-    vector: Float32Array; text: string; kind?: Kind; project?: string; projects?: string[]; limit: number; pool?: number; minSimilarity: number; confidentSimilarity: number; window?: number; touch?: boolean;
+    vector: Float32Array; text: string; kind?: Kind; project?: string; projects?: string[]; scope?: ProjectScope; limit: number; pool?: number; minSimilarity: number; confidentSimilarity: number; window?: number; touch?: boolean;
     /** How much a keyword rank counts against a by-meaning rank (the embedding model's profile); default 0.5. */
     keywordWeight?: number;
     variants?: { vector: Float32Array; text: string; weight?: number; reserve?: number }[];
@@ -54,7 +55,7 @@ export function hybridSearch(
     time?: { ids: ReadonlySet<string>; strict: boolean };
   },
 ): SearchHit[] {
-  const filter = { kind: q.kind, project: q.project, projects: q.projects };
+  const filter = { kind: q.kind, project: q.project, projects: q.projects, scope: q.scope };
   const ftsQuery = toFtsQuery(q.text);
   const strict = q.time?.strict ? q.time.ids : undefined;
   const fts = (query: string) => { const hits = store.ftsSearch(query, filter, CANDIDATES); return strict ? hits.filter((id) => strict.has(id)) : hits; };

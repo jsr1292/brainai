@@ -7,7 +7,7 @@ import { InvalidNameError } from '../auth/clientsStore.js';
 import { PENDING_TTL_SEC, type PendingInfo } from '../auth/provider.js';
 import type { Access } from '../discussions/types.js';
 import { DEVICE_DAYS, sessionDays, type SessionStore } from '../auth/sessions.js';
-import { PROJECT_RE } from '../memory/service.js';
+import { isProjectPath } from '../projects/tree.js';
 import type { AppDeps } from './app.js';
 import { projectChoices } from './dashboardViews.js';
 import { rateLimitKey } from './clientIp.js';
@@ -87,7 +87,7 @@ export const ticked = (body: unknown, name: string): string[] => {
  */
 export function pickedProjects(body: unknown, existing: string[]): string[] | undefined {
   const picked = [...new Set(ticked(body, 'projects'))];
-  return picked.length > 0 && picked.every((p) => PROJECT_RE.test(p) && existing.includes(p)) ? picked : undefined;
+  return picked.length > 0 && picked.every((p) => isProjectPath(p) && existing.includes(p)) ? picked : undefined;
 }
 
 

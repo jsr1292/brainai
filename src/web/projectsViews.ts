@@ -6,6 +6,7 @@ import type { Health as ProjectHealth, HealthReason } from '../projects/health.j
 import type { AreaSection, Home, HomeSuggestion, PanelDiscussion, ProjectCard, ProjectDetail } from '../projects/service.js';
 import { localDay, longDate, shortDay } from '../timezone.js';
 import { AREAS, type Area, type Project } from '../projects/types.js';
+import { ancestorsOf, depth, lastSegment, MAX_DEPTH, parentOf } from '../projects/tree.js';
 import { withFrom } from './back.js';
 import { errorBlock, excerpt, plural, writer } from './dashboardViews.js';
 import { replacedFold } from './factViews.js';
@@ -43,9 +44,9 @@ function waitChip(c: ProjectCard, now: Date): SafeHtml {
 
 /** An area's hollow ring (writers get a filled dot). Unsorted is a grey ring. */
 export const areaRing = (area: string | null): SafeHtml => html`<span class="ring a-${area ?? 'unsorted'}" aria-hidden="true"></span>`;
-const areaDot = (p: Project): SafeHtml => areaRing(p.area);
+const areaDot = (area: Area | null): SafeHtml => areaRing(area);
 export const placeName = (area: Area | null): string => (area ? tKey(`projects.place.${area}`) : t('projects.place.unsorted'));
-const areaName = (p: Project): string => placeName(p.area);
+const areaName = (area: Area | null): string => placeName(area);
 /** The five areas' words (name, developer term, why) and the status words, in the owner's language. */
 export const checkName = (a: CheckArea): string => tKey(`projects.area.${a}.name`);
 export const checkTerm = (a: CheckArea): string => tKey(`projects.area.${a}.term`);
@@ -102,28 +103,42 @@ const markShown = (c: ProjectCard): SafeHtml => (c.notPushed && has(c, 'at_risk'
 const healthLines = (h: ProjectHealth | null, now: Date): SafeHtml => h === null ? html`` : html`<div class="phealth">${healthChip(h, now)}${h.reasons.length > 0 ? html`<ul class="phealth-why plain-list">${h.reasons.map((r) => html`<li>${healthReason(r, now)}</li>`)}</ul>` : ''}</div>`;
 
 /** A live project as a tile: dot and name (and the warning mark), the one-liner, the next step. */
-function tile(c: ProjectCard, now: Date, selected: string | undefined): SafeHtml {
+function tile(c: ProjectCard, now: Date, selected: string | undefined, subs: SubsOf): SafeHtml {
   const p = c.project;
   const why = healthWhy(c, now);
-  return html`<li><a class="pcard ptile${selected === p.name ? ' is-selected' : ''}" href="${panelHref(p.name)}"${selected === p.name ? html` aria-current="true"` : ''}${why.attr}>
+  const kids = subs[p.name] ?? [];
+  return html`<li${kids.length > 0 ? html` class="has-subs"` : ''}><a class="pcard ptile${selected === p.name ? ' is-selected' : ''}" href="${panelHref(p.name)}"${selected === p.name ? html` aria-current="true"` : ''}${why.attr}>
   <span class="ptile-head">${stateDot(c)}<span class="pcard-name">${p.name}</span>${healthChip(c.health, now, { waitsOnYou: c.dot === 'wait' })}${waitShown(c, now, true)}${markShown(c)}</span>${why.node}
   ${p.oneLiner ? html`<span class="pcard-one">${p.oneLiner}</span>` : ''}
   ${c.next ? html`<span class="pcard-line">${c.next}</span>` : ''}
-</a></li>`;
+</a>${subsFold(c, now, selected, subs)}</li>`;
 }
 
 /**
  * A row of Also open and the folds: ring, name, next, one chip (waiting first, else not pushed), when. With `one`
  * (Also open on the plain home) it also carries the one-liner, hidden: the desktop row shows it instead of Next.
  */
-function row(c: ProjectCard, now: Date, selected: string | undefined, one = false): SafeHtml {
+function row(c: ProjectCard, now: Date, selected: string | undefined, one = false, sub?: { indent: boolean }, subs?: SubsOf): SafeHtml {
   const p = c.project;
   const note = c.newActivity ? html`<span class="row-note">${t('projects.newActivity')}</span>`
     : c.quietDays !== null ? html`<span class="row-note">${c.quietDays < 21 ? t('projects.quietDays', { count: c.quietDays }) : t('projects.quietWeeks', { count: Math.floor(c.quietDays / 7) })}</span>` : html``;
   // The waiting chip and the work-not-safe mark side by side: the mark is the one signal never dropped (unless the health chip already says it).
   const chip = html`${healthChip(c.health, now, { waitsOnYou: c.dot === 'wait' })}${waitShown(c, now)}${markShown(c)}`;
   const why = healthWhy(c, now);
-  return html`<li><a class="row prow${selected === p.name ? ' is-selected' : ''}" href="${panelHref(p.name)}"${selected === p.name ? html` aria-current="true"` : ''}${why.attr}>${why.node}${stateDot(c)}<span class="prow-name">${p.name}</span>${one ? html`<span class="prow-one" hidden>${p.oneLiner ?? ''}</span>` : ''}<span class="prow-next">${c.next ?? p.oneLiner ?? (c.roadmap ? '' : html`<span class="quiet">${t('projects.noRoadmap')}</span>`)}${note}</span><span class="prow-chip">${chip}</span><span class="prow-when">${pastLabel(c.lastTouched, now)}</span></a></li>`;
+  return html`<li><a class="row prow${sub?.indent ? ` psub d${depth(p.name) - 1}` : ''}${selected === p.name ? ' is-selected' : ''}" href="${panelHref(p.name)}"${selected === p.name ? html` aria-current="true"` : ''}${why.attr}>${why.node}${stateDot(c)}<span class="prow-name">${sub ? lastSegment(p.name) : p.name}</span>${one ? html`<span class="prow-one" hidden>${p.oneLiner ?? ''}</span>` : ''}<span class="prow-next">${c.next ?? p.oneLiner ?? (c.roadmap ? '' : html`<span class="quiet">${t('projects.noRoadmap')}</span>`)}${note}</span><span class="prow-chip">${chip}</span><span class="prow-when">${pastLabel(c.lastTouched, now)}</span></a>${subs ? subsFold(c, now, selected, subs) : ''}</li>`;
+}
+
+/** A root's sub-projects at every depth, by the root's name (`Home.subs`). */
+type SubsOf = Record<string, ProjectCard[]>;
+
+/** "N sub-projects" under a project's tile or row: opens in place to its sub-projects, indented by depth, each with its health dot. Open when it holds the selected project. */
+function subsFold(c: ProjectCard, now: Date, selected: string | undefined, subs: SubsOf): SafeHtml {
+  const kids = subs[c.project.name] ?? [];
+  if (kids.length === 0) return html``;
+  const open = kids.some((k) => k.project.name === selected);
+  // The count is the direct children, as on the parent's page; deeper ones show once the fold is open.
+  const direct = kids.filter((k) => depth(k.project.name) === depth(c.project.name) + 1).length;
+  return html`<details class="fold subs"${open ? html` open` : ''}><summary class="row nolead">${t('projects.subs.count', { count: direct })}<span class="chev"></span></summary><ul class="fold-list">${kids.map((k) => row(k, now, selected, false, { indent: true }))}</ul></details>`;
 }
 
 /** A shelf's last line (desktop, 1920 px and up; hidden below): "N more" past the three names it shows, else "Open". */
@@ -136,7 +151,7 @@ const AREA_KEY = (area: string | null): string => area ?? 'unsorted';
  * The fold line under an area: "+3 quiet · 1 idea · 2 parked · 1 done" (only what there is), opening in place to their
  * rows; open when it holds the selected project. Personal adds its areas of life as one more line.
  */
-function areaFolds(sec: AreaSection, now: Date, selected: string | undefined): SafeHtml {
+function areaFolds(sec: AreaSection, now: Date, selected: string | undefined, subs: SubsOf): SafeHtml {
   const rest = [...sec.quiet, ...sec.ideas, ...sec.parked, ...sec.done];
   const parts = [
     sec.quiet.length > 0 ? t('projects.fold.quiet', { count: sec.quiet.length }) : null,
@@ -145,22 +160,22 @@ function areaFolds(sec: AreaSection, now: Date, selected: string | undefined): S
     sec.done.length > 0 ? t('projects.fold.done', { count: sec.done.length }) : null,
   ].filter((x): x is string => x !== null);
   const fold = (label: string, cards: ProjectCard[]) => {
-    const open = cards.some((c) => c.project.name === selected);
-    return html`<li><details class="fold"${open ? html` open` : ''}><summary class="row nolead">${label}<span class="chev"></span></summary><ul class="fold-list">${cards.map((c) => row(c, now, selected))}</ul></details></li>`;
+    const open = cards.some((c) => c.project.name === selected || (subs[c.project.name] ?? []).some((k) => k.project.name === selected));
+    return html`<li><details class="fold"${open ? html` open` : ''}><summary class="row nolead">${label}<span class="chev"></span></summary><ul class="fold-list">${cards.map((c) => row(c, now, selected, false, undefined, subs))}</ul></details></li>`;
   };
   if (rest.length === 0 && sec.lifeAreas.length === 0) return html``;
   return html`<ul class="group pfolds">${rest.length > 0 ? fold(parts.join(' · '), rest) : ''}${sec.lifeAreas.length > 0 ? fold(t('projects.fold.life', { names: sec.lifeAreas.map((c) => c.project.name).join(', ') }), sec.lifeAreas) : ''}</ul>`;
 }
 
 /** One area of the Projects page: its live projects as tiles (compact rows beside an open project), the rest folded. */
-function areaSection(sec: AreaSection, now: Date, selected: string | undefined, mode: ListMode): SafeHtml {
+function areaSection(sec: AreaSection, now: Date, selected: string | undefined, mode: ListMode, subs: SubsOf): SafeHtml {
   const key = AREA_KEY(sec.area);
   const label = placeName(sec.area);
   const live = sec.live.length === 0 ? html``
-    : mode === 'home' ? html`<ul class="pcards ptiles">${sec.live.map((c) => tile(c, now, selected))}</ul>`
-    : html`<ul class="group prows">${sec.live.map((c) => row(c, now, selected))}</ul>`;
+    : mode === 'home' ? html`<ul class="pcards ptiles">${sec.live.map((c) => tile(c, now, selected, subs))}</ul>`
+    : html`<ul class="group prows">${sec.live.map((c) => row(c, now, selected, false, undefined, subs))}</ul>`;
   return html`<section class="parea" aria-labelledby="pa-${key}"><h2 id="pa-${key}">${areaRing(sec.area)}${label}${sec.live.length > 0 ? html` <span class="n">${sec.live.length}</span>` : ''}</h2>
-  ${live}${areaFolds(sec, now, selected)}</section>`;
+  ${live}${areaFolds(sec, now, selected, subs)}</section>`;
 }
 
 /** The Monday card: "Your week, 26 Oct – 1 Nov", the one-sentence summary, three numbers, and Read it / Not now (both POSTs, nothing is marked by a GET). */
@@ -258,13 +273,42 @@ function discLabel(x: PanelDiscussion, now: Date): string {
   return x.waitingFor.length > 0 ? t('projects.disc.waiting', { round: x.round, who: x.waitingFor.join(', ') }) : t('projects.disc.ready', { round: x.round });
 }
 
+/** A project's name as the page title: a break may fall after a slash, and a segment stays whole unless it alone is wider than the line. */
+const titleParts = (name: string): SafeHtml => !name.includes('/') ? html`${name}` : html`${name.split('/').map((seg, i) => html`${i > 0 ? html`/<wbr>` : ''}<span class="pseg">${seg}</span>`)}`;
+
+/** The path above a sub-project's name, each ancestor a link: conciliaciones › grupo-x › sucursal-1. Nothing for a root. */
+function crumb(name: string): SafeHtml {
+  const above = ancestorsOf(name).reverse();
+  if (above.length === 0) return html``;
+  return html`<nav class="pcrumb meta" aria-label="${t('projects.crumb.label')}">${above.map((a) => html`<a href="${panelHref(a)}">${lastSegment(a)}</a> › `)}<span aria-current="page">${lastSegment(name)}</span></nav>`;
+}
+
+/** A parent's Sub-projects section: its direct children as rows, with their health dots. */
+function subsSection(d: ProjectDetail, now: Date): SafeHtml {
+  if (d.subs.length === 0) return html``;
+  return html`<h3 id="p-subs">${t('projects.subs.title')} <span class="n">${d.subs.length}</span></h3>
+  <ul class="group prows">${d.subs.map((c) => row(c, now, undefined, false, { indent: false }))}</ul>`;
+}
+
+/** A sub-project's Inherited section, folded: its ancestors' decisions and pages, nearest first, each with its source. */
+function inheritedFold(d: ProjectDetail, self: string): SafeHtml {
+  const sources = d.inherited.filter((x) => x.decisions.length > 0 || x.pages.length > 0);
+  if (sources.length === 0) return html``;
+  return html`<details class="fold inherited" id="p-inherited"><summary class="row nolead">${t('projects.inherited.title')}<span class="chev"></span></summary>
+  <p class="quiet">${t('projects.inherited.rule')}</p>
+  ${sources.map((x) => html`<h3>${tHtml('projects.inherited.from', { link: html`<a href="${panelHref(x.from)}">${x.from}</a>` })}</h3>
+    ${x.decisions.length > 0 ? html`<ul class="pfacts plain-list">${x.decisions.map((m) => html`<li><a href="${withFrom(`/memories/${m.id}`, self)}">${excerpt(stripProjectPrefix(m.content, x.from))}</a></li>`)}</ul>` : ''}
+    ${x.pages.length > 0 ? html`<ul class="ppages plain-list">${x.pages.map((pg) => html`<li><a href="${withFrom(`/pages/${pg.id}`, self)}">${pg.title}</a></li>`)}</ul>` : ''}`)}
+</details>`;
+}
+
 function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
   const p = d.card.project;
   /** The panel's own address, so the facts and pages it links come back here. */
   const self = `/?project=${encodeURIComponent(p.name)}`;
   const state = p.pinnedAt ? t('projects.state.pinned') : tKey(`projects.state.${p.state}`);
   // The jump row: one chip per part that has something; a 0 drops its chip, and nothing at all drops the row.
-  const chips: ['waiting' | 'disagree' | 'pages' | 'discussions' | 'facts', number][] = [['waiting', d.waiting.length], ['disagree', d.disagreements.length], ['pages', d.pages.length], ['discussions', d.discussionsTotal], ['facts', d.facts.total]];
+  const chips: ['subs' | 'waiting' | 'disagree' | 'pages' | 'discussions' | 'facts', number][] = [['subs', d.subs.length], ['waiting', d.waiting.length], ['disagree', d.disagreements.length], ['pages', d.pages.length], ['discussions', d.discussionsTotal], ['facts', d.facts.total]];
   const jump = chips.every(([, n]) => n === 0) ? html`` : html`<nav class="jump" aria-label="${t('projects.jump.label')}">${chips
     .filter(([, n]) => n > 0)
     .map(([id, n]) => html`<a href="#p-${id}">${tKey(`projects.jump.${id}`)} ${n}</a>`)}</nav>`;
@@ -287,9 +331,10 @@ function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
   const rowLink = (href: string, text: string) => html`<a class="row nolead" href="${href}"><span class="txt">${text}</span><span class="chev"></span></a>`;
   return html`<section id="panel" class="ppanel" aria-labelledby="panel-title">
   <a class="ppanel-back" href="/">${t('projects.allProjects')}</a>
-  <h2 id="panel-title">${p.name}</h2>
+  ${crumb(p.name)}
+  <h2 id="panel-title">${titleParts(p.name)}</h2>
   ${errorBlock(error)}
-  ${p.oneLiner ? html`<p class="pone">${p.oneLiner}</p>` : ''}${metaLine([p.oneLiner ? null : t('projects.noOneLiner'), html`${areaDot(p)} ${areaName(p)}`, state, d.card.notPushed ? html`<span class="chip plain">${t('projects.notPushed')}</span>` : null], { big: true })}
+  ${p.oneLiner ? html`<p class="pone">${p.oneLiner}</p>` : ''}${metaLine([p.oneLiner ? null : t('projects.noOneLiner'), html`${areaDot(d.area)} ${areaName(d.area)}`, state, d.card.notPushed ? html`<span class="chip plain">${t('projects.notPushed')}</span>` : null], { big: true })}
   ${healthLines(d.card.health, now)}
   ${jump}
   <h3>${t('projects.leftOff')}${d.leftOff ? html` <span class="quiet">· ${pastLabel(d.leftOff.updatedAt, now)}</span>` : ''}</h3>
@@ -299,6 +344,7 @@ function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
   ${disagreeGroup(p.name, d.disagreements, now)}
   ${doneToday}
   ${d.nextSteps.length > 0 ? html`<h3>${t('projects.then')}</h3><ol class="then">${d.nextSteps.map((s) => html`<li>${s}</li>`)}</ol>` : ''}
+  ${subsSection(d, now)}
   ${fiveAreas(p.name, d, now)}
   ${d.pages.length > 0 ? html`<h3 id="p-pages">${t('projects.pages')}</h3>
   <ul class="ppages plain-list">${d.pages.map((x) => html`<li><a href="${withFrom(`/pages/${x.id}`, self)}">${x.title}</a>${x.mayBeOutOfDate ? html` ${staleChip()}` : ''}</li>`)}</ul>` : ''}
@@ -306,6 +352,7 @@ function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
   <ul class="pdiscs plain-list">${d.discussions.map((x) => html`<li${x.needsYou ? html` class="you"` : ''}><a href="/discussions/${x.id}">${x.title}</a><span class="pdisc-label">${discLabel(x, now)}</span></li>`)}</ul>` : ''}
   ${d.facts.total > 0 ? html`<h3 id="p-facts">${t('projects.facts')} <span class="n">${d.facts.total}</span></h3>
   <ul class="pfacts plain-list">${d.facts.newest.map((m) => html`<li><a href="${withFrom(`/memories/${m.id}`, self)}">${stripProjectPrefix(m.content, p.name)}${d.facts.replaces[m.id] ? html`<span class="tag-replaces">${t('projects.replacesTag', { count: d.facts.replaces[m.id]! })}</span>` : ''}</a>${metaLine([writer(m.updatedBy), timeAgo(m.updatedAt, now)])}</li>`)}</ul>` : ''}
+  ${inheritedFold(d, self)}
   ${replacedFold(p.name, d.replaced, now, self)}
   ${d.facts.total > 0 ? rowLink(`/facts?project=${encodeURIComponent(p.name)}`, t('projects.allFacts', { count: d.facts.total, name: p.name })) : ''}
   ${rowLink(`/graph?project=${encodeURIComponent(p.name)}`, t('projects.seeGraph', { name: p.name }))}
@@ -316,7 +363,7 @@ function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
   <details class="pinfo"><summary>${t('projects.editDetails')}<span class="chev"></span></summary>
     <form method="post" action="${action(p.name, 'info')}" class="stack">
       <label>${t('projects.f.oneLiner')} <input name="oneLiner" maxlength="140" value="${p.oneLiner ?? ''}"></label>
-      <label>${t('projects.f.area')} <select name="area"><option value="">${t('projects.place.unsorted')}</option>${AREAS.map((a) => html`<option value="${a}"${p.area === a ? html` selected` : ''}>${placeName(a)}</option>`)}</select></label>
+      ${parentOf(p.name) !== null ? '' : html`<label>${t('projects.f.area')} <select name="area"><option value="">${t('projects.place.unsorted')}</option>${AREAS.map((a) => html`<option value="${a}"${p.area === a ? html` selected` : ''}>${placeName(a)}</option>`)}</select></label>`}
       <label>${t('projects.f.folder')} <input name="folder" maxlength="120" value="${p.folder ?? ''}"></label>
       <label>${t('projects.f.url')} <input name="url" type="url" maxlength="300" value="${p.url ?? ''}"></label>
       <label>${t('projects.f.runsOn')} <input name="runsOn" maxlength="120" placeholder="${t('projects.f.runsOnExample')}" value="${p.runsOn.join(', ')}"></label>
@@ -324,6 +371,12 @@ function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
       <button type="submit">${t('projects.save')}</button>
     </form>
   </details>
+  ${depth(p.name) < MAX_DEPTH ? html`<details class="pinfo"><summary>${t('projects.sub.new')}<span class="chev"></span></summary>
+    <form method="post" action="${action(p.name, 'sub-projects')}" class="stack">
+      <label>${t('projects.sub.name')} <input name="segment" maxlength="63" required autocomplete="off" placeholder="${t('projects.sub.placeholder')}"></label>
+      <button type="submit">${t('projects.sub.add')}</button>
+    </form>
+  </details>` : ''}
   ${rowLink(`/pages/new?project=${encodeURIComponent(p.name)}`, t('projects.newPage'))}
   ${rowLink(`/memories/new?project=${encodeURIComponent(p.name)}`, t('projects.addFact'))}
   <button type="button" class="continue secondary" data-copy="${d.continueCommand}">${t('projects.continue')}<code>${d.continueCommand}</code></button>
@@ -418,7 +471,7 @@ export function projectList(v: HomeViewInput, mode: ListMode): SafeHtml {
   // left stack and one right stack and neither can open a gap in the other. The system blocks above For you share one wrapper.
   const fs = plain && v.firstSteps ? v.firstSteps : undefined;
   const emptyP = !empty ? html`` : html`<p class="quiet empty">${t('projects.empty')}</p>`;
-  const areas = home.sections.length > 0 ? html`<div class="pareas">${dotKey()}${home.sections.map((sec) => areaSection(sec, now, sel, mode))}</div>` : html``;
+  const areas = home.sections.length > 0 ? html`<div class="pareas">${dotKey()}${home.sections.map((sec) => areaSection(sec, now, sel, mode, home.subs))}</div>` : html``;
   const system = html`${banner}${v.justUpdated ?? ''}${v.nextStep ?? ''}${v.updateCard ?? ''}${fs ? '' : v.offsiteCard ?? ''}${v.modelsLine ?? ''}`;
   const notes = plain && system.value.trim() !== '' ? html`<div class="pnotes">${system}</div>` : system;
   return html`<div class="plist">

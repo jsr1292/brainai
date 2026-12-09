@@ -22,8 +22,16 @@ import { sharedSkillsOn } from '../features/switches.js';
 import { factsOf, lineStyle, sectionTitle } from '../memory/tidyService.js';
 import { splitSections } from '../pages/markdown.js';
 import { makeTidyItems } from './tidyItems.js';
+import { rootOf } from '../projects/tree.js';
 
 const one = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+
+/** The projects of one tree (the root and everything under it), by name: the choices for a move. */
+function treeProjects(d: AppDeps, inTree: string): string[] {
+  const root = rootOf(inTree);
+  const names = [...d.store.listProjects().map((p) => p.project), ...d.store.registryProjects().map((p) => p.name)];
+  return [...new Set(names.filter((n) => rootOf(n) === root))].sort();
+}
 
 export type InboxPick = { batch: string } | { suggestion: string } | { proposal: string } | { tidyProposal: string } | { disagree: string } | { tidy: string } | { all: 'disagree' | 'tidy' } | null;
 
@@ -93,7 +101,12 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
       asProposed: new Map(ids.map((fid) => [fid, d.tidy.textAtProposal(p, fid)] as const).filter((x): x is [string, string] => x[1] !== null)),
       now: new Map(ids.map((fid) => [fid, d.tidy.factNow(p, fid)] as const)),
     };
-    return html`<div class="approvals">${tidyProposalCard({ p, facts, stale, page: page ? { title: page.title, section: sectionTitle(page.body, anchor), style: lineStyle(sectionBody(page.body, anchor)) } : null, next, ...staleView })}</div>`;
+    const moveItems = p.body.type === 'move_to_project' ? p.body.items : [];
+    const move = moveItems.length === 0 ? undefined : {
+      projects: treeProjects(d, moveItems[0]!.to),
+      pageTitles: new Map(moveItems.filter((i) => i.kind === 'page').map((i) => [i.id, d.pages.get(i.id)?.title ?? ''] as const)),
+    };
+    return html`<div class="approvals">${tidyProposalCard({ p, facts, stale, move, page: page ? { title: page.title, section: sectionTitle(page.body, anchor), style: lineStyle(sectionBody(page.body, anchor)) } : null, next, ...staleView })}</div>`;
   };
 
   function render(res: Response, o: { status?: number; error?: string; notice?: string; pick?: InboxPick }): void {

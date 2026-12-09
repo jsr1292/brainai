@@ -1,4 +1,5 @@
 import type { GrowthService } from '../growth/service.js';
+import { canRead } from '../mcp/access.js';
 import type { Observation } from '../growth/types.js';
 import { itemKey, parseRoadmap } from '../memory/roadmap.js';
 import type { MemoryService } from '../memory/service.js';
@@ -140,8 +141,8 @@ export function presentReview(r: { monday: string; body: ReviewBody; builtAt: st
   }
   // 2. What the reader may see.
   // Exactly as granted, as the MCP server reads it: a granted name merged into another project since reads nothing.
-  const readable = scope.kind === 'read' ? new Set(scope.projects) : undefined;
-  const visible = (project: string | null): boolean => readable === undefined || (project !== null && readable.has(project));
+  const readable = scope.kind === 'read' ? scope.projects : undefined;
+  const visible = (project: string | null): boolean => canRead(readable, project);
   // A Done line also needs its source roadmap fact to be readable where that fact is now: the roadmap may have moved to
   // another project since the week was stored (lines stored before the source was kept have no fact to check).
   const sourceReadable = (source: string | undefined): boolean => {
@@ -157,8 +158,8 @@ export function presentReview(r: { monday: string; body: ReviewBody; builtAt: st
     return { ...r, done, progress: null, waiting: [], dated: 0, undated: 0, quiet: r.quiet && { ...r.quiet, next: null } };
   };
   const rows = [...grouped].filter(([name]) => visible(name)).map(([name, rs]) => mergeRows(rs.map(readableRow), name));
-  const life = new Map(rows.map((p) => [p.project, isLifeArea(ctx.registry.get(p.project))]));
-  const lifeOf = (name: string | null) => name !== null && (life.get(name) ?? isLifeArea(ctx.registry.get(name)));
+  const life = new Map(rows.map((p) => [p.project, isLifeArea(ctx.registry.get(p.project), ctx.registry.areaOf(p.project))]));
+  const lifeOf = (name: string | null) => name !== null && (life.get(name) ?? isLifeArea(ctx.registry.get(name), ctx.registry.areaOf(name)));
   const lifeLast = <T>(name: (x: T) => string | null) => (a: T, b: T) => Number(lifeOf(name(a))) - Number(lifeOf(name(b)));
 
   /** A decision replaced since it was made: when, and the current fact the reader may open. */
@@ -185,7 +186,7 @@ export function presentReview(r: { monday: string; body: ReviewBody; builtAt: st
 
   // 4. Cards, the Personal rule, and 5. waiting items against the live roadmaps.
   const cards: MovedCard[] = rows.map((p) => ({
-    project: p.project, area: ctx.registry.get(p.project)?.area ?? null, lifeArea: life.get(p.project)!, done: p.done, moreSteps: 0, progress: p.progress,
+    project: p.project, area: ctx.registry.areaOf(p.project), lifeArea: life.get(p.project)!, done: p.done, moreSteps: 0, progress: p.progress,
     pagesUpdated: p.pages.filter(livePage).length, chips: p.chips, notPushed: p.notPushed,
   })).filter((c) => c.done.length > 0 || c.pagesUpdated > 0 || c.notPushed !== null || c.chips.length > 0)
     .sort((a, b) => Number(a.lifeArea) - Number(b.lifeArea) || b.done.length - a.done.length || a.project.localeCompare(b.project));
@@ -207,7 +208,7 @@ export function presentReview(r: { monday: string; body: ReviewBody; builtAt: st
     .map((p) => {
       const row = ctx.registry.get(p.project);
       const open = row === undefined || row.state === 'open';
-      return { project: p.project, area: row?.area ?? null, lastTouched: p.quiet!.lastTouched, next: p.quiet!.next, open, stateText: open ? null : `${row!.state} since ${shortDay(row!.stateChangedAt, ctx.now)}`, state: open ? null : row!.state, stateAt: open ? null : row!.stateChangedAt };
+      return { project: p.project, area: ctx.registry.areaOf(p.project), lastTouched: p.quiet!.lastTouched, next: p.quiet!.next, open, stateText: open ? null : `${row!.state} since ${shortDay(row!.stateChangedAt, ctx.now)}`, state: open ? null : row!.state, stateAt: open ? null : row!.stateChangedAt };
     });
   const back = rows.filter((p) => p.back !== null && !life.get(p.project) && !emptied(p.project))
     .sort((a, b) => b.back!.quietDays - a.back!.quietDays || a.project.localeCompare(b.project))

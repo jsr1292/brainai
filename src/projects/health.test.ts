@@ -109,3 +109,9 @@ test('an area of life can need you but is never stuck', () => {
   assert.equal(health(idle, 'Now: y')?.state, 'on_track');
   assert.equal(health(idle, 'Now: y\nWaiting on you: pay (by 2026-11-24)')?.state, 'needs_you');
 });
+
+test('a new sub-project with no roadmap and no status is on track with no reasons, never stuck', () => {
+  const h = projectHealth({ state: 'open', roadmap: null, statusAt: null, createdAt: at('2026-06-01'), notPushed: null }, TODAY);
+  assert.equal(h?.state, 'on_track');
+  assert.deepEqual(h?.reasons, []);
+});
