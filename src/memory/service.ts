@@ -13,7 +13,7 @@ import { isPastDate, metaChanged, metaOf, MetaError, NO_META, resolveAiMeta, res
 import { checkRoadmap, keepTicked, parseRoadmap, type Roadmap, type WaitingItem } from './roadmap.js';
 import { looksLikeSecret } from './secrets.js';
 import { words } from './words.js';
-import { levelOf, scopeFor, type ProjectScope, type RecallLevel } from './projectScope.js';
+import { distanceOf, levelOf, scopeFor, type ProjectScope, type RecallLevel } from './projectScope.js';
 import type { MemoryStore, ReplacedFilter } from './store.js';
 import type { ProjectStateName } from '../projects/types.js';
 import { actorLabel, KINDS, OWNER_LABEL as OWNER, type Actor, type FactMeta, type Kind, type Memory, type Source, type Suggestion } from './types.js';
@@ -21,7 +21,7 @@ import type { MeaningHook } from '../graph/threads.js';
 import { MAX_WHY, type Disagreement } from './disagreements.js';
 import { MAX_SUPERSEDES, replaceableKind, type Replaceable, type Supersession } from './supersessions.js';
 import { STOPWORDS } from './stopwords.js';
-import { depth, isProjectPath, lastSegment, MAX_DEPTH, parentOf, relation, SEGMENT_RE } from '../projects/tree.js';
+import { ancestorsOf, depth, editDistance, isProjectPath, lastSegment, MAX_DEPTH, parentOf, rootOf, relation, SEGMENT_RE } from '../projects/tree.js';
 
 export const MAX_CONTENT = 1000;
 /** A roadmap lists a whole project's remaining work, so it may be longer than other memories. */
@@ -283,6 +283,13 @@ function sameName(a: string, b: string): boolean {
   return x !== '' && y !== '' && (x.includes(y) || y.includes(x));
 }
 
+/** Branch names that are probably the same one: `sameName`, or at most 2 edits apart (hyphens ignored) when the shorter has 4+ characters. */
+function nearName(a: string, b: string): boolean {
+  if (sameName(a, b)) return true;
+  const x = a.replace(/-/g, ''), y = b.replace(/-/g, '');
+  return Math.min(x.length, y.length) >= 4 && editDistance(x, y) <= 2;
+}
+
 /** AI-chosen project names and tags are labels everyone reads; one that reads like an instruction is refused. */
 function checkAiLabels(project: string | null, tags: string[]): void {
   const reason = project === null ? null : looksLikeInstruction(project.replace(/[-/]/g, ' '));
@@ -347,6 +354,20 @@ export class MemoryService {
   /** Told when a project's facts move into another project (a merge or a new alias), so its learning rows follow. */
   setProjectMoveHook(hook: (from: string, to: string) => void): void {
     this.projectMoved = hook;
+  }
+
+  private attachments: ((name: string) => boolean) | undefined;
+
+  /** True when a project has a page (a trashed one too) or a discussion: those live in their own services. */
+  setProjectAttachmentsCheck(check: (name: string) => boolean): void {
+    this.attachments = check;
+  }
+
+  private projectForgotten: ((name: string) => void) | undefined;
+
+  /** Told when an empty project is deleted, so its learning rows go too. */
+  setProjectForgetHook(hook: (name: string) => void): void {
+    this.projectForgotten = hook;
   }
 
   /** The graph's meaning index, told about every fact whose vector or project changed, right after the write commits. */
@@ -505,7 +526,7 @@ export class MemoryService {
   }
 
   /** A project with memories, or with a row in the projects registry (an idea added on the home screen, an adopted folder). */
-  private projectExists(project: string): boolean {
+  projectExists(project: string): boolean {
     return this.store.list({ project, limit: 1, replaced: 'include' }).length > 0 || this.store.projectState(project) !== undefined;
   }
 
@@ -553,7 +574,7 @@ export class MemoryService {
      * B10: the range used and where it came from, and whether strict dates fell back.
      */
     report?: (r: { bestScore: number | null; timeRange?: { from: string; to: string; source: 'question' | 'given' }; fellBack?: boolean }) => void;
-  }): Promise<{ memory: Memory; score: number; replaced?: true; inRange?: true; level?: RecallLevel }[]> {
+  }): Promise<{ memory: Memory; score: number; replaced?: true; inRange?: true; level?: RecallLevel; from?: string; distance?: number }[]> {
     const limit = Math.min(Math.max(Math.trunc(q.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1), MAX_LIMIT);
     const project = q.project === undefined ? undefined : this.lookup(q.project);
     const projects = q.projects;
@@ -605,6 +626,9 @@ export class MemoryService {
     let fellBack = false;
     if (range?.strict && found.filter((r) => !r.replaced).length < STRICT_MIN) { found = search(false); fellBack = true; }
     const time = range ? { timeRange: { from: range.from, to: range.to, source: q.range ? 'given' as const : 'question' as const }, fellBack } : {};
+    // A parent's status or roadmap is not an answer about this project: left out unless the caller asks for a kind.
+    const inheritedState = (m: Memory) => project !== undefined && q.kind === undefined && levelOf(project, m.project) === 'inherited' && (isStatus(m) || m.kind === 'roadmap');
+    found = found.filter((r) => !inheritedState(r.memory));
     let current = found.filter((r) => !r.replaced);
     let bestScore: number | null = null;
     let pinned = q.kind === undefined ? this.currentWordOn(q.query, project, projects) : [];
@@ -629,8 +653,27 @@ export class MemoryService {
       current = reordered.hits.slice(0, limit);
       if (q.touch !== false) this.store.markRecalled(current.filter((r) => r.sure).map((r) => r.memory.id));
     }
+    // The nearer parent wins over a farther one, so each ancestor with no row of its own gets its best decision
+    // (one more search scoped to it, inside the same grant), placed before the first row of a farther ancestor.
+    const backfilled = new Set<string>();
+    if (project !== undefined) {
+      for (const anc of ancestorsOf(project)) {
+        const dist = distanceOf(project, anc)!;
+        if (current.some((r) => r.memory.project === anc)) continue;
+        const [hit] = hybridSearch(this.store, {
+          vector, text: q.query, kind: q.kind ?? 'decision', scope: { exact: [anc], prefix: null }, projects, limit: 1, touch: false,
+          minSimilarity: this.opts.minRecallSimilarity, confidentSimilarity: this.opts.recallConfidentSimilarity, window: this.opts.recallWindow, keywordWeight: this.opts.keywordWeight,
+        }).filter((r) => !r.replaced);
+        if (!hit) continue;
+        let at = current.findIndex((r) => (distanceOf(project, r.memory.project) ?? 0) > dist);
+        if (at === -1) at = current.length;
+        const prev = current[at - 1];
+        current = [...current.slice(0, at), { ...hit, sure: false, score: prev ? Math.min(hit.score, prev.score - 1e-6) : hit.score }, ...current.slice(at)];
+        backfilled.add(hit.memory.id);
+      }
+    }
     const mark = (id: string) => (inRange?.has(id) ? { inRange: true as const } : {});
-    const levelOn = (m: Memory) => { const level = project === undefined ? null : levelOf(project, m.project); return level === null ? {} : { level }; };
+    const levelOn = (m: Memory) => { const level = project === undefined ? null : levelOf(project, m.project); return level === null ? {} : level === 'inherited' ? { level, from: m.project!, distance: distanceOf(project!, m.project)! } : { level }; };
     const plain = ({ memory, score, replaced }: SearchHit) => (replaced ? { memory, score, replaced, ...levelOn(memory) } : { memory, score, ...mark(memory.id), ...levelOn(memory) });
     const results = current.map(plain);
     const replaced = found.filter((r) => r.replaced).map(plain);
@@ -798,8 +841,8 @@ export class MemoryService {
       checkAiLabels(project, tags);
       // A status saved as a decision tagged "status" is a status: stored as one, it is checked and briefed as one.
       if (kind === 'decision' && tags.includes('status')) kind = 'summary';
-      if (kind !== 'profile' && project !== null && !input.newProject && !this.projectExists(project) && parentOf(project) === null) {
-        const candidates = this.sameNameProjects(project);
+      if (kind !== 'profile' && project !== null && !input.newProject && !this.projectExists(project)) {
+        const candidates = parentOf(project) === null ? this.sameNameProjects(project) : this.nearSubProjects(project);
         if (candidates.length > 0) return { status: 'new_project', project, candidates };
       }
     }
@@ -1221,8 +1264,8 @@ export class MemoryService {
 
     if (actor.type === 'ai') {
       checkAiLabels(input.project === undefined ? null : project, input.tags === undefined ? [] : tags);
-      if (project !== null && project !== current.project && !input.newProject && !this.projectExists(project) && parentOf(project) === null) {
-        const candidates = this.sameNameProjects(project);
+      if (project !== null && project !== current.project && !input.newProject && !this.projectExists(project)) {
+        const candidates = parentOf(project) === null ? this.sameNameProjects(project) : this.nearSubProjects(project);
         if (candidates.length > 0) return { status: 'new_project', project, candidates };
       }
     }
@@ -1506,7 +1549,7 @@ export class MemoryService {
   }
 
   /** The decisions `project` inherits from its ancestors, nearest first, skipping ancestors `canSee` refuses. */
-  inheritedDecisions(project: string, canSee: (p: string) => boolean): { from: string; decisions: Memory[] }[] {
+  inheritedDecisions(project: string, canSee: (p: string) => boolean): { from: string; decisions: Memory[]; omitted: number }[] {
     return inheritedFor(this.store, project, canSee);
   }
 
@@ -1515,6 +1558,11 @@ export class MemoryService {
    * then projects whose memories mention it ("dossier-app" → memories saying "Dossier app"). By name only: by meaning,
    * almost any short name is close to some memory. Marks nothing as recalled.
    */
+  /** For a project that does not exist yet: the existing projects it may be another name for (root: same name; path: near sub-projects). */
+  lookAlikeProjects(project: string): string[] {
+    return parentOf(project) === null ? this.sameNameProjects(project) : this.nearSubProjects(project);
+  }
+
   private sameNameProjects(project: string): string[] {
     // Its own parent, children and siblings are relatives, never "the same project under another name".
     const relative = (name: string) => relation(project, name) !== 'other';
@@ -1525,6 +1573,21 @@ export class MemoryService {
       if (p && !relative(p) && !found.includes(p)) found.push(p);
     }
     return found.slice(0, CLOSEST_PROJECTS);
+  }
+
+  /**
+   * For a sub-project that does not exist yet (its parent does): the existing projects it may be a typo of or a misplaced
+   * copy of, for an assistant to pick from. Same-root projects with a near last segment first, then, when the parent
+   * already has sub-projects, all of those. Empty means a genuinely first sub-project. At most CANDIDATES_MAX names.
+   */
+  nearSubProjects(project: string): string[] {
+    const parent = parentOf(project);
+    if (parent === null) return [];
+    const names = this.knownNames().filter((n) => n !== project);
+    const wanted = lastSegment(project);
+    const near = names.filter((n) => parentOf(n) !== null && rootOf(n) === rootOf(project) && nearName(lastSegment(n), wanted));
+    const siblings = names.filter((n) => parentOf(n) === parent);
+    return [...new Set([...near, ...siblings])].sort((a, b) => Number(!near.includes(a)) - Number(!near.includes(b)) || (a < b ? -1 : 1)).slice(0, 12);
   }
 
   /** Projects with memories, and those in the registry with none yet (an idea, an adopted folder). */
@@ -1556,6 +1619,30 @@ export class MemoryService {
     return closest.slice(0, CLOSEST_PROJECTS);
   }
 
+  /** The name a move of `source` to `typed` ends up with. */
+  private resolveMoveTarget(source: string, typed: string): { target: string } {
+    // An old name in the target's path (a parent renamed since) means the renamed parent, so the move stays in its tree.
+    const named = this.store.aliasTarget(typed) === source ? typed : this.canonicalPath(typed);
+    // Moving back to a name that became this project's alias: the alias goes, and the move is a plain rename.
+    const renamingBack = this.store.aliasTarget(named) === source;
+    return { target: renamingBack ? named : this.canonical(named) };
+  }
+
+  /** The project name a move of `from` to `to` would end up with (null when either is not a project name). */
+  moveTargetName(from: string, to: string): string | null {
+    const source = checkProject(from);
+    const typed = checkProject(to);
+    return source === null || typed === null ? null : this.resolveMoveTarget(source, typed).target;
+  }
+
+  /** True when moving `from` to `to` would merge `from` into a project that already exists (a merge cannot be undone). */
+  moveWouldMerge(from: string, to: string): boolean {
+    const target = this.moveTargetName(from, to);
+    if (target === null || target === from) return false;
+    if (this.knownNames().some((n) => relation(from, n) === 'descendant')) return false; // a subtree is refused, never merged
+    return this.projectExists(target) && relation(from, target) !== 'descendant';
+  }
+
   /**
    * Moves `from` and every sub-project under it (`from/x` becomes `to/x`) to the project `to`, in one transaction, and
    * records each old name as an alias of its new one. Moves every memory (replaced ones too), the registry row, the
@@ -1570,11 +1657,7 @@ export class MemoryService {
     const source = checkProject(from);
     const typed = checkProject(to);
     if (source === null || typed === null) throw new MemoryError('invalid', 'Choose two different project names');
-    // An old name in the target's path (a parent renamed since) means the renamed parent, so the move stays in its tree.
-    const named = this.store.aliasTarget(typed) === source ? typed : this.canonicalPath(typed);
-    // Moving back to a name that became this project's alias: the alias goes, and the move is a plain rename.
-    const renamingBack = this.store.aliasTarget(named) === source;
-    const target = renamingBack ? named : this.canonical(named);
+    const { target } = this.resolveMoveTarget(source, typed);
     if (source === target) throw new MemoryError('invalid', 'Choose two different project names');
     if (relation(source, target) === 'descendant') {
       throw new MemoryError('invalid', `${source} cannot be moved into ${target}, which is inside it`, undefined, { key: 'err.project.moveIntoSelf', params: { name: source } });
@@ -1619,6 +1702,33 @@ export class MemoryService {
     // Pages and facts still filed under an old name now resolve to the target: they are re-indexed as its own.
     for (const { name } of pairs) this.indexStep((m) => m.projectChanged(name));
     return n;
+  }
+
+  /**
+   * Whether `name` is an empty project: a registry row with no memories (live, replaced or deleted), no sub-projects, no
+   * folder, and (for a root) no area, no page and no discussion. Pages and discussions live in their own services:
+   * the attachments check set at startup answers for them, and with none set nothing counts as empty.
+   */
+  isEmptyProject(name: string): boolean {
+    const row = this.store.projectRowInfo(name);
+    if (row === undefined || this.attachments === undefined || this.attachments(name)) return false;
+    if (row.folder !== null || (parentOf(name) === null && row.area !== null)) return false;
+    if (this.store.list({ project: name, replaced: 'include', includeDeleted: true, limit: 1 }).length > 0) return false;
+    return !this.knownNames().some((n) => relation(name, n) === 'descendant');
+  }
+
+  /** Owner only: deletes an empty project (see isEmptyProject): its registry row, its learning rows and the aliases that pointed at it. */
+  deleteEmptyProject(name: string, actor: Actor): void {
+    if (actor.type !== 'owner') throw new MemoryError('invalid', 'Only the owner can delete a project');
+    const project = checkProject(name);
+    if (project === null || this.store.projectRowInfo(project) === undefined) throw new MemoryError('not_found', `No project ${name}`);
+    if (!this.isEmptyProject(project)) {
+      throw new MemoryError('invalid', `${project} is not empty: it has facts, pages, discussions, sub-projects, an area or a folder`, undefined, { key: 'err.project.notEmpty', params: { name: project } });
+    }
+    this.store.atomic(() => {
+      this.store.deleteProjectRow(project);
+      this.projectForgotten?.(project);
+    });
   }
 
   /** Owner only: makes `alias` another name of `project`, moving any memories filed under the alias; returns how many. */

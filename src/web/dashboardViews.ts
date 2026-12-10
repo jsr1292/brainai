@@ -35,10 +35,14 @@ const EXCERPT = 160;
 /** `base`: the updatedAt of the memory the form was filled from, so a save from a stale page is refused. */
 export interface MemoryFormValues { kind: string; content: string; project: string; tags: string; keys?: string; base?: string; validUntil?: string; source?: string; sourceBy?: string | null; sourceNote?: string; origValidUntil?: string; origSource?: string; origSourceNote?: string;
   /** The field a refused save was about: its message is shown under it (see `memoryForm`). */
-  errorField?: FactField }
+  errorField?: FactField;
+  /** The New fact form's project paths (a datalist), and the look-alike names a refused save asks about (shows "Create it anyway"). */
+  projectNames?: string[]; nearProjects?: string[]; newProject?: boolean }
 export interface ActivityItem { at: string; by: string; action: ActivityRow['action']; memoryId: string; content: string }
 
 export const when = (iso: string): SafeHtml => timeAgo(iso, viewNow());
+/** The `<datalist>` of existing project paths a project field points at with list="project-paths". */
+export const projectPathsList = (names: string[]): SafeHtml => html`<datalist id="project-paths">${names.map((n) => html`<option value="${n}"></option>`)}</datalist>`;
 export const errorBlock = (error?: string): SafeHtml => (error ? html`<p class="error" role="alert">${error}</p>` : html``);
 export const excerpt = (s: string) => (s.length > EXCERPT ? s.slice(0, EXCERPT) + '…' : s);
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -536,10 +540,12 @@ function memoryForm(action: string, values: MemoryFormValues, opts: { kindEditab
   <label>${t('inbox.facts.formMemory')} <textarea name="content" rows="6" maxlength="${opts.kindEditable || values.kind === 'roadmap' ? MAX_ROADMAP : MAX_CONTENT}" required${aria('content')}>${values.content}</textarea></label>
   ${fieldError('content')}
   <div class="two">
-    <label>${t('inbox.facts.formProject')} <input type="text" name="project" value="${values.project}" maxlength="63"${aria('project')}></label>
+    <label>${t('inbox.facts.formProject')} <input type="text" name="project" value="${values.project}"${values.projectNames ? html` list="project-paths"` : ''} maxlength="191"${aria('project')}></label>
+    ${values.projectNames ? projectPathsList(values.projectNames) : ''}
     <label>${t('inbox.facts.formTags')} <input type="text" name="tags" value="${values.tags}"${aria('tags')}></label>
   </div>
   ${two}
+  ${values.nearProjects ? html`<label class="check"><input type="checkbox" name="newProject"${values.newProject ? ' checked' : ''}> ${t('inbox.facts.createAnyway')}</label>` : ''}
   <label>${t('inbox.facts.formKeys')} <input type="text" name="keys" value="${values.keys ?? ''}" maxlength="200"${aria('keys')}></label>
   ${fieldError('keys')}
   ${opts.meta ? metaFields(values) : ''}

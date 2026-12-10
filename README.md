@@ -106,7 +106,8 @@ server later without losing a memory.
   `conciliaciones/grupo-x`, `conciliaciones/grupo-x/sucursal-1`. A sub-project needs its parent to exist first. Its
   briefing also carries its ancestors' decisions and pages, nearest first, each labelled with where it comes from; when
   two rules differ, the nearest project's rule wins. A read-only connection granted a project can read its sub-projects
-  too (never its parents), and moving or renaming a parent moves its whole tree.
+  too (never its parents), and moving or renaming a parent moves its whole tree. To rename a project or move it under
+  another one, open it and use Manage › Move or rename; its sub-projects move with it, and the old name keeps working.
 - **The dashboard:** projects and their pages, a weekly review of what moved, brain health, pictures and diagrams in
   pages, on a computer or a phone.
 - **Discussions:** ask several assistants the same question and let them answer each other in rounds.

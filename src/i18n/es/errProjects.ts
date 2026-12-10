@@ -20,6 +20,7 @@ export const errProjects_es: Record<keyof typeof errProjects, Entry> = {
   'err.project.parentIsFolder': '{parent} es la carpeta de {owner}, no un proyecto: usa {proposed}',
   'err.project.moveIntoSelf': 'No se puede mover {name} dentro de sí mismo ni de uno de sus propios subproyectos',
   'err.project.moveTooDeep': 'Al moverlo, {name} quedaría a más de 3 niveles (proyecto, subproyecto, sub-subproyecto)',
+  'err.project.notEmpty': '{name} aún tiene datos, páginas, debates, subproyectos, un área o una carpeta, así que no se puede borrar. Muévelos o bórralos antes.',
   'err.project.moveTaken': 'No se movió nada: {name} ya existe como proyecto o como otro nombre de uno. Elige un nombre libre.',
   'err.project.areaFromRoot': 'Un subproyecto no tiene área propia: toma la de su proyecto raíz. Cambia el área en el proyecto raíz.',
   'err.project.exists': 'Ya existe un proyecto llamado {name}',

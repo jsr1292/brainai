@@ -52,6 +52,11 @@ export function projectBrief(store: MemoryStore, project: string): Brief | undef
  * statuses or roadmap). An ancestor `canSee` refuses contributes nothing here; the caller names it in hidden_ancestors.
  * Each ancestor keeps what its own brief keeps (founding decisions and the newest ones, at most MAX_DECISIONS).
  */
-export function inheritedFor(store: MemoryStore, project: string, canSee: (p: string) => boolean): { from: string; decisions: Memory[] }[] {
-  return ancestorsOf(project).filter(canSee).map((from) => ({ from, decisions: projectBrief(store, from)?.decisions ?? [] }));
+export function inheritedFor(store: MemoryStore, project: string, canSee: (p: string) => boolean): { from: string; decisions: Memory[]; omitted: number }[] {
+  return ancestorsOf(project).filter(canSee).map((from) => {
+    const decisions = projectBrief(store, from)?.decisions ?? [];
+    // How many of the ancestor's own decisions its brief leaves out (past MAX_DECISIONS): the brief's not_included, for decisions.
+    const total = store.list({ project: from }).filter((m) => m.kind === 'decision' && !isStatus(m)).length;
+    return { from, decisions, omitted: total - decisions.length };
+  });
 }

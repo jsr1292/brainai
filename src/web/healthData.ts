@@ -3,6 +3,7 @@ import { backupHealth, readBackupStatus } from '../backupStatus.js';
 import type { ProfileHealth } from './healthViews.js';
 import { quietApps, QUIET_WINDOW_DAYS, type QuietApp } from '../health/quietApps.js';
 import { brainHealth, type Health, type HealthInput } from '../health/health.js';
+import { parentOf } from '../projects/tree.js';
 import { isLifeArea } from '../projects/service.js';
 import { localDay } from '../timezone.js';
 import type { AppDeps } from './app.js';
@@ -13,7 +14,7 @@ import { connStatuses } from './connStatus.js';
 export function healthInput(d: AppDeps, now: Date): HealthInput {
   // Open projects, as the home lists them: a personal area of life is not work that needs a status.
   const statusAt = d.store.statusTimes();
-  const projects = d.registry.list().filter((p) => p.state === 'open' && !isLifeArea(p, d.registry.areaOf(p.name))).map((p) => {
+  const projects = d.registry.list().filter((p) => parentOf(p.name) === null && p.state === 'open' && !isLifeArea(p, d.registry.areaOf(p.name))).map((p) => {
     const status = statusAt.get(p.name);
     const roadmap = d.service.roadmapOf(p.name);
     const times = [...(status ? [status] : []), ...(roadmap ? [roadmap.updatedAt] : [])].sort();

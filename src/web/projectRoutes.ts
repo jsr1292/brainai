@@ -7,7 +7,7 @@ import { errorText } from './errorText.js';
 import { t } from '../i18n/index.js';
 import { checkProject, LIST_CHANGED, MemoryError } from '../memory/service.js';
 import type { Memory } from '../memory/types.js';
-import { parentOf, SEGMENT_RE } from '../projects/tree.js';
+import { parentOf, SEGMENT_RE, sortAsTree } from '../projects/tree.js';
 import { AREAS, ProjectError, type Area, type ProjectStateName } from '../projects/types.js';
 import type { AppDeps } from './app.js';
 import { heldView } from './factMetaViews.js';
@@ -27,7 +27,7 @@ import { laterVersion, offsiteNudgeDue, offsiteNudgeHidden, readJustUpdated, rea
 import { viaDoor } from '../desktop/publicDoor.js';
 import { BRAIN_VERSION } from '../version.js';
 import { firstSteps, firstStepsDue, firstStepsHidden, firstStepsView, hideFirstSteps } from './firstSteps.js';
-import { projectList, projectsHomeView, type HomeViewInput } from './projectsViews.js';
+import { projectList, projectsHomeView, type HomeViewInput, type ManageState } from './projectsViews.js';
 import { backupProblemOf, holdBackParkOf, mondayCard, weekCandidate } from './mondayCard.js';
 import { deskSideView, projectLately } from './deskSide.js';
 
@@ -69,8 +69,9 @@ export function projectRoutes(d: AppDeps): Router {
       } : undefined,
     };
   };
+  const deletable = (name: string): boolean => d.service.isEmptyProject(name);
   /** Everything the Projects screen is drawn from: the home, its list, and the open project when one is asked for. */
-  const homeData = (asked: string | undefined, error?: string, req?: Request): HomeViewInput => {
+  const homeData = (asked: string | undefined, error?: string, req?: Request, move?: Pick<ManageState, 'to' | 'error' | 'askMerge'>): HomeViewInput => {
     const backupProblem = backupProblemOf(d);
     const candidate = weekCandidate(d, backupProblem);
     const home = d.projects.home(d.now(), { holdBackPark: candidate ? holdBackParkOf(candidate) : undefined });
@@ -85,6 +86,7 @@ export function projectRoutes(d: AppDeps): Router {
         return typeof m === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m) && m === d.reviews.lastMonday() && !candidate && d.reviews.dismissedUnread(m) ? m : undefined;
       })(),
       selected,
+      manage: selected ? ((name) => ({ ...move, names: sortAsTree([...new Set(d.registry.list().map((p) => p.name))]), canDelete: parentOf(name) !== null && deletable(name) }))(selected.card.project.name) : undefined,
       comingUp: req && !selected ? d.service.comingUpFacts(14, undefined, true) : undefined,
       approvals: approvalSummary(),
       discussionsWaiting: d.discussions.waitingOnOwner(),
@@ -140,9 +142,9 @@ export function projectRoutes(d: AppDeps): Router {
       })(),
     };
   };
-  const home = (req: Request, res: Response, status = 200, error?: string, select?: string) => {
+  const home = (req: Request, res: Response, status = 200, error?: string, select?: string, move?: Pick<ManageState, 'to' | 'error' | 'askMerge'>) => {
     const asked = select ?? queryName(req);
-    res.status(status).type('html').send(page(t('projects.title'), html`${takeStatusLine(d.service, d.now().getTime()) ?? ''}${projectsHomeView(homeData(asked, error, req))}`,
+    res.status(status).type('html').send(page(t('projects.title'), html`${takeStatusLine(d.service, d.now().getTime()) ?? ''}${projectsHomeView(homeData(asked, error, req, move))}`,
       { nav: true, tab: 'projects', back: asked ? { href: '/', labelKey: 'shell.nav.projects' } : undefined, crumb: false }));
   };
   const notFound = (res: Response) => res.status(404).type('html').send(page(t('common.notFound'), html`<h1>${t('common.notFound')}</h1>`, { nav: true, tab: null }));
@@ -268,6 +270,40 @@ export function projectRoutes(d: AppDeps): Router {
       if (!(e instanceof ProjectError || e instanceof MemoryError)) throw e;
       return home(req, res, 400, errorText(e), parent);
     }
+  });
+
+  // Move or rename: the project and its sub-projects go to the typed path in one step; merging into an existing project needs the tick.
+  router.post('/projects/:name/move', owner, (req: Request, res) => {
+    const from = d.service.projectNamed(req.params.name as string);
+    if (!d.registry.get(from)) return notFound(res);
+    const to = str(req, 'to').trim();
+    try {
+      if (d.service.moveWouldMerge(from, to) && req.body?.merge !== 'on') {
+        return home(req, res, 400, undefined, from, { to, askMerge: true, error: t('projects.move.mergeAsk', { to, from }) });
+      }
+      d.service.moveProject(from, to, { type: 'owner' });
+      const now = d.service.moveTargetName(from, to) ?? to;
+      noteDecision(d.service, { id: 'move', at: d.now().getTime(), message: t('projects.move.done', { from, to: now }) });
+      return res.redirect(303, panelHref(now));
+    } catch (e) {
+      if (!(e instanceof MemoryError)) throw e;
+      return home(req, res, e.code === 'not_found' ? 404 : 400, undefined, from, { to, error: errorText(e) });
+    }
+  });
+
+  // Delete an empty sub-project: a registry row with nothing in it (no facts, pages, discussions or sub-projects).
+  router.post('/projects/:name/delete', owner, (req: Request, res) => {
+    const name = d.service.projectNamed(req.params.name as string);
+    if (!d.registry.get(name)) return notFound(res);
+    try {
+      d.service.deleteEmptyProject(name, { type: 'owner' });
+    } catch (e) {
+      if (!(e instanceof MemoryError)) throw e;
+      return home(req, res, 400, errorText(e), name);
+    }
+    noteDecision(d.service, { id: 'delete', at: d.now().getTime(), message: t('projects.deleted', { name }) });
+    const parent = parentOf(name);
+    return res.redirect(303, parent === null ? '/' : panelHref(parent));
   });
 
   // The owner sets one of a project's five areas from its panel (spec 2026-11-11).

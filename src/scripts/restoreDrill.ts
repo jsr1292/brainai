@@ -554,6 +554,8 @@ esac
  * and the CI test fails.
  */
 const DOWNGRADES: Record<number, { down(db: Database.Database): void; breakNext(db: Database.Database): void }> = {
+  // Migration 47 changes no table: undoing it is nothing, and a trigger that refuses the version update makes it throw (its one write).
+  47: { down: () => {}, breakNext: (db) => { db.exec("CREATE TRIGGER block_schema_47 BEFORE UPDATE ON schema_version BEGIN SELECT RAISE(ABORT, 'blocked'); END"); } },
   // Migration 46 only may add the discussions and shared_skills switches: deleting them is the old schema; a view in place of brain_switches makes migration 46 throw.
   46: { down: (db) => { db.exec("DELETE FROM brain_switches WHERE name IN ('discussions', 'shared_skills')"); }, breakNext: (db) => { db.exec('DROP TABLE brain_switches; CREATE VIEW brain_switches AS SELECT 1 AS name'); } },
   // Migration 45 only adds discussions.opened_grant and discussion_posts.grant_id: dropping them is the old schema, and adding the first one back makes migration 45 throw.

@@ -38,6 +38,7 @@ import {
 } from './dashboardViews.js';
 import { deviceLabel } from './deviceLabel.js';
 import { FACT_RESULTS } from './searchRoutes.js';
+import { sortAsTree } from '../projects/tree.js';
 import { takeSearchSaid } from './searchSaid.js';
 import { saySettings, takeSettingsSaid } from './settingsSaid.js';
 import { timeOfDay } from '../timezone.js';
@@ -465,19 +466,33 @@ export function dashboardRoutes(d: AppDeps): Router {
     factsSend(listView({ items, filter, page: pageNo, hasNext: rows.length > PAGE_SIZE, show, replacedIds, now, ...common }));
   });
 
+  /** Every project path, in tree order, for the form's project suggestions. */
+  const projectNames = () => sortAsTree([...new Set(d.registry.list().map((p) => p.name))]);
+  /** A project that would be new but looks like an existing one: those names, unless the owner ticked "Create it anyway". */
+  const lookAlikes = (req: Request, project: string, current?: string | null): string[] => {
+    if (!project || project === current || str(req, 'newProject') !== '') return [];
+    const name = d.service.projectNamed(project);
+    return d.service.projectExists(name) ? [] : d.service.lookAlikeProjects(name);
+  };
+  const nearMessage = (project: string, near: string[]) => t('facts.err.nearProject', { name: project, list: near.join(', ') });
+
   router.get('/memories/new', owner, (req, res) =>
-    send(res, 200, 'newFact', t('inbox.facts.newFact'), newView({ kind: 'decision', content: '', project: query(req, 'project') ?? '', tags: '' })));
+    send(res, 200, 'newFact', t('inbox.facts.newFact'), newView({ kind: 'decision', content: '', project: query(req, 'project') ?? '', tags: '', projectNames: projectNames() })));
 
   router.post('/memories', owner, async (req: Request, res) => {
     const values = formValues(req, str(req, 'kind'));
     let id = '';
+    const near = values.kind === 'profile' ? [] : lookAlikes(req, values.project);
+    if (near.length > 0) {
+      return send(res, 400, 'newFact', t('inbox.facts.newFact'), newView({ ...values, projectNames: projectNames(), nearProjects: near, errorField: 'project' }, nearMessage(values.project, near)));
+    }
     const ok = await attempt(res, async () => {
       const r = await d.service.remember({
         kind: values.kind as Kind, content: values.content, project: values.project || undefined, tags: tagList(values.tags), keys: values.keys,
         meta: newMeta(values),
       }, OWNER);
       if (r.status === 'saved' || r.status === 'roadmap_updated') id = r.memory.id;
-    }, (m, field) => send(res, 400, 'newFact', t('inbox.facts.newFact'), newView({ ...values, errorField: field }, m)));
+    }, (m, field) => send(res, 400, 'newFact', t('inbox.facts.newFact'), newView({ ...values, projectNames: projectNames(), errorField: field }, m)));
     if (ok) res.redirect(303, `/memories/${id}`);
   });
 
@@ -577,7 +592,9 @@ export function dashboardRoutes(d: AppDeps): Router {
       return detail(res, m, 409, { ...values, source: keepSource ? 'keep' : values.source, sourceBy: m.sourceBy, base: m.updatedAt, origValidUntil: was.validUntil, origSource: was.source, origSourceNote: was.sourceNote },
         t('inbox.facts.clash', { what: clash.reduce((a, b) => t('inbox.facts.clashJoin', { a, b })), now: nowReads, by: by }), false, 'edit', undefined, o.raw);
     }
-    if (await attempt(res, () => d.service.update(id, { content: values.content, project: values.project || null, tags: tagList(values.tags), keys: values.keys, meta }, OWNER, { base: values.base }),
+    const near = lookAlikes(req, values.project, m.project);
+    if (near.length > 0) return detail(res, m, 400, { ...values, nearProjects: near, errorField: 'project' }, nearMessage(values.project, near), false, 'edit', undefined, o.raw);
+    if (await attempt(res, () => d.service.update(id, { content: values.content, project: values.project || null, tags: tagList(values.tags), keys: values.keys, meta, newProject: str(req, 'newProject') !== '' }, OWNER, { base: values.base }),
       (msg, field) => {
         // Saved by someone else since this page was opened: show what it says now, keep the draft, and let a second
         // Save (from this page, with the current text in view) go through.

@@ -108,3 +108,35 @@ test('project_brief shows a sub-project\'s root area in project_info, with memor
   assert.equal((await brief(BRANCH)).project_info.area, 'work', 'a branch with no memories of its own');
   assert.equal((await brief(ROOT)).project_info.area, 'work');
 });
+
+test('a save that creates a sub-project says so', async () => {
+  const { connect, save, registry } = await setup();
+  await save('decision', 'ROOT', ROOT);
+  registry.create('conciliaciones/filial-3', { state: 'open' }, 'owner');
+  const out = await (await connect())('remember', { kind: 'decision', content: 'The cash desk closes at six', project: 'conciliaciones/filial-3/caja' });
+  assert.match(out, /Created the new sub-project conciliaciones\/filial-3\/caja under conciliaciones\/filial-3\./);
+});
+
+test('set_project_info refuses names no save accepts', async () => {
+  const { connect, registry } = await setup();
+  const call = await connect();
+  for (const project of [`${BRANCH}/caja`, 'conciliaciones/Grupo Z', 'conciliaciones/grupo_w']) {
+    const r = await call('set_project_info', { project, one_liner: 'A new place' });
+    assert.doesNotMatch(r, /^Saved the info/, project);
+    assert.equal(registry.get(project), undefined, project);
+  }
+});
+
+test('set_project_info asks before creating a sub-project one character off an existing one', async () => {
+  const { connect, registry } = await setup();
+  const call = await connect();
+  const near = 'conciliaciones/grupo-x/sucursal1';
+  const refused = await call('set_project_info', { project: near, one_liner: 'A near twin' });
+  assert.doesNotMatch(refused, /^Saved the info/);
+  assert.ok(refused.includes(BRANCH));
+  assert.match(refused, /new_project: true/);
+  assert.equal(registry.get(near), undefined);
+  const made = await call('set_project_info', { project: near, one_liner: 'A real new branch', new_project: true });
+  assert.match(made, /^Saved the info/);
+  assert.ok(registry.get(near));
+});

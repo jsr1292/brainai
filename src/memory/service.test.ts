@@ -1835,7 +1835,9 @@ test('a new sub-project is not matched to its own parent or siblings as the same
   await service.remember({ kind: 'decision', content: 'Conciliaciones matches bank lines to invoices', project: 'conciliaciones' }, owner);
   await service.remember({ kind: 'decision', content: 'Grupo X sends statements as CSV', project: 'conciliaciones/grupo-x' }, owner);
   const r = await service.remember({ kind: 'decision', content: 'Grupo Y sends statements as PDF', project: 'conciliaciones/grupo-y' }, ai);
-  assert.equal(r.status, 'saved');
+  assert.equal(r.status, 'new_project');
+  assert.deepEqual((r as any).candidates, ['conciliaciones/grupo-x']);
+  assert.equal((await service.remember({ kind: 'decision', content: 'Grupo Y sends statements as PDF', project: 'conciliaciones/grupo-y', newProject: true }, ai)).status, 'saved');
 });
 
 test('a look-alike in another tree, sub-projects included, is still offered as a candidate for a new root', async () => {
@@ -2142,4 +2144,84 @@ test('a root project moved under a parent loses its stored area: a child\'s area
   await service.remember({ kind: 'decision', content: 'Sucursal two closes on day 6', project: 'sucursal-2' }, owner);
   service.moveProject('sucursal-2', 'conciliaciones/sucursal-3', owner);
   assert.equal(stored('conciliaciones/sucursal-3'), null);
+});
+
+async function branches() {
+  const { service } = make();
+  for (const project of ['conc', 'conc/grupo-x', 'conc/grupo-x/sucursal-1', 'conc/filial-3']) {
+    await service.remember({ kind: 'decision', content: `About ${project}`, project }, owner);
+  }
+  return service;
+}
+
+test('a typo in a branch name is not saved as a new branch', async () => {
+  const service = await branches();
+  for (const project of ['conc/grupo-x/sucursal1', 'conc/grupo-x/sucursal-01', 'conc/grupox']) {
+    const r = await service.remember({ kind: 'decision', content: `Typo save for ${project}`, project }, ai);
+    assert.equal(r.status, 'new_project', project);
+    const real = project === 'conc/grupox' ? 'conc/grupo-x' : 'conc/grupo-x/sucursal-1';
+    assert.ok((r as any).candidates.includes(real), project);
+  }
+  assert.equal(service.listProjects().length, 4);
+});
+
+test('a branch saved under the wrong parent offers the real branch', async () => {
+  const service = await branches();
+  const r = await service.remember({ kind: 'decision', content: 'Wrong parent', project: 'conc/sucursal-1' }, ai);
+  assert.equal(r.status, 'new_project');
+  assert.ok((r as any).candidates.includes('conc/grupo-x/sucursal-1'));
+});
+
+test('a new sibling under a parent with branches asks once', async () => {
+  const service = await branches();
+  const r = await service.remember({ kind: 'decision', content: 'Second branch', project: 'conc/grupo-x/sucursal-2' }, ai);
+  assert.equal(r.status, 'new_project');
+  assert.deepEqual((r as any).candidates, ['conc/grupo-x/sucursal-1']);
+  assert.equal((await service.remember({ kind: 'decision', content: 'Second branch', project: 'conc/grupo-x/sucursal-2', newProject: true }, ai)).status, 'saved');
+});
+
+test('the first sub-project under a parent without children is saved', async () => {
+  const service = await branches();
+  assert.equal((await service.remember({ kind: 'decision', content: 'Cash desk', project: 'conc/filial-3/caja' }, ai)).status, 'saved');
+});
+
+test('update_memory moving a fact to a look-alike branch asks first', async () => {
+  const service = await branches();
+  const saved: any = await service.remember({ kind: 'decision', content: 'A loose fact', project: 'conc' }, ai);
+  const r = await service.update(saved.memory.id, { project: 'conc/grupo-x/sucursal1' }, ai);
+  assert.equal(r.status, 'new_project');
+  assert.ok((r as any).candidates.includes('conc/grupo-x/sucursal-1'));
+  assert.equal((await service.update(saved.memory.id, { project: 'conc/grupo-x/sucursal1', newProject: true }, ai)).status, 'updated');
+});
+
+test('the owner is never asked', async () => {
+  const service = await branches();
+  assert.equal((await service.remember({ kind: 'decision', content: 'Owner typo', project: 'conc/grupo-x/sucursal1' }, owner)).status, 'saved');
+});
+
+test('deleteEmptyProject refuses a project with a deleted fact', async () => {
+  const { service, db } = make();
+  const registry = new ProjectStore(db, () => new Date());
+  service.setProjectAttachmentsCheck(() => false);
+  registry.create('conc', { state: 'open' }, 'owner');
+  registry.create('conc/filial-4', { state: 'open' }, 'owner');
+  registry.create('conc/filial-5', { state: 'open' }, 'owner');
+  const m = (await service.remember({ kind: 'decision', content: 'Filial 5 closes on day 3', project: 'conc/filial-5' }, owner) as any).memory;
+  service.forget(m.id, owner);
+  assert.throws(() => service.deleteEmptyProject('conc/filial-5', owner), (e: any) => e instanceof MemoryError && e.key === 'err.project.notEmpty');
+  assert.throws(() => service.deleteEmptyProject('conc', owner), (e: any) => e instanceof MemoryError && e.key === 'err.project.notEmpty');
+  assert.throws(() => service.deleteEmptyProject('conc/filial-4', ai), MemoryError);
+  service.setProjectAttachmentsCheck((n) => n === 'conc/filial-4');
+  assert.throws(() => service.deleteEmptyProject('conc/filial-4', owner), (e: any) => e instanceof MemoryError && e.key === 'err.project.notEmpty');
+  service.setProjectAttachmentsCheck(() => false);
+  service.deleteEmptyProject('conc/filial-4', owner);
+  assert.equal(registry.get('conc/filial-4'), undefined);
+  assert.equal(service.projectExists('conc/filial-4'), false);
+});
+
+test('deleteEmptyProject fails closed when no attachments check is set', () => {
+  const { service, db } = make();
+  new ProjectStore(db, () => new Date()).create('solo', { state: 'open' }, 'owner');
+  assert.throws(() => service.deleteEmptyProject('solo', owner), MemoryError);
+  assert.equal(service.isEmptyProject('solo'), false);
 });

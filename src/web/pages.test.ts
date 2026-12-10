@@ -686,3 +686,15 @@ test('a page with diagrams names its renderer, so drawings kept on a device are 
   const p = await app.deps.pages.create({ title: 'Flow2', area: 'apps', body: '```mermaid\nflowchart TD\n a-->b\n```' }, 'owner');
   assert.match(await (await f(`/pages/${p.id}`)).text(), /data-renderer="\/static\/diagram-frame\.js\?v=[0-9a-f]{10}"/);
 });
+
+test('projects without a page lists roots only', async (t) => {
+  const { app } = await start(t);
+  const { registry, service, pages } = app.deps;
+  registry.create('conc', { state: 'open' }, 'owner');
+  registry.create('conc/grupo-x', { state: 'open' }, 'owner');
+  await service.remember({ kind: 'decision', content: 'conc matches by invoice', project: 'conc' }, owner);
+  await service.remember({ kind: 'decision', content: 'grupo x rounds to cents', project: 'conc/grupo-x' }, owner);
+  const list = pages.withoutPage();
+  assert.ok(list.includes('conc'));
+  assert.ok(!list.includes('conc/grupo-x'));
+});

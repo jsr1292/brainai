@@ -194,6 +194,11 @@ export class PageStore {
     return (this.db.prepare('SELECT count(*) AS n FROM pages WHERE deleted_at IS NULL').get() as { n: number }).n;
   }
 
+  /** Whether any page, trashed ones included, is filed under this exact project name. */
+  anyForProject(name: string): boolean {
+    return this.db.prepare('SELECT 1 FROM pages WHERE project = ? LIMIT 1').get(name) !== undefined;
+  }
+
   forProject(name: string): Page[] {
     return (this.db.prepare('SELECT * FROM pages WHERE project = ? AND deleted_at IS NULL ORDER BY title_key').all(name) as PageRow[]).map(toPage);
   }

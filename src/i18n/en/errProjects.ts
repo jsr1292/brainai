@@ -18,6 +18,7 @@ export const errProjects = {
   'err.project.parentIsFolder': '{parent} is the folder of {owner}, not a project: use {proposed}',
   'err.project.moveIntoSelf': '{name} cannot be moved into itself or into one of its own sub-projects',
   'err.project.moveTooDeep': 'Moving it would put {name} deeper than 3 levels (a project, a sub-project, a sub-sub-project)',
+  'err.project.notEmpty': '{name} still has facts, pages, discussions, sub-projects, an area or a folder, so it cannot be deleted. Move or delete those first.',
   'err.project.moveTaken': 'Nothing was moved: {name} already exists as a project or another name of one. Choose a name that is free.',
   'err.project.areaFromRoot': 'A sub-project has no area of its own: it takes its root project\'s. Set the area on the root project.',
   'err.project.exists': 'A project named {name} already exists',

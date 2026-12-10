@@ -1509,6 +1509,9 @@ function manageMenu(kind, node, s) {
   const manage = node.querySelector(':scope > details.manage');
   if (!manage) return;
   const summary = manage.querySelector(':scope > summary');
+  // A refusal the server rendered inside Manage (a refused move, a merge to confirm) must stay in view: the menu opens.
+  const alert = manage.querySelector('[role="alert"]');
+  const keepOpen = manage.open || alert !== null;
   const menu = el('div', { class: 'desk-menu' });
   for (const n of [...manage.childNodes]) if (n !== summary) menu.append(n);
   manage.append(menu);
@@ -1526,8 +1529,14 @@ function manageMenu(kind, node, s) {
     info.replaceWith(go);
     node.append(info);
   }
-  manage.open = false;
+  manage.open = keepOpen;
   s.querySelector('.desk-acts').prepend(manage);
+  if (alert) {
+    const fold = alert.closest('details.pinfo');
+    if (fold) fold.open = true;
+    alert.setAttribute('tabindex', '-1');
+    alert.focus({ preventScroll: true });
+  }
 }
 function openMenu() {
   return document.querySelector('.desk-acts > details.manage[open]');

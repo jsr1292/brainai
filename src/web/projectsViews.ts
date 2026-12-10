@@ -8,7 +8,7 @@ import { localDay, longDate, shortDay } from '../timezone.js';
 import { AREAS, type Area, type Project } from '../projects/types.js';
 import { ancestorsOf, depth, lastSegment, MAX_DEPTH, parentOf } from '../projects/tree.js';
 import { withFrom } from './back.js';
-import { errorBlock, excerpt, plural, writer } from './dashboardViews.js';
+import { errorBlock, excerpt, plural, projectPathsList, writer } from './dashboardViews.js';
 import { replacedFold } from './factViews.js';
 import { html, type SafeHtml } from './html.js';
 import { forYouCard, forYouRows, type ApprovalSummary } from './forYou.js';
@@ -302,7 +302,15 @@ function inheritedFold(d: ProjectDetail, self: string): SafeHtml {
 </details>`;
 }
 
-function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
+/** What the Manage menu needs besides the project: the move form's state, the paths to suggest, and whether Delete is offered. */
+export interface ManageState {
+  /** The typed new name (kept when a move was refused), the refusal inside the form, and whether Merge must be ticked. */
+  to?: string; error?: string; askMerge?: boolean;
+  names: string[]; canDelete: boolean;
+}
+
+function panel(d: ProjectDetail, now: Date, error?: string, manage?: ManageState): SafeHtml {
+  const moving = manage?.error !== undefined;
   const p = d.card.project;
   /** The panel's own address, so the facts and pages it links come back here. */
   const self = `/?project=${encodeURIComponent(p.name)}`;
@@ -356,7 +364,7 @@ function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
   ${replacedFold(p.name, d.replaced, now, self)}
   ${d.facts.total > 0 ? rowLink(`/facts?project=${encodeURIComponent(p.name)}`, t('projects.allFacts', { count: d.facts.total, name: p.name })) : ''}
   ${rowLink(`/graph?project=${encodeURIComponent(p.name)}`, t('projects.seeGraph', { name: p.name }))}
-  <details class="fold manage"><summary class="row nolead">${t('projects.manage')}<span class="chev"></span></summary>
+  <details class="fold manage"${moving ? html` open` : ''}><summary class="row nolead">${t('projects.manage')}<span class="chev"></span></summary>
   ${stateButtons(p)}
   <h3>${t('projects.whereLives')}</h3>
   <ul class="lives">${lives}</ul>
@@ -371,6 +379,17 @@ function panel(d: ProjectDetail, now: Date, error?: string): SafeHtml {
       <button type="submit">${t('projects.save')}</button>
     </form>
   </details>
+  <details class="pinfo"${moving ? html` open` : ''}><summary>${t('projects.move.title')}<span class="chev"></span></summary>
+    <form method="post" action="${action(p.name, 'move')}" class="stack pmove">
+      <label>${t('projects.move.to')} <input name="to" maxlength="191" required autocomplete="off" list="project-paths" value="${manage?.to ?? p.name}"${moving ? html` aria-describedby="move-error"` : ''}></label>
+      ${projectPathsList(manage?.names ?? [])}
+      <p class="quiet">${t('projects.move.hint')}</p>
+      ${moving ? html`<p class="error" id="move-error" role="alert">${manage?.error}</p>` : ''}
+      ${manage?.askMerge ? html`<label class="check"><input type="checkbox" name="merge"> ${t('projects.move.merge')}</label>` : ''}
+      <button type="submit">${t('projects.move.submit')}</button>
+    </form>
+  </details>
+  ${manage?.canDelete ? html`<form method="post" action="${action(p.name, 'delete')}" class="pdelete"><button type="submit" class="secondary">${t('projects.delete')}</button></form>` : ''}
   ${depth(p.name) < MAX_DEPTH ? html`<details class="pinfo"><summary>${t('projects.sub.new')}<span class="chev"></span></summary>
     <form method="post" action="${action(p.name, 'sub-projects')}" class="stack">
       <label>${t('projects.sub.name')} <input name="segment" maxlength="63" required autocomplete="off" placeholder="${t('projects.sub.placeholder')}"></label>
@@ -404,6 +423,8 @@ ${ignored.length > 0 ? html`<h3 class="nib-ignored">${t('projects.nib.ignored')}
 /** What the Projects screen is drawn from. */
 export interface HomeViewInput {
   home: Home; selected: ProjectDetail | undefined; approvals: ApprovalSummary; discussionsWaiting?: { id: string; title: string }[]; backupProblem: string | null; now: Date; error?: string;
+  /** The open project's Manage menu state (src/web/projectRoutes.ts). */
+  manage?: ManageState;
   comingUp?: (Pick<Memory, 'id' | 'content' | 'project'> & { validUntil: string })[];
   /** The Monday card, at the top of the page, while last week's review is unread (src/web/mondayCard.ts). */
   monday?: MondayCard | null;
@@ -442,7 +463,7 @@ export type ListMode = 'home' | 'list';
 export function projectsHomeView(v: HomeViewInput): SafeHtml {
   return html`<div class="phome wide${v.selected ? ' has-panel' : ''}">
 ${projectList(v, v.selected ? 'list' : 'home')}
-${v.selected ? panel(v.selected, v.now, v.error) : ''}
+${v.selected ? panel(v.selected, v.now, v.error, v.manage) : ''}
 </div>`;
 }
 

@@ -51,3 +51,22 @@ test('Brain health shows the profile size and near-identical profile entries, an
   assert.ok(s.includes(`href="/memories/${a.memory.id}"`) && s.includes(`href="/memories/${b.memory.id}"`));
   assert.doesNotMatch(s, /consider merging/);
 });
+
+test('branches do not lower brain health', async (t) => {
+  const { app, f } = await start(t);
+  const { registry, service } = app.deps;
+  const reasons = async () => (await (await f('/settings')).text());
+  registry.create('conc', { state: 'open', area: 'work' }, 'owner');
+  await service.remember({ kind: 'profile', content: 'Prefers short answers' }, owner);
+  await service.remember({ kind: 'summary', content: 'conc status: reconciling', project: 'conc' }, owner);
+  await service.remember({ kind: 'roadmap', content: 'Now: audit (1/3)\nNext: report', project: 'conc' }, owner);
+  const score = (html: string, part: string) => html.match(new RegExp(`${part}[\\s\\S]*?(\\d+)`))?.[1];
+  const before = await reasons();
+  registry.create('conc/grupo-x', { state: 'open' }, 'owner');
+  registry.create('conc/grupo-x/sucursal-1', { state: 'open' }, 'owner');
+  registry.create('conc/grupo-x/sucursal-2', { state: 'open' }, 'owner');
+  const after = await reasons();
+  assert.doesNotMatch(after, /conc\//);
+  assert.equal(score(after, 'Up to date'), score(before, 'Up to date'));
+  assert.equal(score(after, 'Ready'), score(before, 'Ready'));
+});

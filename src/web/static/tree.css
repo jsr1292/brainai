@@ -52,3 +52,8 @@
   .tidy-proposal form:has(.move-items) .actions > .ghost { margin-left: auto; }
   .tidy-proposal .move-items select { max-width: 100%; }
 }
+
+/* Manage > Move or rename, and Delete this sub-project. */
+.manage .pmove label.check { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.manage .pmove .error { margin: 0; }
+.manage .pdelete { margin: 0.75rem 0; }

@@ -463,6 +463,11 @@ export class DiscussionService {
       .map((d) => ({ ...this.summary(DiscussionService.OWNER, d, this.store.posts(d.id)), closedAt: d.closedAt }));
   }
 
+  /** Whether any live discussion is filed under this project (or a name that resolves to it). */
+  hasAnyFor(name: string, resolve: (n: string) => string): boolean {
+    return this.store.list({ status: 'all', includeLimitedOnly: false }).some((d) => d.project !== null && resolve(d.project) === name);
+  }
+
   /** Every live discussion's id and title, in the Discussions list's order (open first, newest first): the home's shelf. */
   ownerTitles(): { id: string; title: string }[] {
     return this.store.list({ status: 'all', includeLimitedOnly: false }).map((d) => ({ id: d.id, title: d.title }));

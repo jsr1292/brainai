@@ -769,6 +769,14 @@ INSERT OR IGNORE INTO brain_switches(name, value, set_at)
     OR EXISTS (SELECT 1 FROM skill_proposals WHERE builtin = 0);
 `;
 
+/**
+ * No schema change: 1.13 allows sub-project names (`a/b`), which builds before 1.13 refuse. The bump makes those builds
+ * stop at SchemaTooNewError instead of opening a brain they would misread.
+ */
+const MIGRATION_47 = `
+SELECT 1;
+`;
+
 const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] = [
   { version: 1, sql: MIGRATION_1 },
   { version: 2, sql: MIGRATION_2 },
@@ -817,6 +825,7 @@ const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] 
   { version: 44, sql: MIGRATION_44 },
   { version: 45, sql: MIGRATION_45 },
   { version: 46, sql: MIGRATION_46 },
+  { version: 47, sql: MIGRATION_47 },
 ];
 
 /**

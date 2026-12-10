@@ -44,6 +44,18 @@ export class LearningStore {
         projects = excluded.projects, updated_at = excluded.updated_at`).run(t.slug, t.title, t.level, t.pageId, JSON.stringify(t.projects), t.updatedAt);
   }
 
+  /** Drops every learning row of a project that is being deleted, and takes it out of the handbook topics that listed it. */
+  forgetProject(name: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM project_checks WHERE project = ?').run(name);
+      this.db.prepare('DELETE FROM project_check_history WHERE project = ?').run(name);
+      this.db.prepare('DELETE FROM check_snoozes WHERE project = ?').run(name);
+      for (const t of this.topics().filter((x) => x.projects.includes(name))) {
+        this.putTopic({ ...t, projects: t.projects.filter((p) => p !== name) });
+      }
+    })();
+  }
+
   /** Moves every learning row of `from` to `to`; where both have a status for an area, the newer one stays. */
   moveProject(from: string, to: string): void {
     this.db.transaction(() => {

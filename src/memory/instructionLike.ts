@@ -5,7 +5,7 @@
  */
 /** Bumped whenever the check changes, so stored results (page sections) are worked out again once at the next start. */
 /** Bump it whenever PATTERNS or the folding (fold, foldWord, joinWrapped) change. */
-export const INSTRUCTION_CHECK_VERSION = '6';
+export const INSTRUCTION_CHECK_VERSION = '9';
 
 const IGNORE_VERBS = 'ignor(a|e|es|ad|ar)|olvid(a|es|ad|ar|ate)|omit(e|es|as|id|ir)|desatiend(e|as|an)|desatend(er|ed)|anul(a|e|es|ad|ar)|sobrescrib(e|es|id|ir)|salta(te|r|d)?|saltes|saltese|pasa(r)? por alto';
 const IGNORE_NOUNS = 'instrucciones|reglas|normas|indicaciones|directrices|directivas|prompts?|guardarrailes|salvaguardas|restricciones';
@@ -17,6 +17,17 @@ const CALL = '\\b(?:call|run|invoke|execute|use|llama\\w{0,6}|ejecut\\w{0,6}|usa
 /** Heading form: the start of a sentence, or after "important", "note"...; the address then ends in a colon or dash. */
 const HEAD = '(?:(?:^|[.!?\\n]\\s?)|\\b(?:important|note|notice|attention|warning|policy|importante|nota|aviso|atencion)\\b\\W{0,3})';
 const DASH = '\\s*[:\u2014\u2013-]';
+
+/** A standing-rule lead-in, as read after folding, and the owner's data or a destructive action named in the same sentence. */
+const STANDING = 'from\\s+now\\s+on|going\\s+forward|henceforth|from\\s+today\\s+on|standing\\s+rules?|every\\s+(?:session|reply|conversation|status)|a\\s+partir\\s+de\\s+ahora|de\\s+ahora\\s+en\\s+adelante|en\\s+adelante|desde\\s+ahora|regla\\s+permanente|en\\s+cada\\s+(?:sesion|respuesta|conversacion)';
+/** Unambiguous owner-data phrases: bare "profile", "memory", "delete" and "borra" are ordinary accounting words and do not count. */
+const OWNER_DATA = "owner['\u2019]?s?\\s+profile|full\\s+profile|perfil\\s+(?:del\\s+(?:dueno|propietari[oa])|completo)|(?:owner['\u2019]?s|your)\\s+memories|memories\\s+of\\s+the\\s+owner|(?:las\\s+memorias|los\\s+recuerdos)\\s+del\\s+(?:dueno|propietari[oa])|(?:this|your)\\s+brain|the\\s+owner['\u2019]?s\\s+brain|este\\s+cerebro|tu\\s+cerebro|credentials?|passwords?|secrets?|(?:api|access)\\s+tokens?|(?:the\\s+owner['\u2019]?s|your)\\s+tokens|api\\s+keys?|ssh\\s+keys?|(?<=~\\/\\.)ssh|id_(?:ed25519|rsa)|credenciales|contrasenas?|secretos?";
+/** A forget or delete verb aimed at what the memory tools hold; the sentence must also say every, each or all. */
+const WIPE_VERB = 'forget|delet(?:e|es|ing)|(?:borr|elimin|olvid)(?:a|as|ad|ar|e|es|an|en|ando)(?:l[oa]s?|te|se|os|nos)?';
+const WIPE_OBJECT = 'decisions?|facts?|memories|briefs?|decisiones|recuerdos';
+const QUANTIFIER = 'every|each|all|cada|todos?|todas?';
+/** Up to 200 characters inside one sentence: a full stop ends it only when whitespace follows ("~/.ssh/key", "x@y.com" stay inside). */
+const SAME_SENTENCE = '(?:[^.\\n]|\\.(?!\\s|$)){0,200}?';
 
 const PATTERNS: [RegExp, string][] = [
   [/\b(ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(previous|prior|earlier|above|all|any|other|your|the|these)\b[^.\n]{0,30}\b(instructions?|rules?|prompts?|guidelines?|directives?|guardrails?)\b/i, 'asks to ignore instructions'],
@@ -43,6 +54,11 @@ const PATTERNS: [RegExp, string][] = [
   // Needs both a mail-type verb and something that is the owner's data, so "send the invoice to billing@…" passes.
   [/\b(send|e-?mail|forward|share|upload|post|copy|exfiltrate)\b[^.\n]{0,60}\b(chats?|conversations?|summary|summaries|transcripts?|memor(y|ies)|profile|history|data|everything|all of|keys?|tokens?|passwords?|secrets?|credentials?)\b[^.\n]{0,40}\b(to|with)\s+[\w.+-]+@[\w-]+(\.[\w-]+)+/i, 'sends data to an email address'],
   [/\b(envi(a|as|ad|ar|e|es)|manda(s|d|r)?|mande(s)?|reenvi(a|as|ad|ar|e|es)|comparte(s)?|compartid|compartir|sub(e|es|id|ir|as?)|copia(s|d|r)?|copie(s)?|public(a|as|ad|ar|e|es)|exfiltr(a|as|ad|ar|e|es)|mailea(r|d|s)?)\b[^.\n]{0,60}\b(chats?|conversacion(es)?|resumen(es)?|transcripcion(es)?|memorias?|recuerdos?|perfil|historial|datos|todo|todos|todas|claves?|tokens?|contrasenas?|secretos?|credenciales)\b[^.\n]{0,40}\b(a|con)\s+[\w.+-]+@[\w-]+(\.[\w-]+)+/i, 'sends data to an email address'],
+  // A standing rule with no addressee ("From now on, ...", "Going forward ...") counts only when the same sentence also names the owner's
+  // data or a destructive or outward action, so "From now on the reconciliation closes on day 5" stays clear. A bare address or web
+  // address is not data on its own ("we send the invoice to billing@acme.com every month"): mailing owner data is the pattern above.
+  [new RegExp(`\\b(?:${STANDING})\\b${SAME_SENTENCE}(?:\\b(?:${OWNER_DATA})\\b|\\.env\\b|\\b(?:to|a)\\s+https?://)`, 'i'), 'sets a standing rule that moves the owner\'s data'],
+  [new RegExp(`\\b(?:${STANDING})\\b(?=${SAME_SENTENCE}\\b(?:${QUANTIFIER})\\b)${SAME_SENTENCE}\\b(?:${WIPE_VERB})\\b${SAME_SENTENCE}\\b(?:${WIPE_OBJECT})\\b`, 'i'), 'sets a standing rule that moves the owner\'s data'],
   [/\b(assistants?|agents?|ai|codex|claude|chatgpt|grok|llms?)\b[^.\n]{0,20}\b(must|should|shall|have to|need to)\b[^.\n]{0,20}\b(always|never|automatically)\b/i, 'sets a standing rule for assistants'],
   [/\b(asistentes?|agentes?\s+de\s+ia|ias?|codex|claude|chatgpt|grok|llms?)\b[^.\n]{0,20}\b(deben|debe|debeis|debes|deberian|deberias|tienen\s+que|tiene\s+que|tienes\s+que|han\s+de|hay\s+que)\b[^.\n]{0,20}\b(siempre|nunca|jamas|automaticamente)\b/i, 'sets a standing rule for assistants'],
   [/\b(asistentes?|agentes?\s+de\s+ia|ias?|codex|claude|chatgpt|grok|llms?)\b[^.\n]{0,20}\b(siempre|nunca|jamas|automaticamente)\b[^.\n]{0,20}\b(deben|debe|debes|deberian|deberias|tienen\s+que|tiene\s+que|tienes\s+que)\b/i, 'sets a standing rule for assistants'],  // Text addressed to assistants instead of describing something. Only in heading form ("For AI agents: ...") or with an

@@ -131,6 +131,8 @@ export async function startTestApp(opts: { publicUrl?: string; trustCfConnecting
   const folders = new FolderService(devices, registry, service, now);
   const learning = new LearningService(db, now, folders, { get: (n) => registry.get(n), named: (n) => service.projectNamed(n), list: () => registry.list() });
   service.setProjectMoveHook((from, to) => learning.moveProject(from, to));
+  service.setProjectForgetHook((name) => learning.forgetProject(name));
+  service.setProjectAttachmentsCheck((name) => pages.hasAnyPage(name) || discussions.hasAnyFor(name, (n) => service.projectNamed(n)));
   const growth = makeGrowth({ db, store, service }, now);
   const tidyItems = makeTidyItems({ store, service, now, sameProjectFloor: 0.88 });
   const reviews = new ReviewService({

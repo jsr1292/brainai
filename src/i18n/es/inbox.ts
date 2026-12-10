@@ -98,6 +98,8 @@ export const inbox_es: Record<keyof typeof inbox, Entry> = {
   'inbox.facts.formKind': 'Tipo',
   'inbox.facts.formMemory': 'Dato',
   'inbox.facts.formProject': 'Proyecto',
+  'facts.err.nearProject': 'Aún no existe el proyecto {name}. ¿Querías decir {list}? Elige uno o marca Crearlo igualmente.',
+  'inbox.facts.createAnyway': 'Crearlo igualmente',
   'inbox.facts.formTags': 'Etiquetas (separadas por espacios o comas)',
   'inbox.facts.formKeys': 'Palabras clave (ayudan a la búsqueda a encontrar este dato; nunca salen en los resultados)',
   'inbox.facts.save': 'Guardar',

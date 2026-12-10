@@ -175,6 +175,11 @@ export class LearningService {
     this.store.moveProject(from, to);
   }
 
+  /** A project was deleted: its learning rows go with it. */
+  forgetProject(name: string): void {
+    this.store.forgetProject(name);
+  }
+
   /** Every project that has the five areas, by name. */
   scopeNames(): string[] {
     return (this.projects.list?.() ?? []).filter((p) => this.inScope(p)).map((p) => p.name);

@@ -154,3 +154,8 @@ test('the path-naming rule is stated once, and the read-only instructions mentio
   assert.match(readOnlyInstructions(['conciliaciones']), /sub-projects/);
   assert.match(readOnlyInstructions(['conciliaciones']), /`parent\/child`/);
 });
+
+test('the rules say tree levels are not a disagreement', () => {
+  assert.match(OPERATING_RULES, /not a disagreement/);
+  assert.match(OPERATING_RULES, /the nearer project's fact applies there, whatever its source or age\. Don't flag them\./);
+});

@@ -104,12 +104,12 @@ test('recall on a branch says the nearest rule wins when levels are mixed, and s
   await call('remember', { kind: 'decision', content: 'Retention rule for the whole tree', project: 'conciliaciones' });
   await call('remember', { kind: 'decision', content: 'Retention rule for grupo x', project: 'conciliaciones/grupo-x' });
   const mixed = await call('recall', { query: 'retention rule', project: 'conciliaciones/grupo-x' });
-  assert.match(mixed.text, /nearest project's rule wins/);
+  assert.match(mixed.text, /nearest project wins/);
   assert.match(mixed.text, /"level":"this"/);
   assert.match(mixed.text, /"level":"inherited"/);
   await call('remember', { kind: 'decision', content: 'Retention rule for casa', project: 'casa' });
   const single = await call('recall', { query: 'retention rule casa', project: 'casa' });
-  assert.doesNotMatch(single.text, /nearest project's rule wins/);
+  assert.doesNotMatch(single.text, /nearest project wins/);
 });
 
 test('remember → recall round trip, attributed to the connected client, wrapped as data', async () => {

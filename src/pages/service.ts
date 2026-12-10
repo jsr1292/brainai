@@ -1,4 +1,5 @@
 import type { Clock } from '../clock.js';
+import { parentOf } from '../projects/tree.js';
 import type { Say } from '../i18n/errors.js';
 import { cosine, isZeroVector, type Embedder } from '../memory/embedder.js';
 import { INSTRUCTION_CHECK_VERSION, looksLikeInstruction } from '../memory/instructionLike.js';
@@ -351,6 +352,12 @@ export class PageService {
     return this.store.titlesMatching(q, limit);
   }
 
+  /** Whether any page, a trashed one too, is filed under the project or one of its aliases. */
+  hasAnyPage(name: string): boolean {
+    const real = this.memories.projectNamed(name);
+    return [real, ...this.memories.aliases().filter((a) => a.project === real).map((a) => a.alias)].some((n) => this.store.anyForProject(n));
+  }
+
   /** A project's live pages, including those filed under one of its aliases, by title. */
   forProject(name: string): Page[] {
     const real = this.memories.projectNamed(name);
@@ -506,7 +513,7 @@ export class PageService {
   /** Open projects with at least one fact and no live page yet, by name. */
   withoutPage(): string[] {
     return this.registry.list()
-      .filter((p) => p.state === 'open' && this.memoryStore.list({ project: p.name, limit: 1 }).some((m) => m.kind !== 'profile'))
+      .filter((p) => parentOf(p.name) === null && p.state === 'open' && this.memoryStore.list({ project: p.name, limit: 1 }).some((m) => m.kind !== 'profile'))
       .filter((p) => this.forProject(p.name).length === 0)
       .map((p) => p.name)
       .sort();

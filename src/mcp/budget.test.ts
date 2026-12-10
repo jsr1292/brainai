@@ -38,3 +38,14 @@ test('fitBrief drops the oldest non-founding decisions first and the founding on
   assert.deepEqual([...fit.dropped].sort((a, b) => a - b), [3, 4, 5]);
   assert.deepEqual([...fit.fullDecisions].sort((a, b) => a - b), [7, 8, 9]);
 });
+
+test('parents get their share in full before the project upgrades its own older decisions', () => {
+  // Own 6 decisions and two parents of 10 and 20; every full row is 300 characters, an excerpt 160, an unlisted one nothing.
+  const render = (f: BriefFit) => 'x'.repeat(
+    f.fullDecisions.size * 300 + (6 - f.dropped.size - f.fullDecisions.size) * 50
+    + f.inherited.reduce((n, m) => n + m.full * 300 + m.excerpt * 160, 0));
+  const fit = fitBrief({ limit: 8800, statuses: 0, decisions: 6, founding: 0, pages: 0, notes: 0, topics: 0, inherited: [10, 20], render });
+  assert.deepEqual(fit.inherited.map((m) => m.full + m.excerpt), [10, 20], 'every inherited decision is listed, none counted');
+  assert.equal(fit.fullDecisions.size, 3, 'the project keeps its floor; its older decisions wait for the parents');
+  assert.ok(fit.inherited.reduce((n, m) => n + m.full, 0) >= 20, 'the parents are in full up to INHERITED_SHARE');
+});

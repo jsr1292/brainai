@@ -114,6 +114,8 @@ const folders = new FolderService(devices, registry, service, now);
 // The five areas and the owner's handbook (src/learning/); a merged project's rows follow it.
 const learning = new LearningService(db, now, folders, { get: (n) => registry.get(n), named: (n) => service.projectNamed(n), list: () => registry.list(), areaOf: (n) => registry.areaOf(n) });
 service.setProjectMoveHook((from, to) => learning.moveProject(from, to));
+service.setProjectForgetHook((name) => learning.forgetProject(name));
+service.setProjectAttachmentsCheck((name) => pages.hasAnyPage(name) || discussions.hasAnyFor(name, (n) => service.projectNamed(n)));
 const pages = new PageService(new PageStore(db, now), embedder, service, registry, store, now, { keywordWeight: () => cut().keywordWeight });
 pages.realignAnchors();
 // A marker refresh that fails must never stop the server from starting.

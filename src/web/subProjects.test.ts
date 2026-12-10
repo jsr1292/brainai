@@ -168,3 +168,142 @@ test('the read-only project picker says a ticked project includes its sub-projec
   assert.match(out, /name="projects" value="conciliaciones-old">/, 'a look-alike name is not covered');
   assert.match(out, /name="projects" value="otro">/);
 });
+
+test('the fact form offers existing project paths', async (t) => {
+  const { f } = await start(t);
+  const html = await (await f('/memories/new')).text();
+  const list = /<datalist id="project-paths">([\s\S]*?)<\/datalist>/.exec(html)?.[1] ?? '';
+  for (const name of [ROOT, GROUP, OTHER, BRANCH]) assert.ok(list.includes(`value="${name}"`), name);
+  assert.ok(list.indexOf(`"${GROUP}"`) < list.indexOf(`"${OTHER}"`) && list.indexOf(`"${ROOT}"`) < list.indexOf(`"${GROUP}"`), 'tree order');
+  assert.match(html, /<input type="text" name="project"[^>]*list="project-paths"[^>]*maxlength="191"/);
+  assert.doesNotMatch(html, /maxlength="63"/);
+});
+
+test('a fact saved to a near branch name asks the owner first', async (t) => {
+  const { app, f } = await start(t);
+  const typo = 'conciliaciones/grupo-x/sucrusal-1';
+  const body = { kind: 'decision', content: 'Typed text to keep', project: typo, tags: '' };
+  const res = await f('/memories', form(body));
+  assert.equal(res.status, 400);
+  const page = await res.text();
+  assert.match(page, /Typed text to keep/);
+  assert.ok(page.includes(BRANCH));
+  assert.match(page, /<input type="checkbox" name="newProject"/);
+  assert.equal(app.deps.registry.get(typo), undefined);
+  assert.equal(app.deps.service.projectExists(typo), false);
+  const again = await f('/memories', form({ ...body, newProject: 'on' }));
+  assert.equal(again.status, 303);
+  assert.equal(app.deps.service.projectExists(typo), true);
+  // An existing project, and an alias-free exact path, never ask.
+  assert.equal((await f('/memories', form({ ...body, content: 'Another one', project: BRANCH }))).status, 303);
+});
+
+// Task 8: move, rename and delete from the project page.
+const ai = { type: 'ai', name: 'Claude Code' } as const;
+const mv = (f: Awaited<ReturnType<typeof start>>['f'], from: string, body: Record<string, string>) => f(`/projects/${encodeURIComponent(from)}/move`, form(body));
+
+async function startConc(t: TestContext) {
+  const app = await startTestApp();
+  t.after(() => app.close());
+  const { registry, service } = app.deps;
+  for (const n of ['conc', 'conc/grupo-x', 'conc/grupo-x/sucursal-1']) registry.create(n, { state: 'open' }, 'owner');
+  await service.remember({ kind: 'decision', content: 'Branch one closes on day 3', project: 'conc/grupo-x/sucursal-1' }, owner);
+  return { app, f: await loggedIn(app) };
+}
+
+test('rename from the app keeps children reachable by old names', async (t) => {
+  const { app, f } = await startConc(t);
+  const res = await mv(f, 'conc', { to: 'conciliaciones' });
+  assert.equal(res.status, 303);
+  assert.match(res.headers.get('location') ?? '', /^\/\?project=conciliaciones#panel$/);
+  const out = await app.deps.service.remember({ kind: 'decision', content: 'Branch one pays on friday', project: 'conc/grupo-x/sucursal-1' }, ai);
+  assert.equal((out as { memory: { project: string } }).memory.project, 'conciliaciones/grupo-x/sucursal-1');
+  const names = app.deps.registry.list().map((p) => p.name);
+  assert.ok(names.includes('conciliaciones/grupo-x/sucursal-1'));
+  assert.ok(!names.some((n) => n === 'conc' || n.startsWith('conc/')));
+  // The next page says what happened, once.
+  assert.match(await (await f('/?project=conciliaciones')).text(), /Moved conc to conciliaciones\./);
+});
+
+test('merging a stray branch into the real one needs Merge ticked', async (t) => {
+  const { app, f } = await startConc(t);
+  app.deps.registry.create('conc/sucursal-1', { state: 'open' }, 'owner');
+  await app.deps.service.remember({ kind: 'decision', content: 'Stray fact about the branch', project: 'conc/sucursal-1' }, owner);
+  const res = await mv(f, 'conc/sucursal-1', { to: 'conc/grupo-x/sucursal-1' });
+  assert.equal(res.status, 400);
+  const page = await res.text();
+  assert.match(page, /conc\/grupo-x\/sucursal-1 already exists: moving merges conc\/sucursal-1 into it, and a merge can(?:'|&#39;)t be undone\. Tick Merge to confirm\./);
+  assert.match(page, /<input type="checkbox" name="merge"/);
+  assert.equal(app.deps.service.projectExists('conc/sucursal-1'), true);
+  assert.equal(app.deps.store.list({ project: 'conc/sucursal-1' }).length, 1);
+  const again = await mv(f, 'conc/sucursal-1', { to: 'conc/grupo-x/sucursal-1', merge: 'on' });
+  assert.equal(again.status, 303);
+  assert.ok(app.deps.store.list({ project: 'conc/grupo-x/sucursal-1' }).some((m) => m.content === 'Stray fact about the branch'));
+});
+
+test('moving a branch under another group', async (t) => {
+  const { app, f } = await startConc(t);
+  app.deps.registry.create('conc/filial-3', { state: 'open' }, 'owner');
+  const res = await mv(f, 'conc/grupo-x/sucursal-1', { to: 'conc/filial-3/sucursal-1' });
+  assert.equal(res.status, 303);
+  assert.ok(app.deps.registry.get('conc/filial-3/sucursal-1'));
+  assert.equal(app.deps.registry.get('conc/grupo-x/sucursal-1'), undefined);
+  assert.equal(app.deps.store.list({ project: 'conc/filial-3/sucursal-1' }).length, 1);
+});
+
+test('a refused move keeps what was typed', async (t) => {
+  const { f } = await startConc(t);
+  const res = await mv(f, 'conc', { to: 'Conc Nueva' });
+  assert.equal(res.status, 400);
+  const page = await res.text();
+  assert.match(page, /<input[^>]*name="to"[^>]*value="Conc Nueva"/);
+  assert.match(page, /<details class="fold manage" open>/);
+  assert.match(page, /<p class="error" id="move-error" role="alert">[^<]*lowercase letters/);
+  assert.match(page, /<datalist id="project-paths">/);
+});
+
+test('an empty sub-project can be deleted, a used one cannot', async (t) => {
+  const { app, f } = await startConc(t);
+  app.deps.registry.create('conc/filial-4', { state: 'open' }, 'owner');
+  assert.match(await panel(f, 'conc/filial-4'), /action="\/projects\/conc%2Ffilial-4\/delete"[^>]*>[\s\S]*?Delete this sub-project/);
+  assert.doesNotMatch(await panel(f, 'conc/grupo-x'), /\/delete"/);
+  assert.doesNotMatch(await panel(f, 'conc/grupo-x/sucursal-1'), /\/delete"/);
+  const res = await f('/projects/conc%2Ffilial-4/delete', form({}));
+  assert.equal(res.status, 303);
+  assert.equal(app.deps.registry.get('conc/filial-4'), undefined);
+  assert.equal(app.deps.service.projectExists('conc/filial-4'), false);
+  assert.equal((await f('/projects/conc%2Fgrupo-x/delete', form({}))).status, 400);
+  assert.ok(app.deps.registry.get('conc/grupo-x'));
+});
+
+test('a sub-project with a page is not offered for deletion', async (t) => {
+  const { app, f } = await startConc(t);
+  app.deps.registry.create('conc/filial-5', { state: 'open' }, 'owner');
+  await app.deps.pages.create({ title: 'Closing guide', project: 'conc/filial-5', body: 'Steps' }, 'owner');
+  assert.doesNotMatch(await panel(f, 'conc/filial-5'), /\/delete"/);
+  assert.equal((await f('/projects/conc%2Ffilial-5/delete', form({}))).status, 400);
+});
+
+test('the edit form asks before moving a fact to a near-identical new name', async (t) => {
+  const { app, f } = await start(t);
+  const r = await app.deps.service.remember({ kind: 'decision', content: 'A fact that moves by typo', project: ROOT }, owner) as { memory: { id: string; updatedAt: string } };
+  const typo = 'conciliaciones/grupo-x/sucrusal-1';
+  const body = { content: 'A fact that moves by typo', project: typo, tags: '', base: r.memory.updatedAt };
+  const res = await f(`/memories/${r.memory.id}`, form(body));
+  assert.equal(res.status, 400);
+  assert.ok((await res.text()).includes(BRANCH));
+  assert.equal(app.deps.service.projectExists(typo), false);
+});
+
+test('a typo under a renamed parent\'s old name asks first, and the old exact name is accepted', async (t) => {
+  const { app, f } = await startConc(t);
+  assert.equal((await mv(f, 'conc', { to: 'conciliaciones' })).status, 303);
+  const real = 'conciliaciones/grupo-x/sucursal-1';
+  const typo = 'conc/grupo-x/sucrusal-1';
+  const res = await f('/memories', form({ kind: 'decision', content: 'Typed under the old root', project: typo, tags: '' }));
+  assert.equal(res.status, 400);
+  assert.ok((await res.text()).includes(real));
+  assert.equal(app.deps.service.projectExists('conciliaciones/grupo-x/sucrusal-1'), false);
+  const exact = await f('/memories', form({ kind: 'decision', content: 'Typed exactly under the old root', project: 'conc/grupo-x/sucursal-1', tags: '' }));
+  assert.equal(exact.status, 303);
+});

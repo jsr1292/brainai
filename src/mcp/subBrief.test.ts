@@ -26,10 +26,20 @@ async function setup() {
     const [ct, st] = InMemoryTransport.createLinkedPair();
     await buildMcpServer(service, 'Claude Code', { registry, growth, pages, notes, learning, access: o.access ?? 'full', projects: o.projects } as never).connect(st);
     const client = new Client({ name: 't', version: '0' }); await client.connect(ct);
+    rawClient = client;
     return async (tool: string, args: Record<string, unknown> = {}) => {
       const r: any = await client.callTool({ name: tool, arguments: args }); return r.content[0].text as string;
     };
   };
+  let rawClient: Client | undefined;
+  const connectRaw = async () => {
+    await connect();
+    return async (tool: string, args: Record<string, unknown>) => {
+      const r: any = await rawClient!.callTool({ name: tool, arguments: args });
+      return { isError: r.isError as boolean | undefined, text: r.content[0].text as string };
+    };
+  };
+  const listTools = async () => { await connect(); return (await rawClient!.listTools()).tools as any[]; };
   const save = async (kind: string, content: string, project: string) => {
     t += 60_000;
     return service.remember({ kind: kind as never, content, project, allowDuplicate: true }, owner);
@@ -38,7 +48,7 @@ async function setup() {
   registry.create(GROUP, { state: 'open', oneLiner: 'Group X rules' }, 'owner');
   registry.create(BRANCH, { state: 'open' }, 'owner');
   registry.create(OTHER, { state: 'open' }, 'owner');
-  return { connect, save, pages, registry, service };
+  return { connect, connectRaw, listTools, save, pages, registry, service };
 }
 const dataOf = (text: string) => JSON.parse(text.slice(text.indexOf('<memories>\n') + 11, text.lastIndexOf('\n</memories>')));
 
@@ -73,8 +83,8 @@ test('a sub-project brief lists inherited decisions and pages, nearest ancestor 
 test('the brief lead states that the nearest project wins when there are ancestors', async () => {
   const s = await tree();
   const c = await s.connect();
-  assert.match(await c('project_brief', { project: BRANCH }), /nearest project's rule wins/);
-  assert.doesNotMatch(await c('project_brief', { project: ROOT }), /nearest project's rule wins/);
+  assert.match(await c('project_brief', { project: BRANCH }), /own facts win over its parent's/);
+  assert.doesNotMatch(await c('project_brief', { project: ROOT }), /own facts win over its parent's/);
 });
 
 test('a parent brief lists its direct children only in sub_projects', async () => {
@@ -114,7 +124,7 @@ test('a read-only grant on a parent hides children it cannot read from sub_proje
   assert.deepEqual(d.sub_projects.map((x: any) => x.name), [GROUP]);
 });
 
-test('with 40 decisions per level the brief stays in budget: own decisions in full, ancestors only counted with a pointer', async () => {
+test('with 40 decisions per level the brief stays in budget: the nearest parent is listed, the rest counted, the newest own decisions in full', async () => {
   const s = await setup();
   for (let i = 0; i < 40; i++) {
     await s.save('decision', `OWN${i} ${'x'.repeat(40)}`, BRANCH);
@@ -124,13 +134,16 @@ test('with 40 decisions per level the brief stays in budget: own decisions in fu
   const text = await (await s.connect())('project_brief', { project: BRANCH });
   const d = dataOf(text);
   assert.ok(text.length <= BRIEF_BUDGET, `${text.length} characters`);
-  assert.equal(d.decisions.length, 40);
-  assert.ok(d.decisions.every((m: any) => !m.excerpt), 'own decisions stay in full');
-  assert.deepEqual(d.inherited.map((i: any) => [i.from, i.decisions_count, i.decisions]), [[GROUP, 40, undefined], [ROOT, 40, undefined]]);
-  assert.match(d.inherited[1].call, /project_brief for conciliaciones/);
+  assert.ok(d.decisions.slice(-3).every((m: any) => !m.excerpt), 'the newest own decisions stay in full');
+  const [near, far] = d.inherited;
+  assert.ok(near.decisions.length > 30, 'the nearest parent is listed almost whole');
+  assert.equal(near.decisions.length + near.decisions_not_listed, 40);
+  assert.equal(far.decisions_count, 40, 'what no longer fits is counted, with a pointer');
+  assert.match(far.call, /project_brief for conciliaciones/);
+  assert.ok(d.shortened.inherited_cut[ROOT] >= 40);
 });
 
-test('inherited decisions fall back from full to excerpts to a count, nearest ancestor first, while own stay in full', async () => {
+test('inherited decisions fall back from full to excerpts to a count, nearest ancestor first, while the newest own stay in full', async () => {
   const s = await setup();
   for (let i = 0; i < 5; i++) await s.save('decision', `OWN${i} ${'x'.repeat(300)}`, BRANCH);
   for (let i = 0; i < 25; i++) {
@@ -140,13 +153,13 @@ test('inherited decisions fall back from full to excerpts to a count, nearest an
   const text = await (await s.connect())('project_brief', { project: BRANCH });
   const d = dataOf(text);
   assert.ok(text.length <= BRIEF_BUDGET, `${text.length} characters`);
-  assert.ok(d.decisions.every((m: any) => !m.excerpt && m.content.length > 300));
+  assert.ok(d.decisions.slice(-3).every((m: any) => !m.excerpt && m.content.length > 300));
   const [near, far] = d.inherited;
-  assert.equal(near.decisions.length, 25);
-  assert.ok(near.decisions.every((m: any) => m.excerpt && m.content.length <= 160), 'nearest ancestor is shortened to excerpts');
-  assert.equal(far.decisions, undefined);
-  assert.equal(far.decisions_count, 25);
-  assert.match(far.call, /project_brief for conciliaciones/);
+  assert.equal(near.decisions.length, 25, 'the nearest ancestor is listed whole');
+  assert.ok(near.decisions.at(-1).excerpt !== true, 'its newest decisions are in full');
+  assert.ok(near.decisions.some((m: any) => m.excerpt && m.content.length <= 160), 'its older decisions are excerpts once the share is used');
+  assert.ok(far.decisions_not_listed > 0 || far.decisions.some((m: any) => m.excerpt), 'the far ancestor is shortened');
+  if (far.decisions_not_listed > 0) assert.match(far.call, /project_brief for conciliaciones/);
 });
 
 test('a small ancestor is inherited in full', async () => {
@@ -172,7 +185,7 @@ test('a branch with no memories of its own still shows inherited decisions and p
   assert.deepEqual(d.inherited.map((i: any) => i.from), [GROUP, ROOT]);
   assert.match(JSON.stringify(d.inherited[0].decisions), /GROUPRULE/);
   assert.match(JSON.stringify(d.inherited[1].pages), /Root handbook/);
-  assert.match(text, /nearest project's rule wins/);
+  assert.match(text, /own facts win over its parent's/);
 });
 
 test('a branch with no memories names a hidden parent in words and includes nothing of it', async () => {
@@ -205,7 +218,7 @@ test('inherited pages are capped per ancestor, with the rest counted, on every p
   assert.equal(all.inherited[0].pages_not_listed, 4);
 });
 
-test('a branch with no memories shows at most 20 inherited decisions and counts the rest', async () => {
+test('a branch with no memories lists every inherited decision that fits, and counts nothing', async () => {
   const s = await setup();
   for (let i = 0; i < 15; i++) {
     await s.save('decision', `GRP${i} rule`, GROUP);
@@ -213,15 +226,16 @@ test('a branch with no memories shows at most 20 inherited decisions and counts 
   }
   const d = dataOf(await (await s.connect())('project_brief', { project: BRANCH }));
   assert.equal(d.inherited[0].decisions.length, 15);
-  assert.equal(d.inherited[1].decisions, undefined);
-  assert.equal(d.inherited[1].decisions_count, 15);
+  assert.equal(d.inherited[1].decisions.length, 15);
+  assert.equal(d.inherited[1].decisions_count, undefined);
 });
 
 test('an inherited excerpt row on a branch with no memories carries valid_until and past_date', async () => {
   const s = await setup();
-  await s.service.remember({ kind: 'decision', content: 'ROOTRULE the bank file format is v1', project: ROOT, meta: { validUntil: '2026-09-01' } }, owner);
+  await s.service.remember({ kind: 'decision', content: `ROOTRULE the bank file format is v1 ${'q'.repeat(300)}`, project: ROOT, meta: { validUntil: '2026-09-01' } }, owner);
+  for (let i = 0; i < 40; i++) await s.save('decision', long('ROT', i, 400), ROOT);
   const d = dataOf(await (await s.connect())('project_brief', { project: BRANCH }));
-  const row = d.inherited.find((i: any) => i.from === ROOT).decisions[0];
+  const row = d.inherited.find((i: any) => i.from === ROOT).decisions.find((m: any) => m.content.includes('ROOTRULE'));
   assert.equal(row.excerpt, true);
   assert.equal(row.valid_until, '2026-09-01');
   assert.equal(row.past_date, true);
@@ -239,5 +253,122 @@ test('several hidden ancestors are named with the plural form', async () => {
   const s = await tree();
   const text = await (await s.connect({ access: 'projects', projects: [BRANCH] }))('project_brief', { project: BRANCH });
   assert.equal(dataOf(text).hidden_ancestors.length, 2);
-  assert.match(text, /conciliaciones\/grupo-x, conciliaciones are not shared with this connection; their rules and pages are not included\./);
+  assert.match(text, /conciliaciones\/grupo-x, conciliaciones are not shared with this connection; their decisions and pages are not included\./);
+});
+
+const long = (tag: string, i: number, n: number) => `${tag}${i} ${'w'.repeat(n)}`;
+const inheritedFrom = (d: any, from: string) => d.inherited.find((i: any) => i.from === from);
+
+test('twenty root rules are not reduced to a count', async () => {
+  const s = await setup();
+  for (let i = 0; i < 6; i++) await s.save('decision', long('OWN', i, 250 + i * 25), BRANCH);
+  for (let i = 0; i < 10; i++) await s.save('decision', long('GRP', i, 250 + i * 15), GROUP);
+  for (let i = 0; i < 20; i++) await s.save('decision', long('ROT', i, 250 + i * 7), ROOT);
+  const text = await (await s.connect())('project_brief', { project: BRANCH });
+  const d = dataOf(text);
+  assert.ok(text.length <= BRIEF_BUDGET, `${text.length} characters`);
+  assert.equal(inheritedFrom(d, ROOT).decisions.length, 20);
+  assert.equal(inheritedFrom(d, GROUP).decisions.length, 10);
+  assert.doesNotMatch(text, /Nothing is hidden/);
+});
+
+test('a large tree says which parent was shortened and how to read it', async () => {
+  const s = await setup();
+  for (let i = 0; i < 25; i++) await s.save('decision', long('OWN', i, 300), BRANCH);
+  for (let i = 0; i < 15; i++) await s.save('decision', long('GRP', i, 300), GROUP);
+  for (let i = 0; i < 60; i++) await s.save('decision', long('ROT', i, 300), ROOT);
+  const text = await (await s.connect())('project_brief', { project: BRANCH });
+  const d = dataOf(text);
+  assert.ok(text.length <= BRIEF_BUDGET, `${text.length} characters`);
+  assert.match(text, /call project_brief for conciliaciones with all_decisions: true/);
+  assert.ok(d.shortened.inherited_cut[ROOT] > 0);
+  assert.equal(inheritedFrom(d, ROOT).not_included, 20);
+});
+
+test('a new branch gets its parents in full', async () => {
+  const s = await setup();
+  await s.save('decision', `GROUPDEC ${'g'.repeat(200)}`, GROUP);
+  for (let i = 0; i < 22; i++) await s.save('decision', long('ROT', i, 250), ROOT);
+  const d = dataOf(await (await s.connect())('project_brief', { project: OTHER }));
+  const group = inheritedFrom(d, GROUP);
+  assert.equal(group.decisions.length, 1);
+  assert.ok(!group.decisions[0].excerpt);
+  assert.equal(inheritedFrom(d, ROOT).decisions.length, 22);
+});
+
+test('a new branch honours all_decisions', async () => {
+  const s = await setup();
+  await s.save('decision', `GROUPDEC ${'g'.repeat(200)}`, GROUP);
+  for (let i = 0; i < 22; i++) await s.save('decision', long('ROT', i, 400), ROOT);
+  const d = dataOf(await (await s.connect())('project_brief', { project: OTHER, all_decisions: true }));
+  assert.equal(inheritedFrom(d, ROOT).decisions.length, 22);
+  assert.ok(d.inherited.every((i: any) => i.decisions.every((m: any) => !m.excerpt)));
+});
+
+test('inherited rows do not repeat the project', async () => {
+  const s = await tree();
+  const d = dataOf(await (await s.connect())('project_brief', { project: BRANCH }));
+  const rows = d.inherited.flatMap((i: any) => i.decisions);
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every((m: any) => !('project' in m)));
+});
+
+test('decisions past an ancestor cap are named in the lead, also with all_decisions, on both paths', async () => {
+  const s = await setup();
+  for (let i = 0; i < 45; i++) await s.save('decision', long('ROT', i, 30), ROOT);
+  const c = await s.connect();
+  for (const project of [OTHER, BRANCH]) {
+    if (project === BRANCH) await s.save('decision', 'BRANCHRULE own', BRANCH);
+    const text = await c('project_brief', { project, all_decisions: true });
+    assert.match(text, /Recall with project conciliaciones for its 5 older decisions/);
+    assert.equal(dataOf(text).shortened.inherited_cut[ROOT], 5);
+    assert.doesNotMatch(text, /conciliaciones are shortened or not listed/);
+  }
+});
+
+test('flag_disagreement refuses a parent and its sub-project', async () => {
+  const s = await setup();
+  const a = (await s.save('decision', 'ROOT rounds to the euro', ROOT)) as { memory: { id: string } };
+  const b = (await s.save('decision', 'GROUP rounds to cents', GROUP)) as { memory: { id: string } };
+  const c = (await s.save('decision', 'BRANCH one rounds up', BRANCH)) as { memory: { id: string } };
+  const d = (await s.save('decision', 'BRANCH two rounds down', OTHER)) as { memory: { id: string } };
+  const call = await s.connectRaw();
+  for (const [x, y] of [[a, b], [b, a], [a, c]]) {
+    const r = await call('flag_disagreement', { a: x.memory.id, b: y.memory.id, why: 'rounding differs' });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /deliberate exception/);
+    assert.match(r.text, /a parent and its sub-project/);
+  }
+  const ok = await call('flag_disagreement', { a: c.memory.id, b: d.memory.id, why: 'rounding differs' });
+  assert.notEqual(ok.isError, true);
+  assert.match(ok.text, /Flagged/);
+});
+
+test('a parent brief points to its units', async () => {
+  const s = await tree();
+  const call = await s.connect();
+  const text = await call('project_brief', { project: ROOT });
+  assert.match(text, /call project_brief for its path/);
+  const d = dataOf(text);
+  assert.deepEqual(d.all_sub_projects, [GROUP, BRANCH, OTHER]);
+  const leaf = await call('project_brief', { project: BRANCH });
+  assert.doesNotMatch(leaf, /call project_brief for its path/);
+});
+
+test('a read-only connection sees only the readable units in all_sub_projects', async () => {
+  const s = await tree();
+  // A grant covers its sub-tree: reading a group lists that group's units only, and never lists what is outside it.
+  const call = await s.connect({ access: 'projects', projects: [GROUP] });
+  const d = dataOf(await call('project_brief', { project: GROUP }));
+  assert.deepEqual(d.all_sub_projects, [BRANCH, OTHER]);
+});
+
+test('the project argument explains paths', async () => {
+  const s = await setup();
+  const tools = await s.listTools();
+  const desc = (tool: string) => (tools.find((x: any) => x.name === tool).inputSchema.properties.project.description as string);
+  assert.match(desc('remember'), /parent\/child/);
+  assert.match(desc('update_memory'), /parent\/child/);
+  assert.match(desc('recall'), /also searches its parents and sub-projects/);
+  assert.match(desc('project_brief'), /includes its parents' decisions/);
 });

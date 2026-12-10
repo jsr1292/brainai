@@ -22,3 +22,10 @@ export function levelOf(project: string, name: string | null): RecallLevel | nul
   const r = relation(project, name);
   return r === 'self' ? 'this' : r === 'ancestor' ? 'inherited' : r === 'descendant' ? 'sub' : null;
 }
+
+/** How far `name` is from `project`: 0 itself, 1 its parent, 2 its grandparent, -1 a sub-project; null outside the tree. */
+export function distanceOf(project: string, name: string | null): number | null {
+  if (name === null) return null;
+  const r = relation(project, name);
+  return r === 'self' ? 0 : r === 'ancestor' ? ancestorsOf(project).indexOf(name) + 1 : r === 'descendant' ? -1 : null;
+}

@@ -95,6 +95,8 @@ export const inbox = {
   'inbox.facts.formKind': 'Kind',
   'inbox.facts.formMemory': 'Memory',
   'inbox.facts.formProject': 'Project',
+  'facts.err.nearProject': 'There is no project {name} yet. Did you mean {list}? Pick one, or tick Create it anyway.',
+  'inbox.facts.createAnyway': 'Create it anyway',
   'inbox.facts.formTags': 'Tags (separated by spaces or commas)',
   'inbox.facts.formKeys': 'Search words (help search find this fact; never in search results)',
   'inbox.facts.save': 'Save',

@@ -5,7 +5,7 @@ import { createFakeEmbedder } from './fakeEmbedder.js';
 import { MemoryService } from './service.js';
 import { MemoryStore } from './store.js';
 import { hybridSearch } from './search.js';
-import { inScope, levelOf, scopeFor } from './projectScope.js';
+import { distanceOf, inScope, levelOf, scopeFor } from './projectScope.js';
 
 const owner = { type: 'owner' } as const;
 const ROOT = 'conciliaciones';
@@ -95,4 +95,13 @@ test('namedProjects finds a branch by its last segment and does not add its pare
   assert.deepEqual(service.namedProjects('what is the cutoff for sucursal-1?'), [S1]);
   assert.deepEqual(service.namedProjects('conciliaciones sucursal-1 cutoff'), [S1]);
   assert.deepEqual(service.namedProjects('conciliaciones cutoff'), [ROOT]);
+});
+
+test('distanceOf counts the levels up and marks sub-projects', () => {
+  assert.equal(distanceOf('a/b/c', 'a/b/c'), 0);
+  assert.equal(distanceOf('a/b/c', 'a/b'), 1);
+  assert.equal(distanceOf('a/b/c', 'a'), 2);
+  assert.equal(distanceOf('a', 'a/b'), -1);
+  assert.equal(distanceOf('a/b', 'a-old'), null);
+  assert.equal(distanceOf('a/b', null), null);
 });

@@ -532,3 +532,12 @@ test('a held button (aria-disabled while another post is under way) sends nothin
   const submit = fnBody('onSubmit');
   assert.match(submit.slice(0, 400), /e\.submitter\.getAttribute\('aria-disabled'\) === 'true'\) \{ e\.preventDefault\(\); return; \}/);
 });
+
+test('the desktop Manage menu stays open when the server rendered it open or with an alert inside, and focuses the alert', () => {
+  const src = readFileSync(new URL('./static/desk.js', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('function manageMenu'), src.indexOf('function openMenu'));
+  assert.match(fn, /keepOpen = manage\.open \|\| alert !== null/);
+  assert.match(fn, /manage\.open = keepOpen/);
+  assert.doesNotMatch(fn, /manage\.open = false/);
+  assert.match(fn, /alert\.focus\(\{ preventScroll: true \}\)/);
+});

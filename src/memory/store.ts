@@ -258,6 +258,19 @@ export class MemoryStore {
     return (this.db.prepare('SELECT state FROM projects WHERE name = ?').get(name) as { state: 'open' } | undefined)?.state;
   }
 
+  /** The folder and area a registry row carries, or undefined when the project has no row. */
+  projectRowInfo(name: string): { folder: string | null; area: string | null } | undefined {
+    return this.db.prepare('SELECT folder, area FROM projects WHERE name = ?').get(name) as { folder: string | null; area: string | null } | undefined;
+  }
+
+  /** Removes a project's registry row and every alias that points at it (its facts, if any, are the caller's to have checked). */
+  deleteProjectRow(name: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM project_aliases WHERE project = ?').run(name);
+      this.db.prepare('DELETE FROM projects WHERE name = ?').run(name);
+    })();
+  }
+
   /**
    * After a project's memories went to another name: its registry row becomes that project's when the target has
    * none, otherwise it is dropped (the target's state, pin and description win). `targetHeldNothing`: the target had

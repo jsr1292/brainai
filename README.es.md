@@ -116,7 +116,9 @@ ordenador y pasar más adelante a un servidor sin perder ningún recuerdo.
   `conciliaciones/grupo-x`, `conciliaciones/grupo-x/sucursal-1`. Un subproyecto necesita que exista antes su proyecto
   padre. Su informe incluye además las decisiones y páginas de sus ancestros, las más cercanas primero y cada una con su
   origen; si dos reglas difieren, gana la del proyecto más cercano. Una conexión de solo lectura con permiso sobre un
-  proyecto también lee sus subproyectos (nunca sus padres), y mover o renombrar un padre mueve todo su árbol.
+  proyecto también lee sus subproyectos (nunca sus padres), y mover o renombrar un padre mueve todo su árbol. Para
+  renombrar un proyecto o moverlo bajo otro, ábrelo y usa Gestionar › Mover o renombrar; sus subproyectos se mueven con
+  él y el nombre anterior sigue funcionando.
 - **El panel:** proyectos y sus páginas, una revisión semanal de lo que se movió, el estado de la memoria,
   imágenes y diagramas en las páginas, en un ordenador o en un móvil.
 - **Debates:** haz la misma pregunta a varios asistentes y deja que se respondan entre sí por rondas.
