@@ -2,6 +2,7 @@
  * The phone's stylesheet is locked: below 1100 px nothing may change, so style.css must stay exactly the snapshot taken
  * before the desktop work (src/web/phone-style.snapshot.css, kept out of static/ so it never ships), with only the three
  * edits of the desktop boundary (desktop design §5.2): two wide rules moved to desk.css, and the off-by-one at 1100 fixed.
+ * A phone change the owner asks for (such as the glass bars of 2026-12-10) goes into both files in the same commit.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -746,7 +746,10 @@ test('the approval sheet slides up from the bottom of the phone', () => {
   assert.equal(prop('.fy-approval[open] > .approval-card', 'inset', PHONE), 'auto 0 0 0');
   assert.equal(prop('.fy-approval[open] > .approval-card', 'max-height', PHONE), '85dvh');
   assert.equal(prop('.fy-approval[open] > .approval-card', 'border-radius', PHONE), 'var(--r-card) var(--r-card) 0 0');
-  assert.equal(prop('.fy-approval[open] > .approval-card', 'background', PHONE), 'var(--elevated)');
+  // Frosted glass since 2026-12-10: --glass-sheet is --elevated at 84% (solid again with the fallbacks below).
+  assert.equal(prop('.fy-approval[open] > .approval-card', 'background', PHONE), 'var(--glass-sheet)');
+  assert.equal(prop('.fy-approval[open] > .approval-card', 'backdrop-filter', PHONE), 'var(--glass-blur)');
+  assert.equal(prop('.fy-approval[open] > .approval-card', '-webkit-backdrop-filter', PHONE), 'var(--glass-blur)');
   // The scrim is the open row's ::after (a tap on it still toggles the row closed); the row itself stays in the card
   // with its words, dimmed behind the scrim as in the mockup, instead of leaving a blank 52px band.
   assert.equal(prop('.fy-approval[open] > summary::after', 'position', PHONE), 'fixed');
@@ -798,15 +801,42 @@ test('on the phone, a suggestion\'s and a Went quiet row\'s buttons go under the
 
 const PHONE = '@media (max-width: 719px)';
 
-test('the tab bar is pinned to the bottom of the phone, safe-area aware', () => {
+test('the tab bar floats near the bottom of the phone as a frosted capsule, safe-area aware', () => {
   assert.equal(prop('.tabs', 'position', PHONE), 'fixed');
-  assert.equal(prop('.tabs', 'bottom', PHONE), '0');
-  assert.match(prop('.tabs', 'padding-bottom', PHONE)!, /env\(safe-area-inset-bottom\)/);
+  // 12px of air under the capsule, or the home indicator's inset less 6px when that is larger.
+  assert.equal(prop(':root', '--tabbar-air', PHONE), 'max(12px, calc(env(safe-area-inset-bottom) - 6px))');
+  assert.equal(prop('.tabs', 'bottom', PHONE), 'var(--tabbar-air)');
+  assert.equal(prop('.tabs', 'left', PHONE), 'var(--gutter)');
+  assert.equal(prop('.tabs', 'right', PHONE), 'var(--gutter-r)');
+  assert.equal(prop('.tabs', 'height', PHONE), '56px');
+  assert.equal(prop('.tabs', 'padding', PHONE), '6px');
+  assert.equal(prop('.tabs', 'border-radius', PHONE), 'var(--r-pill)');
+  assert.equal(prop('.tabs', 'background', PHONE), 'var(--glass)');
+  assert.equal(prop('.tabs', 'backdrop-filter', PHONE), 'var(--glass-blur)');
+  assert.equal(prop('.tabs', '-webkit-backdrop-filter', PHONE), 'var(--glass-blur)');
   assert.equal(prop('.tabs', 'grid-template-columns', PHONE), 'repeat(4, 1fr)');
-  assert.equal(prop('.tabs a', 'height', PHONE), '32px');
+  assert.equal(prop('.tabs a', 'height', PHONE), '44px', 'a full 44px target, so no stretched ::after');
+  assert.equal(prop('.tabs a::after', 'content', PHONE), 'none');
   assert.equal(prop('.tabs a', 'color', PHONE) ?? prop('.tabs a', 'color'), 'var(--ink2)');
-  assert.equal(prop(':root', '--tabbar', PHONE), '49px');
+  assert.equal(prop(':root', '--tabbar', PHONE), '68px');
   assert.equal(prop('main', 'padding-bottom', PHONE), 'calc(var(--tabbar) + env(safe-area-inset-bottom) + 24px)');
+  // The page editor's save bar stops on the capsule's top edge.
+  assert.equal(prop('.psavebar', 'bottom', PHONE), 'calc(var(--tabbar-air) + 56px)');
+});
+test('the phone header is a frosted pane on its ::before, and the login header has none', () => {
+  assert.equal(prop('.top', 'background', PHONE), 'transparent');
+  assert.equal(prop('.top::before', 'z-index', PHONE), '-1');
+  assert.equal(prop('.top::before', 'background', PHONE), 'var(--glass-bar)');
+  assert.equal(prop('.top::before', 'backdrop-filter', PHONE), 'var(--glass-blur)');
+  assert.equal(prop('.top::before', '-webkit-backdrop-filter', PHONE), 'var(--glass-blur)');
+  assert.equal(prop('.top.solo::before', 'content', PHONE), 'none');
+});
+test('the phone glass turns solid with Reduce Transparency, Increase Contrast, or no backdrop-filter', () => {
+  const solid = (r: (typeof rules)[number]) => r.selectors.includes(':root') && r.decls['--glass-bar'] === 'var(--bg)' && r.decls['--glass'] === 'var(--surface)' && r.decls['--glass-sheet'] === 'var(--elevated)';
+  const less = rules.find((r) => solid(r) && r.media.includes('prefers-reduced-transparency: reduce'));
+  assert.ok(less, 'Reduce Transparency');
+  assert.match(less!.media, /\(max-width: 719px\) and \(prefers-contrast: more\)/, 'Increase Contrast, phone only');
+  assert.ok(rules.find((r) => solid(r) && r.media.includes('@supports not')), 'no backdrop-filter');
 });
 test('nothing above the tab bar or the sheet traps a fixed box', () => {   // Review Focus 1
   assert.equal(prop('.top', 'backdrop-filter', PHONE), 'none');
@@ -865,14 +895,16 @@ test('the pointers float under the search box instead of growing the header', ()
   assert.equal(prop('.find-hints', 'border-radius'), 'var(--r-card)');
   assert.equal(prop('.find-hints', 'box-shadow'), 'var(--shadow-pop)');
 });
-test('the bars stay still while screens cross-fade', () => {
-  assert.equal(prop('.tabs', 'view-transition-name', PHONE), 'tabbar');
-  // ::view-transition-group(tabbar), -old, -new: animation none (inside the existing motion block)
+test('on the phone the bars cross-fade with the page, so their blur stays live', () => {
+  // A named element is a backdrop root (its glass would blur only itself), and a captured glass bar has no live blur.
+  assert.equal(prop('.top', 'view-transition-name', PHONE), 'none');
+  assert.equal(prop('.tabs', 'view-transition-name', PHONE), 'none');
 });
-test('tab labels keep their contrast over the 96% bar', () => {
-  for (const p of Object.values(palettes)) {
-    const under = mix(rgb(p.bg!), rgb(p.primary!), 0.96);
-    assert.ok(contrast(rgb(p.ink2!), under) >= 9, 'inactive');
+test('tab labels keep their contrast over the 66% glass bar', () => {
+  // Under the glass is the page or a card; text passing beneath is blurred away, so the backdrop is bg or surface.
+  for (const p of Object.values(palettes)) for (const beneath of [p.bg!, p.surface!]) {
+    const under = mix(rgb(p.surface!), rgb(beneath), 0.66);
+    assert.ok(contrast(rgb(p.ink2!), under) >= 7, 'inactive');
     assert.ok(contrast(rgb(p['primary-fg']!), rgb(p.primary!)) >= 7, 'active');
   }
 });

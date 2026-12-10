@@ -4,6 +4,12 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.2 (2026-12-10)
+
+Nothing to do when updating.
+
+- **Glass on the phone.** On a phone, the top row and the tab bar are now frosted glass that the page scrolls under, and the tab bar floats as a rounded bar above the bottom edge, with taller buttons. The approval sheet is frosted too. With Reduce Transparency or Increase Contrast on, they stay solid. Wider screens are unchanged.
+
 ## 1.13.1 (2026-12-09)
 
 Nothing to do when updating. The database moves to version 47, so an older BrainAI asks to be updated instead of opening it.
