@@ -19,6 +19,7 @@ function geometry() {
     cellAt: (x: number, width: number, count: number) => number;
     lensLeft: (x: number, lensWidth: number, firstCentre: number, lastCentre: number) => number;
     rowTransform: (cx: number, cy: number, w: number, h: number, scale: number) => string;
+    gesture: (dx: number, dy: number) => 'press' | 'slide' | 'swipe';
   };
 }
 
@@ -51,6 +52,20 @@ test('the copy row puts the label under the finger at the bubble centre, magnifi
   assert.equal(Math.round((ty! + 1.2 * 28) * 100) / 100, 33);
 });
 
+test('a thumb that rises a little as it starts sideways is sliding; only a clearly vertical move is a swipe', () => {
+  const { gesture } = geometry();
+  // The owner's case (2026-12-10): sliding at once, the first movement went up about as much as sideways, and 1.13.3
+  // dropped the press, so the bubble only worked after holding first.
+  assert.equal(gesture(7, -7), 'slide');
+  assert.equal(gesture(8, -12), 'slide');
+  assert.equal(gesture(30, -9), 'slide');
+  assert.equal(gesture(3, -4), 'press', 'a tap\'s wobble');
+  assert.equal(gesture(0, 0), 'press');
+  assert.equal(gesture(5, -20), 'swipe', 'up off the bar');
+  assert.equal(gesture(-2, 30), 'swipe', 'down');
+  assert.equal(gesture(10, -15), 'slide', 'not twice as vertical as sideways');
+});
+
 test('the bar is the slide\'s surface on the phone, and the bubble is hidden until a press lifts it', () => {
   assert.equal(prop('.tabs', 'touch-action'), 'none');
   assert.equal(prop('.tabs a', '-webkit-touch-callout'), 'none', 'no link preview on a long press');
@@ -72,8 +87,12 @@ test('the bar is the slide\'s surface on the phone, and the bubble is hidden unt
   for (const r of rules) if (r.selectors.some((s) => s.includes('tab-lens') || s.includes('lensing'))) assert.equal(r.media, PHONE, r.selectors.join(', '));
 });
 
-test('the script keeps out of Reduce Motion and wide screens, lets vertical swipes go, and only the links are announced', () => {
-  assert.match(script, /if \(Math\.abs\(dx\) < Math\.abs\(dy\)\) \{ clearTimeout\(press\.timer\); press = null; return; \}/);
+test('the script keeps out of Reduce Motion and wide screens, lifts on the first touch, and only the links are announced', () => {
+  assert.doesNotMatch(script, /HOLD_MS/, 'no hold timer');
+  assert.match(script, /if \(e\.metaKey \|\| e\.ctrlKey \|\| e\.shiftKey \|\| e\.altKey\) return;/, 'modifier clicks keep their meaning');
+  assert.match(script, /lift\(\);\n    \/\/ The bar keeps the pointer[^\n]*\n    try \{ bar\.setPointerCapture\(e\.pointerId\)/, 'pointerdown lifts the bubble at once (no hold before a slide) and the bar captures the pointer');
+  assert.match(script, /if \(e\.pointerId !== lastId\) return;\n    lastId = null;\n    armSwallow\(\);/, 'every press we handled eats its click, a swipe included');
+  assert.match(script, /visibilitychange[^\n]*cancel\(\)/, 'backgrounding the app puts the bubble back');
   assert.match(script, /target\.href !== location\.href\.split\('#'\)\[0\]/, 'the lit tab opens its main page from an inner page');
   assert.match(script, /matchMedia\('\(max-width: 719px\)'\)/);
   assert.match(script, /matchMedia\('\(prefers-reduced-motion: reduce\)'\)/);

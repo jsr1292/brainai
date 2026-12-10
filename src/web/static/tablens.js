@@ -1,15 +1,16 @@
 /*
- * The phone tab bar's glass lens (2026-12-10): press the bar and slide, and a glass bubble lifts off the current tab and
- * follows the finger, showing the labels under it about 20% larger; let go and it settles on that tab and opens it.
- * A quick tap is untouched (the link's own click). Phone widths only, never with Reduce Motion, and the links stay the
- * only thing assistive tech sees: the bubble is aria-hidden and drawn from copies of the labels.
+ * The phone tab bar's glass lens (2026-12-10): the moment a finger touches the bar a glass bubble lifts under it and
+ * follows it, showing the labels under it about 20% larger; let go and it settles on that tab and opens it. A tap is the
+ * same, without the slide. Phone widths only, never with Reduce Motion; keyboards and anything that clicks without a
+ * pointer press keep the links' own click. The links stay the only thing assistive tech sees: the bubble is aria-hidden
+ * and drawn from copies of the labels.
  * Safari cannot bend the page through a backdrop, so the magnifying is a scaled copy of the row inside the bubble.
  */
 (() => {
   'use strict';
   const SCALE = 1.2;       // how much larger the labels look inside the bubble
-  const HOLD_MS = 170;     // a press this long lifts the bubble without moving
-  const SLOP = 6;          // px of movement that lifts it sooner (and turns a tap into a slide)
+  const SLOP = 6;          // px sideways that make a press a slide (the bubble follows the finger from the first touch)
+  const VERTICAL = 14;     // px up or down, at least twice the sideways move, that make it a swipe off the bar instead
   const LEAVE = 72;        // px above the bar where letting go cancels
   const SNAP_MS = 190;
 
@@ -27,13 +28,29 @@
   function rowTransform(centreX, centreY, lensWidth, lensHeight, scale) {
     return `translate(${(lensWidth / 2 - centreX * scale).toFixed(2)}px, ${(lensHeight / 2 - centreY * scale).toFixed(2)}px) scale(${scale})`;
   }
-  globalThis.TabLens = { cellAt, lensLeft, rowTransform };
+  /** What a press has become after moving dx, dy px from where it landed: still a press, a slide along the bar, or a
+   *  swipe off it. A thumb's first movement often rises a little as it goes sideways: that is still a slide. */
+  function gesture(dx, dy) {
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (ay > VERTICAL && ay > 2 * ax) return 'swipe';
+    if (ax > SLOP) return 'slide';
+    return 'press';
+  }
+  globalThis.TabLens = { cellAt, lensLeft, rowTransform, gesture };
 
   if (typeof document === 'undefined' || typeof matchMedia !== 'function') return;
   const phone = matchMedia('(max-width: 719px)');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
 
-  let bar = null, links = [], lens = null, row = null, press = null, swallow = false;
+  let bar = null, links = [], lens = null, row = null, press = null;
+  // The click the browser sends after a press we handled: eaten once, for a short while, whatever the press became.
+  let swallow = false, swallowTimer = 0, lastId = null;
+  function armSwallow() {
+    clearTimeout(swallowTimer);
+    swallow = true;
+    swallowTimer = setTimeout(() => { swallow = false; }, 400);
+  }
+  function disarmSwallow() { clearTimeout(swallowTimer); swallow = false; }
 
   function setup() {
     bar = document.querySelector('nav.tabs');
@@ -44,8 +61,8 @@
     bar.addEventListener('pointermove', move);
     bar.addEventListener('pointerup', up);
     bar.addEventListener('pointercancel', cancel);
-    bar.addEventListener('lostpointercapture', () => { if (press && !press.done) cancel(); });
-    // A slide ends in our own navigation: the click the browser sends after it must not open the tab it started on.
+    bar.addEventListener('lostpointercapture', (e) => { if (e.target === bar && press && !press.done) cancel(); });
+    // A press ends in our own navigation: the click the browser sends after it must not open a tab a second time.
     bar.addEventListener('click', (e) => { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
   }
 
@@ -75,36 +92,40 @@
   }
 
   function down(e) {
-    swallow = false;                                   // a click still owed by an earlier slide never eats this press
-    if (!phone.matches || still.matches || !e.isPrimary || e.button !== 0 || links.length < 2) return;
+    if (!e.isPrimary) return;                          // a second finger leaves the first one's press alone
+    disarmSwallow();                                   // a click still owed by an earlier press never eats this one
+    lastId = null;
+    if (!phone.matches || still.matches || e.button !== 0 || links.length < 2) return;
+    // Cmd/Ctrl/Shift/Alt-click keep their own meaning (new tab, new window, context menu).
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     // A link drag would take the pointer (pointercancel) as soon as the finger moves. Phone only: wider screens keep
     // dragging a tab to a new window or the bookmarks.
     for (const a of links) a.draggable = false;
     const g = measure();
-    press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, g, on: false, done: false, timer: 0 };
-    press.timer = setTimeout(() => { if (press && !press.on) lift(); }, HOLD_MS);
+    press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, g, on: false, slid: false, done: false };
+    lastId = e.pointerId;
+    lift();
+    // The bar keeps the pointer from the first touch, so a mouse or trackpad drifting off the bar still lets go here.
+    try { bar.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
   }
 
   function move(e) {
     if (!press || press.done || e.pointerId !== press.id) return;
     press.x = e.clientX; press.y = e.clientY;
-    if (!press.on) {
-      const dx = press.x - press.x0, dy = press.y - press.y0;
-      if (Math.hypot(dx, dy) <= SLOP) return;
-      // Up or down is not a slide along the bar: let it go, and nothing opens.
-      if (Math.abs(dx) < Math.abs(dy)) { clearTimeout(press.timer); press = null; return; }
-      lift();
+    if (!press.slid) {
+      const kind = gesture(press.x - press.x0, press.y - press.y0);
+      // Clearly up or down is a swipe off the bar, not a slide along it: the bubble goes back and nothing opens.
+      if (kind === 'swipe') { settle(-1); return; }
+      if (kind === 'slide') press.slid = true;
     }
     draw();
   }
 
   function lift() {
     if (!press || press.on) return;
-    clearTimeout(press.timer);
     press.on = true;
     if (!lens) build();
     clearMarks();                                      // a slide whose page never came must not leave its marks
-    try { bar.setPointerCapture(press.id); } catch { /* the pointer is already gone */ }
     const g = press.g;
     press.w = g.cell + 14;
     press.h = g.height + 10;
@@ -132,19 +153,16 @@
   }
 
   function up(e) {
-    if (!press || e.pointerId !== press.id) return;
-    clearTimeout(press.timer);
-    if (!press.on) { press = null; return; }          // a tap: the link's own click opens it
-    swallow = true;
-    setTimeout(() => { swallow = false; }, 400);
+    if (e.pointerId !== lastId) return;
+    lastId = null;
+    armSwallow();                                      // a swipe that settled back must not open the tab under it either
+    if (!press || press.done || e.pointerId !== press.id) return;
     if (press.g.top - press.y > LEAVE) { settle(-1); return; }
     settle(press.i ?? 0);
   }
 
   function cancel() {
-    if (!press) return;
-    clearTimeout(press.timer);
-    if (press.on) settle(-1); else press = null;
+    if (press && !press.done) settle(-1);
   }
 
   /** Glide onto cell i and open it; i = -1 puts everything back. */
@@ -163,9 +181,15 @@
     }
     if (target) target.classList.add('lens-pick');
     lens.classList.remove('on');
+    // The next page starts loading at once; the bubble springs onto its tab while it does. The lit tab opens too when
+    // this is one of its inner pages (a project, a fact): it goes to its main page.
+    if (target && target.href !== location.href.split('#')[0]) {
+      location.href = target.href;
+      // If the page stays (a "leave this page?" prompt declined, or no answer), put the bar back after a while.
+      setTimeout(() => { if (document.visibilityState === 'visible' && (press === p || press === null)) reset(); }, 8000);
+      return;
+    }
     setTimeout(() => {
-      // The lit tab opens too when this is one of its inner pages (a project, a fact): it goes to its main page.
-      if (target && target.href !== location.href.split('#')[0]) { location.href = target.href; return; }
       if (press && press !== p) return;                // a new press began meanwhile: leave it be
       reset();
     }, SNAP_MS);
@@ -184,6 +208,8 @@
   }
 
   // Coming back to a page kept in memory (Back), the bar must not still be mid-slide.
-  addEventListener('pageshow', (e) => { if (e.persisted) reset(); });
+  addEventListener('pageshow', (e) => { if (e.persisted) { disarmSwallow(); lastId = null; reset(); } });
+  // Leaving the app mid-press (a home-indicator swipe that began on the bar) must not leave the bubble up.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') cancel(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup); else setup();
 })();

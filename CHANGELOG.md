@@ -4,6 +4,13 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.4 (2026-12-10)
+
+Nothing to do when updating.
+
+- **The phone tab bar's glass bubble responds at once.** It lifts the moment your finger touches the bar, so you can slide straight away; before, a slide that started with your thumb rising a little was taken for a swipe and you had to hold first. Only a clearly vertical swipe puts it back. The tab you choose starts loading as soon as you let go.
+- The bubble no longer stays up if the pointer drifts off the bar, if you leave the app mid-press, or if a page change is refused; Cmd/Ctrl-click on a tab opens it in a new tab again.
+
 ## 1.13.3 (2026-12-10)
 
 Nothing to do when updating.
