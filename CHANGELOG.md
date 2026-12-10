@@ -4,6 +4,12 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.3 (2026-12-10)
+
+Nothing to do when updating.
+
+- **Slide along the phone's tab bar.** Press the tab bar and slide: a glass bubble lifts off the current tab and follows your finger, showing the tab names under it larger. Let go and it settles on that tab and opens it; let go well above the bar to change nothing. A quick tap works as before, and a long press no longer shows the link preview. Off with Reduce Motion and on wider screens.
+
 ## 1.13.2 (2026-12-10)
 
 Nothing to do when updating.

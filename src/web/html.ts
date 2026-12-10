@@ -199,6 +199,7 @@ ${theme ? raw(`<meta name="theme-color" content="${THEME_COLOURS[theme]}">`) : r
 ${raw(`<script type="application/json" id="i18n">${clientJson()}</script>`)}
 <script src="${asset('i18n.js')}"></script>
 <script src="${asset('app.js')}" defer></script>
+<script src="${asset('tablens.js')}" defer></script>
 </head>
 <body class="${opts.nav ? 'app' : opts.shell === 'setup' ? 'setup' : 'auth'}"${opts.nav ? html` data-desk="${asset('desk.js')}"${goTo().length > 0 ? html` data-goto="${JSON.stringify(goTo().map((g) => ({ label: tKey(g.key, g.params), href: g.href, ...(g.alias ? { alias: g.alias } : {}) })))}"` : ''}` : ''}${opts.nav && serverMode ? raw(' data-server') : ''}${consentPoller() ? raw(' data-consents-waiting="/consents/waiting"') : ''}>
 ${header}${opts.nav ? sidebar({ ...opts, tab: sideTabOf(opts) }) : ''}<main>
