@@ -28,6 +28,7 @@ import { viaDoor } from '../desktop/publicDoor.js';
 import { BRAIN_VERSION } from '../version.js';
 import { firstSteps, firstStepsDue, firstStepsHidden, firstStepsView, hideFirstSteps } from './firstSteps.js';
 import { projectList, projectsHomeView, type HomeViewInput, type ManageState } from './projectsViews.js';
+import { boardView } from './boardViews.js';
 import { backupProblemOf, holdBackParkOf, mondayCard, weekCandidate } from './mondayCard.js';
 import { deskSideView, projectLately } from './deskSide.js';
 
@@ -176,6 +177,12 @@ export function projectRoutes(d: AppDeps): Router {
   router.post('/first-steps/hide', owner, (_req, res) => {
     if (d.statusDir) hideFirstSteps(d.statusDir);
     res.redirect(303, '/');
+  });
+
+  // The board: every root project in a column by where it stands, built from the same cards as the home each time.
+  router.get('/board', owner, (_req, res) => {
+    const now = d.now();
+    res.type('html').send(page(t('board.title'), boardView(d.projects.home(now), now), { nav: true, tab: 'projects', section: 'board' }));
   });
 
   router.get('/', owner, (req, res) => {

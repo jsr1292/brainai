@@ -1,6 +1,6 @@
 [package]
 name = "brainai"
-version = "1.13.4"
+version = "1.13.5"
 description = "BrainAI: a shared brain for your AI assistants, on this Mac"
 edition = "2021"
 license = "MIT"

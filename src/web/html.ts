@@ -66,11 +66,11 @@ const phoneTabOf = (tab: Tab | null | undefined, sideTab: Tab | null | undefined
   sideTab === 'inbox' ? 'inbox' : tab == null ? tab : PHONE_PLACE[tab] ?? tab;
 
 /** A part of a place, lit in the desktop sidebar under its place: Week has three. */
-export type Section = 'last' | 'now' | 'growth' | 'activity' | 'skills';
+export type Section = 'last' | 'now' | 'growth' | 'activity' | 'skills' | 'board';
 
 /** The desktop sidebar's places, each with its sections (desktop design §3). */
 const PLACES: { href: string; label: Key; tab: Tab; subs: { href: string; label: Key; section: Section }[] }[] = [
-  { href: '/', label: 'shell.nav.projects', tab: 'projects', subs: [] },
+  { href: '/', label: 'shell.nav.projects', tab: 'projects', subs: [{ href: '/board', label: 'shell.nav.board', section: 'board' }] },
   { href: '/pages', label: 'shell.nav.pages', tab: 'pages', subs: [{ href: '/skills', label: 'shell.nav.skills', section: 'skills' }] },
   { href: '/facts', label: 'shell.nav.facts', tab: 'facts', subs: [] },
   { href: '/approvals', label: 'shell.nav.inbox', tab: 'inbox', subs: [] },
@@ -196,6 +196,7 @@ ${theme ? raw(`<meta name="theme-color" content="${THEME_COLOURS[theme]}">`) : r
 <link rel="stylesheet" href="${asset('style.css')}">
 <link rel="stylesheet" href="${asset('desk.css')}" media="screen and (min-width: 1100px)">
 <link rel="stylesheet" href="${asset('tree.css')}">
+<link rel="stylesheet" href="${asset('board.css')}">
 ${raw(`<script type="application/json" id="i18n">${clientJson()}</script>`)}
 <script src="${asset('i18n.js')}"></script>
 <script src="${asset('app.js')}" defer></script>

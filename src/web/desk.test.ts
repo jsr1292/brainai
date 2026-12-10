@@ -71,7 +71,7 @@ test('the sidebar comes right after the header, hidden, labelled Main, with ever
   const side = sidebar(out);
   assert.deepEqual(links(side).map(([c, h, t]) => [c, h, t]), [
     ['brand', '/', 'BrainAI'],
-    ['side-place', '/', 'Projects'],
+    ['side-place', '/', 'Projects'], ['side-sub', '/board', 'Board'],
     ['side-place', '/pages', 'Pages'], ['side-sub', '/skills', 'Skills'],
     ['side-place', '/facts', 'Facts'],
     ['side-place', '/approvals', 'Inbox'],

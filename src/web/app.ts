@@ -408,7 +408,7 @@ export function createApp(d: AppDeps): express.Express {
     const files = !!d.db && !!d.statusDir;
     // A function, so each row's label is worked out in the request's language when the page renders (keys, never text).
     setGoTo(() => [
-      { key: 'shell.goto.skills', href: '/skills' }, { key: 'shell.goto.import', href: '/import', alias: 'Bring in memory' }, ...(coachingShown() ? [{ key: 'shell.goto.map' as const, href: '/map', alias: 'Map' }] : []), { key: 'shell.goto.discussions', href: '/discussions' },
+      { key: 'shell.goto.skills', href: '/skills' }, { key: 'shell.goto.board', href: '/board', alias: 'Kanban' }, { key: 'shell.goto.import', href: '/import', alias: 'Bring in memory' }, ...(coachingShown() ? [{ key: 'shell.goto.map' as const, href: '/map', alias: 'Map' }] : []), { key: 'shell.goto.discussions', href: '/discussions' },
       { key: 'shell.goto.disagree', href: '/disagreements', alias: 'disagreements' }, { key: 'shell.goto.tidy', href: '/facts/tidy' },
       ...(app && d.tools ? [{ key: 'shell.goto.tools' as const, params: { computer: computerName() }, href: '/settings/tools' }] : []),
       ...(app ? [{ key: 'shell.goto.reach' as const, href: '/settings/reach', alias: 'Reach' }] : []),

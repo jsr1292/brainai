@@ -28,7 +28,7 @@ const panelHref = (name: string): string => `/?project=${encodeURIComponent(name
 const action = (name: string, what: string): string => `/projects/${encodeURIComponent(name)}/${what}`;
 
 /** A tile's chip: only something late or due within a week (the amber dot already says that something waits). */
-function dueOnly(c: ProjectCard, now: Date): SafeHtml {
+export function dueOnly(c: ProjectCard, now: Date): SafeHtml {
   const today = day(now);
   const due = c.soonestDue !== null && (c.late > 0 || (c.soonestDue >= today && daysBetween(today, c.soonestDue) <= 7));
   return due ? waitChip(c, now) : html``;
@@ -90,15 +90,15 @@ export function healthChip(h: ProjectHealth | null, now: Date, opts: { waitsOnYo
  * For a list row or tile (the whole thing is one link): the reasons as a hidden text the link is described by, so the link's
  * own name stays the project's name. `attr` goes on the link, `node` inside it.
  */
-function healthWhy(c: ProjectCard, now: Date): { attr: SafeHtml; node: SafeHtml } {
+export function healthWhy(c: ProjectCard, now: Date): { attr: SafeHtml; node: SafeHtml } {
   if (!c.health || c.health.reasons.length === 0) return { attr: html``, node: html`` };
   const id = `hw-${c.project.name}`;
   return { attr: html` aria-describedby="${id}"`, node: html`<span id="${id}" hidden>${c.health.reasons.map((r) => healthReason(r, now)).join(' ')}</span>` };
 }
 const has = (c: ProjectCard, kind: HealthReason['kind']): boolean => c.health?.reasons.some((r) => r.kind === kind) ?? false;
 /** The health chip already says it: a late or soon waiting item (needs you), and work only on the Mac (at risk). */
-const waitShown = (c: ProjectCard, now: Date, only = false): SafeHtml => (c.health?.state === 'needs_you' ? html`` : only ? dueOnly(c, now) : waitChip(c, now));
-const markShown = (c: ProjectCard): SafeHtml => (c.notPushed && has(c, 'at_risk') ? html`` : safeMark(c));
+export const waitShown = (c: ProjectCard, now: Date, only = false): SafeHtml => (c.health?.state === 'needs_you' ? html`` : only ? dueOnly(c, now) : waitChip(c, now));
+export const markShown = (c: ProjectCard): SafeHtml => (c.notPushed && has(c, 'at_risk') ? html`` : safeMark(c));
 /** The project page's header: the label and each reason as its own short line. */
 const healthLines = (h: ProjectHealth | null, now: Date): SafeHtml => h === null ? html`` : html`<div class="phealth">${healthChip(h, now)}${h.reasons.length > 0 ? html`<ul class="phealth-why plain-list">${h.reasons.map((r) => html`<li>${healthReason(r, now)}</li>`)}</ul>` : ''}</div>`;
 
@@ -504,6 +504,6 @@ export function projectList(v: HomeViewInput, mode: ListMode): SafeHtml {
   ${forYou.value === '' ? '' : html`<h2 class="fy-h" id="foryou" hidden>${t('projects.forYou')}</h2>`}${forYou}
   ${plain ? html`<div class="pleft">${fs ?? ''}${comingUp}${emptyP}${areas}</div>` : html`${emptyP}${areas}`}
   ${pextra}
-  <p class="home-links">${empty || !coachingShown() ? '' : html`<a href="/map">${t('projects.areas.title')}</a>`}<a href="/graph">${t('projects.link.graph')}</a><a href="/discussions">${t('projects.link.discussions')}</a></p>
+  <p class="home-links">${empty || !coachingShown() ? '' : html`<a href="/map">${t('projects.areas.title')}</a>`}<a href="/board">${t('projects.link.board')}</a><a href="/graph">${t('projects.link.graph')}</a><a href="/discussions">${t('projects.link.discussions')}</a></p>
 </div>`;
 }

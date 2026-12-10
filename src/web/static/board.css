@@ -1,0 +1,33 @@
+/*
+ * The project board (/board). Linked after style.css at every width: style.css is locked to the phone snapshot
+ * (phoneStyle.test), so the board's own rules live here. Colours and sizes are tokens, never literals.
+ */
+.board-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.board-head h1 { margin: 0; }
+.board-lead { margin: var(--s2) 0 var(--s4); }
+
+/* The columns sit side by side and scroll sideways when they don't fit; each column grows with its cards. */
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(12rem, 1fr); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: var(--s3); scroll-snap-type: x proximity; }
+.bcol { min-width: 0; scroll-snap-align: start; padding: 10px; border-radius: var(--r-card); background: color-mix(in srgb, var(--line) 40%, transparent); }
+.bcol > h2 { display: flex; align-items: center; gap: 8px; margin: 2px 4px 10px; font-size: var(--t-sub); }
+.bcol > h2 .n { color: var(--muted); font-weight: 400; }
+.bcards { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bcard { min-height: 0; gap: 6px; padding: 12px 14px; }
+/* The name keeps its own line width: a chip wraps under it instead of squeezing it to a letter per line. */
+.bcard .ptile-head { flex-wrap: wrap; row-gap: 4px; }
+.bcard .pcard-name { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+.bsub { margin: 12px 4px 8px; font-size: var(--t-meta); color: var(--muted); font-weight: 600; }
+.bcol > h2 + .bsub { margin-top: 0; }
+.bdone { margin-top: var(--s4); }
+.bdone-h { display: inline; margin: 0; font-size: inherit; font-weight: 600; }
+.bdone .bcards { grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); margin-top: 8px; }
+.bcard .pcard-one, .bcard .pcard-line { margin-top: 0; -webkit-line-clamp: 2; line-clamp: 2; }
+.bcard-foot { color: var(--muted); font-size: var(--t-meta); overflow-wrap: anywhere; }
+.bempty, .bmore { margin: 4px; font-size: var(--t-sub); }
+
+/* On a phone: one column at a time, swiped sideways, the next one peeking in at the edge. */
+@media (max-width: 719px) {
+  /* An empty column goes to the end, so the first screen is one with something in it. */
+  .bcol:has(> .bempty) { order: 1; }
+  .board { grid-auto-columns: 86%; scroll-snap-type: x mandatory; margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); scroll-padding-inline: var(--gutter); }
+}

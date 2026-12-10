@@ -4,6 +4,12 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.5 (2026-12-10)
+
+Nothing to do when updating.
+
+- **A board of your projects.** Projects › Board (also in ⌘K) shows every project in a column by where it stands: needs you, in progress, quiet, and later (ideas and parked), with the finished ones folded below. It is built from each project's roadmap and status every time you open it, so it never goes out of date. A card shows the next step, how much waits on you, and a chip only for a problem (late, due soon, at risk, stuck). A project whose sub-project needs you moves to Needs you and says so. On a phone you swipe from column to column.
+
 ## 1.13.4 (2026-12-10)
 
 Nothing to do when updating.

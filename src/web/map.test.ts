@@ -88,7 +88,7 @@ test('the Projects page keys its dots and ends with a row of links', async (t) =
   const { f } = await start(t);
   const home = await (await f('/')).text();
   assert.match(home, /<p class="key dot-key"[^>]*><span><span class="pdot d-wait"[^>]*><\/span> waiting on you<\/span><span><span class="pdot d-on"[^>]*><\/span> being worked on<\/span><span><span class="pdot d-quiet"[^>]*><\/span> quiet<\/span><\/p>/);
-  assert.match(home, /<p class="home-links"><a href="\/map">Five areas<\/a><a href="\/graph">Graph<\/a><a href="\/discussions">Discussions<\/a><\/p>/);
+  assert.match(home, /<p class="home-links"><a href="\/map">Five areas<\/a><a href="\/board">Board<\/a><a href="\/graph">Graph<\/a><a href="\/discussions">Discussions<\/a><\/p>/);
 });
 
 test('the map lists an open sub-project right after its parent, and leaves out one under a Personal root', async (t) => {
