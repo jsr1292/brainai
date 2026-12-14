@@ -28,7 +28,10 @@ const observation = reply.extend({
     replaces: ids.optional(), disagreesWith: ids.optional(), mayConflictWith: ids.optional(),
   })),
 });
+const rerankCache = z.object({ hits: count, misses: count }).optional();
 const timing = z.object({
+  memoryAfter: z.object({ rss: count, heapUsed: count, heapTotal: count, external: count }).optional(),
+  rerankCache,
   samplesMs: z.array(number).nonempty(), medianMs: number.positive(), p95Ms: number.positive(),
   cpuMsPerRequest: number, throughputPerSec: number.positive(), failures: count,
   observations: z.array(z.union([
@@ -53,6 +56,7 @@ const reportSchema = z.object({
   timings: z.record(workload, timing),
   memory: z.object({ peakRssBytes: count.positive(), timedPeakRssBytes: count.positive() }),
   phases: z.record(workload, z.object({
+    rerankCache,
     embedMs: number, retrieveMs: number, rerankMs: number, pagesMs: number, respondMs: number,
     paddingEstimate: z.object({ batches: count, realTokens: count, paddedTokens: count, wastePct: number.max(100) }),
   })),

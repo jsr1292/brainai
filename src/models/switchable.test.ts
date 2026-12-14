@@ -282,3 +282,13 @@ test('an abort that comes once the vectors have switched is too late: the run fi
   assert.equal(b.embedder.profile(), GEMMA_PROFILE);
   assert.equal(pending(b.db), 0);
 });
+
+test('reranker cache statistics follow the active model and disappear when disabled', () => {
+  const r = new SwitchableReranker();
+  assert.equal(r.cacheStats(), undefined);
+  const batchCache = { stats: () => ({ hits: 7, misses: 9 }), reset() {} };
+  r.use({ batchCache, async score() { return []; } });
+  assert.deepEqual(r.cacheStats(), { hits: 7, misses: 9 });
+  r.use(null);
+  assert.equal(r.cacheStats(), undefined);
+});

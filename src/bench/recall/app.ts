@@ -72,6 +72,7 @@ export interface BenchApp extends BenchPass {
   modelLoadMs: number;
   buildMs: number;
   cache: Readonly<CacheStats>;
+  batchCache?: Reranker['batchCache'];
   cleanCopy(opts?: { trace?: boolean }): Promise<BenchPass>;
 }
 
@@ -696,7 +697,7 @@ export async function openBenchApp(opts: AppOptions = {}): Promise<BenchApp> {
     let pairLength: Promise<PairLength> | undefined;
     return {
       ...pass, spec, models: model.models, threads: model.threads, modelLoadMs: model.modelLoadMs, buildMs,
-      cache: cacheStats, close,
+      cache: cacheStats, batchCache: model.reranker.batchCache, close,
       async cleanCopy(options = {}) {
         if (closed) throw new Error('Benchmark database is closed');
         const length = options.trace ? await (pairLength ??= model.loadPairLength()) : undefined;

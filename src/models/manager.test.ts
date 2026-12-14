@@ -61,7 +61,7 @@ function fakeGemma(o: { held?: boolean } = {}) {
   return e;
 }
 
-function harness(o: { gemma?: Embedder; rerank?: boolean; gate?: Promise<void>; fail?: string; failOnly?: ModelId; fetch?: typeof fetch; rerankScore?: number } = {}) {
+function harness(o: { gemma?: Embedder; rerank?: boolean; gate?: Promise<void>; fail?: string; failOnly?: ModelId; fetch?: typeof fetch; rerankScore?: number; scored?: string[] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'mgr-data-'));
   const modelsDir = mkdtempSync(join(tmpdir(), 'mgr-models-'));
   const db: DB = openDb(':memory:');
@@ -94,7 +94,7 @@ function harness(o: { gemma?: Embedder; rerank?: boolean; gate?: Promise<void>; 
       },
       reranker: async (_dir: string, _m: CatalogueModel, lo?: { verified?: boolean }) => {
         loads.push('mminilm'); verified.push(lo?.verified);
-        return { score: async (_q: string, texts: string[]) => texts.map((_t, i) => o.rerankScore ?? -i) };
+        return { score: async (_q: string, texts: string[]) => { o.scored?.push(...texts); return texts.map((_t, i) => o.rerankScore ?? -i); } };
       },
     },
     onSwitched: () => { caughtUp++; },
@@ -474,6 +474,18 @@ test('after the models load, a test search runs on both and the time it took is 
   assert.equal(s.searchReady, true);
   assert.equal(Number.isInteger(s.checked?.ms), true);
   assert.ok(s.checked!.ms >= 0);
+});
+
+test('each test search gives the reranker a text it has not scored before, so a score cache cannot answer it', async () => {
+  const scored: string[] = [];
+  const h = harness({ scored });
+  writeChoice(h.dataDir, { search: 'e5', rerank: 'mminilm' });
+  install(h.modelsDir, 'e5');
+  install(h.modelsDir, 'mminilm');
+  await h.manager.start();
+  await h.manager.retry();
+  assert.equal(scored.length, 2, scored.join(' | '));
+  assert.notEqual(scored[0], scored[1]);
 });
 
 test('a search model whose test search gives only zeros is a problem, not ready', async () => {

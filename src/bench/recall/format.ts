@@ -19,6 +19,9 @@ export function formatRun(report: RecallBenchmarkReport): string {
       const p = report.phases[name];
       return [
         `${name}  median ${ms(t.medianMs)} ms, p95 ${ms(t.p95Ms)} ms, CPU ${ms(t.cpuMsPerRequest)} ms/request, ${ms(t.throughputPerSec)} requests/s, ${t.failures} request failures, ${t.observations.filter((o) => 'forbiddenLeak' in o).length} forbidden leaks`,
+        ...[t, p].flatMap((pass, index) => pass.rerankCache
+          ? [`  ${index ? 'traced' : 'timed'} reranker batches: ${pass.rerankCache.hits} hits, ${pass.rerankCache.misses} misses`]
+          : []),
         `  phases (ms) embed ${ms(p.embedMs)}, retrieve ${ms(p.retrieveMs)}, rerank ${ms(p.rerankMs)}, pages ${ms(p.pagesMs)}, respond ${ms(p.respondMs)}. Estimated padding waste ${p.paddingEstimate.wastePct.toFixed(1)}% (${p.paddingEstimate.realTokens}/${p.paddingEstimate.paddedTokens} tokens, ${p.paddingEstimate.batches} batches)`,
       ];
     }),

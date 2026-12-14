@@ -4,6 +4,14 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.7 (2026-12-14)
+
+Nothing to do when updating.
+
+- **Faster repeated questions.** The local reranker reuses scores when the question and the ordered batch of candidate texts match exactly. BrainAI still checks access and searches current memories on every request. The cache keeps only hashes and scores in memory and clears when the model restarts.
+- **For server owners.** The server logs aggregate cache hits and misses at most once an hour when the totals change. These counts cover batches of candidates and contain no questions or memory text.
+- **For contributors.** The recall benchmark now starts each timed workload and its trace with an empty score cache and reports batch counts and memory use.
+
 ## 1.13.6 (2026-12-14)
 
 Nothing to do when updating.

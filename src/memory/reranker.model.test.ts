@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLocalReranker, WEAK_SCORE, type Reranker } from './reranker.js';
+import { createLocalReranker, RERANK_CACHE_BATCHES, scoreCache, WEAK_SCORE, type Reranker, type ScoreCache } from './reranker.js';
 
 const enabled = process.env.RUN_MODEL_TESTS === '1';
 let shared: Promise<Reranker> | undefined;
@@ -35,4 +35,28 @@ test('a gibberish question scores below WEAK_SCORE against every fact, a real on
     assert.ok(best < WEAK_SCORE, `${q}: best ${best}`);
   }
   assert.ok(Math.max(...await r.score('which phone does the owner have?', FACTS)) >= WEAK_SCORE);
+});
+
+test('scores served from the reranker\'s cache are exactly equal to scores a fresh reranker computes again', { skip: !enabled }, async () => {
+  const modelDir = process.env.MODEL_DIR ?? './models';
+  const real = scoreCache(RERANK_CACHE_BATCHES);
+  const log: string[] = [];
+  const spy: ScoreCache = {
+    ...real,
+    get(key) { const hit = real.get(key); log.push(hit ? 'hit' : 'miss'); return hit; },
+    set(key, scores) { log.push('set'); real.set(key, scores); },
+  };
+  const cached = await createLocalReranker({ modelDir, allowRemote: true, cache: spy });
+  const fresh = await createLocalReranker({ modelDir, allowRemote: true });
+  const q = 'which phone does the owner have?';
+  const texts = [...FACTS, 'The router restarts every Sunday.', 'Lives in Berlin.', 'The NAS is mounted at /mnt/nas.', 'A seventh fact about the garden.'];
+  const computed = await cached.score(q, texts);
+  assert.deepEqual(log, ['miss', 'set', 'miss', 'set'], 'two batches (5 and 2), both computed');
+  log.length = 0;
+  const served = await cached.score(q, texts);
+  assert.deepEqual(log, ['hit', 'hit'], 'the second call was answered by one hit per batch, with no new set');
+  const again = await fresh.score(q, texts);
+  assert.equal(served.length, texts.length);
+  assert.deepEqual(served, computed);
+  assert.deepEqual(served, again, 'bit-identical to a fresh instance');
 });

@@ -97,6 +97,8 @@ export class ModelManager {
   #checked: { ms: number } | undefined;
   /** The search model is in use but its test search failed (not a model that could not be set up). */
   #checkFailed = false;
+  /** Test searches so far: each gives the reranker a new text, so a score cache never answers the check. */
+  #checks = 0;
   /** The work for the latest choice: a newer one stops it and waits for it before starting its own. */
   #job: { choice: ModelChoice; ctrl: AbortController; outcome: Promise<void> } | null = null;
   /** The local reranker in use (by id), so a choice that keeps it does not load it again. */
@@ -280,7 +282,7 @@ export class ModelManager {
     }
     if (this.#rerankerId !== null && c.rerank !== 'online' && this.o.reranker.ready()) {
       try {
-        const scores = await this.o.reranker.score(query, ['Bread: flour, water, salt and yeast.']);
+        const scores = await this.o.reranker.score(query, [`Bread: flour, water, salt and yeast. (check ${++this.#checks})`]);
         if (scores.length !== 1 || !Number.isFinite(scores[0])) throw new Error('the reranker gave a result that is not a number');
       } catch (e) {
         this.#rerankFailed = true;

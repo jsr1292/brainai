@@ -145,6 +145,7 @@ async function measure(app: BenchApp, workload: Workload, work: TimingRequest[],
     const { user, system } = process.cpuUsage(startCpu);
     cpuMs = (user + system) / 1000;
   });
+  const { rss: resident, heapUsed, heapTotal, external } = process.memoryUsage();
   const observations = replies.map<TimedObservation>((reply, i) => {
     const { id } = work[i];
     try {
@@ -157,6 +158,7 @@ async function measure(app: BenchApp, workload: Workload, work: TimingRequest[],
     }
   });
   return {
+    memoryAfter: { rss: resident, heapUsed, heapTotal, external },
     samplesMs, observations, medianMs: median(samplesMs), p95Ms: p95(samplesMs), failures,
     throughputPerSec: work.length * 1000 / wallMs, cpuMsPerRequest: cpuMs / work.length,
   };
@@ -373,14 +375,22 @@ export async function runBenchmark(opts: RunOptions = {}) {
       return elapsed;
     });
     const timings = {} as RecallBenchmarkReport['timings'];
-    for (const name of workloadNames) timings[name] = await measure(app, name, workloads[name], sampleTimedRss, clock, opts.onError);
+    // Match each trace's initial cache state. Keep intra-workload reuse, including repeats.
+    for (const name of workloadNames) {
+      app.batchCache?.reset();
+      timings[name] = await measure(app, name, workloads[name], sampleTimedRss, clock, opts.onError);
+      if (app.batchCache) timings[name].rerankCache = app.batchCache.stats();
+    }
+    app.batchCache?.reset();
     const checks = await correctness(app, cases, hash(app.recallMarks()), opts.onError);
     const phases = {} as RecallBenchmarkReport['phases'];
     const tracingChangedReplies: string[] = [];
     const tracingFailedRequests: string[] = [];
     for (const name of workloadNames) {
+      app.batchCache?.reset();
       const traced = await traceWorkload(app, name, workloads[name], timings[name], opts.onError);
       phases[name] = traced.phases;
+      if (app.batchCache) phases[name].rerankCache = app.batchCache.stats();
       tracingChangedReplies.push(...traced.changed);
       tracingFailedRequests.push(...traced.failed);
     }

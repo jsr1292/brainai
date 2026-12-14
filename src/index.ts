@@ -151,7 +151,15 @@ const owner = new OwnerAuth(db, now);
 const sessions = new SessionStore(db, now);
 const limiter = new LoginLimiter();
 
+// Hourly, cumulative per local model instance. No queries, keys, or caller identifiers.
+let lastRerankStats = '';
 const cleanup = () => {
+  const stats = reranker.cacheStats();
+  const totals = stats ? `${stats.hits} hits, ${stats.misses} misses` : '';
+  if (stats && stats.hits + stats.misses > 0 && totals !== lastRerankStats) {
+    console.log(`Local reranker batches (cumulative): ${totals}`);
+  }
+  lastRerankStats = totals;
   try {
     purgeExpired(db, now());
   } catch (e) {

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { oneAtATime, scoreCache } from '../../memory/reranker.js';
 import { makeCases } from './cases.js';
 import { compare, readReport } from './compare.js';
 import { formatRun } from './format.js';
@@ -37,6 +38,8 @@ test('a quick fake run stores redacted observations and deterministic correctnes
   assert.ok(first.report.correctness.cases.some((c) => c.id === 'freshness-write-cycle:4'));
   for (const name of workloadNames) {
     const timing = first.report.timings[name];
+    assert.ok(timing.memoryAfter && timing.memoryAfter.rss > 0 && timing.memoryAfter.heapUsed > 0);
+    assert.ok(timing.memoryAfter.heapTotal >= timing.memoryAfter.heapUsed);
     assert.equal(timing.samplesMs.length, 30);
     assert.equal(timing.observations.length, 30);
     assert.equal(timing.failures, 0);
@@ -153,4 +156,23 @@ test('traced concurrency overlaps and repeated writes and non-winning scores are
   assert.deepEqual(result.failures.map((f) => f.code), ['side-effect-changed']);
   assert.ok(result.warnings.some((w) => w.code === 'score-drift' && w.difference! > 0));
   assert.equal(peak, 4);
+});
+
+test('each timed workload and trace starts cold and counts only its own reranker batches', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'recall-cache-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cache = scoreCache(2048);
+  const { report } = await runBenchmark({
+    app: testRevision, models: 'fake', quick: true, facts: 80, resultsDir: dir,
+    wrapRerankerForTest: (inner) => oneAtATime(inner, 5, cache),
+  });
+  const parsed = readReport(JSON.parse(JSON.stringify(report)));
+  for (const name of workloadNames) {
+    const timed = parsed.timings[name].rerankCache;
+    assert.ok(timed && timed.misses > 0, name);
+    assert.deepEqual(parsed.phases[name].rerankCache, timed, name);
+  }
+  assert.equal(parsed.timings.unique.rerankCache?.hits, 0);
+  assert.ok(parsed.timings.repeat.rerankCache!.hits > 0);
+  assert.match(formatRun(parsed), /reranker batches.*hits.*misses/);
 });

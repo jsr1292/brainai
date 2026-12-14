@@ -11,6 +11,8 @@ import { busy, busyTick } from '../busyMarker.js';
 import { modelSessionOptions } from './onnxOptions.js';
 
 export interface Reranker {
+  /** Per-model counters. Reset only between completed benchmark passes. */
+  readonly batchCache?: Pick<ScoreCache, 'stats' | 'reset'>;
   /** One score per text, higher = answers the query better. */
   score(query: string, texts: string[]): Promise<number[]>;
   /**
@@ -115,8 +117,11 @@ export function rerankerSessionOptions(cores?: number): ReturnType<typeof modelS
   return { ...modelSessionOptions(cores), enableCpuMemArena: false };
 }
 
-/** `verified`: the caller has just checked the pinned files (the app's model manager), so they are not hashed again. */
-export async function createLocalReranker(opts: { modelDir: string; allowRemote: boolean; verified?: boolean }): Promise<Reranker> {
+/**
+ * `verified`: the caller has just checked the pinned files (the app's model manager), so they are not hashed again.
+ * `cache` replaces the batch score cache (tests); it must belong to this reranker alone.
+ */
+export async function createLocalReranker(opts: { modelDir: string; allowRemote: boolean; verified?: boolean; cache?: ScoreCache }): Promise<Reranker> {
   // Offline (the server), only the pinned bytes load, and a missing model says so plainly.
   if (!opts.allowRemote && !opts.verified) checkRerankerFiles(opts.modelDir);
   env.cacheDir = opts.modelDir;
@@ -131,24 +136,108 @@ export async function createLocalReranker(opts: { modelDir: string; allowRemote:
       const { logits } = await model(inputs);
       return Array.from(logits.data as Float32Array);
     },
-  }, RERANK_BATCH);
+  }, RERANK_BATCH, opts.cache ?? scoreCache(RERANK_CACHE_BATCHES));
+}
+
+/**
+ * How many batches of scores the local reranker remembers (least recently used go first). A batch is at most
+ * RERANK_BATCH scores plus a 64-character hex key, and a full cache measured about 0.5 MiB of heap. It keeps no
+ * question or fact text. The model-identity parts of the key are the pinned constants, so a cache belongs to one
+ * reranker instance and is never shared between models. A hit is faster than a miss, so a caller can tell that the
+ * same question recently met the same batch; that is accepted for a single-owner server, and the key would need the
+ * caller's access scope if that ever changes.
+ */
+export const RERANK_CACHE_BATCHES = 2048;
+
+/** Scores of whole batches by key (see batchKey). A get counts as a use. */
+export interface ScoreCache {
+  stats(): { hits: number; misses: number };
+  reset(): void;
+  get(key: string): number[] | undefined;
+  set(key: string, scores: number[]): void;
+}
+
+/** A score cache holding at most `maxBatches` batches; a get or a set makes that batch the most recently used. */
+export function scoreCache(maxBatches: number): ScoreCache {
+  if (!Number.isSafeInteger(maxBatches) || maxBatches < 0) throw new RangeError('Expected a non-negative integer cache capacity');
+  let hits = 0;
+  let misses = 0;
+  const batches = new Map<string, number[]>();
+  return {
+    stats: () => ({ hits, misses }),
+    reset() {
+      batches.clear();
+      hits = misses = 0;
+    },
+    get(key) {
+      const hit = batches.get(key);
+      if (!hit) { misses++; return undefined; }
+      hits++;
+      batches.delete(key);
+      batches.set(key, hit);
+      return hit.slice();
+    },
+    set(key, scores) {
+      batches.delete(key);
+      batches.set(key, scores.slice());
+      if (batches.size > maxBatches) batches.delete(batches.keys().next().value as string);
+    },
+  };
+}
+
+/**
+ * The key of one batch: a SHA-256 over the model (its id, its pinned file hash and the token cap), the question and
+ * the batch's texts in order, each part preceded by its length in bytes so no two batches share a key by where a part ends.
+ * A text's score depends on the texts it shares a batch with (padding), so the key is the whole batch, never a text.
+ */
+export function batchKey(query: string, texts: string[]): string {
+  const hash = createHash('sha256');
+  // Hash synchronously from strings so a miss needs no per-text Buffer copies.
+  const length = Buffer.alloc(8);
+  const size = (n: number) => {
+    length.writeBigUInt64BE(BigInt(n));
+    hash.update(length);
+  };
+  const part = (value: string): void => {
+    // UTF-8 would turn every lone surrogate into U+FFFD. String length counts UTF-16 code units.
+    size(value.length * 2);
+    hash.update(value, 'utf16le');
+  };
+  part(RERANK_MODEL);
+  part(RERANK_FILES[`onnx/${RERANK_FILE}.onnx`]!);
+  part(String(RERANK_MAX_TOKENS));
+  part(query);
+  size(texts.length);
+  for (const text of texts) part(text);
+  return hash.digest('hex');
 }
 
 /**
  * The reranker run one batch of at most `size` texts at a time, across every caller: recalls that arrive together
  * wait their turn instead of each holding a batch's memory at once. A failed batch fails only its own call.
+ * With a `cache`, a batch seen before is answered from it without waiting in the queue; only a batch with exactly one
+ * finite score per text is stored. Two identical batches that miss together both run.
  */
-export function oneAtATime(inner: Reranker, size: number): Reranker {
+export function oneAtATime(inner: Reranker, size: number, cache?: ScoreCache): Reranker {
   let queue: Promise<unknown> = Promise.resolve();
   const run = <T>(job: () => Promise<T>): Promise<T> => {
     const next = queue.then(job, job);
     queue = next.catch(() => undefined);
     return next;
   };
+  const batch = async (query: string, texts: string[]): Promise<number[]> => {
+    const key = cache ? batchKey(query, texts) : '';
+    const hit = cache?.get(key);
+    if (hit) return hit;
+    const scores = await run(() => inner.score(query, texts));
+    if (cache && Array.isArray(scores) && scores.length === texts.length && scores.every((n) => typeof n === 'number' && Number.isFinite(n))) cache.set(key, scores);
+    return scores;
+  };
   return {
+    batchCache: cache,
     async score(query, texts) {
       const out: number[] = [];
-      for (let i = 0; i < texts.length; i += size) out.push(...await run(() => inner.score(query, texts.slice(i, i + size))));
+      for (let i = 0; i < texts.length; i += size) out.push(...await batch(query, texts.slice(i, i + size)));
       return out;
     },
   };

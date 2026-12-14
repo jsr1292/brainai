@@ -80,6 +80,10 @@ export class SwitchableReranker implements Reranker {
     return this.#reranker !== null;
   }
 
+  cacheStats() {
+    return this.#reranker?.batchCache?.stats();
+  }
+
   /** With none in use, every text scores the same, which keeps the order it was given. */
   async score(query: string, texts: string[]): Promise<number[]> {
     const r = this.#reranker;

@@ -71,7 +71,12 @@ export type TimedObservation = { id: string } & (
   | { error: 'request-failed' | 'unknown-id' }
 );
 
+export interface BatchStats { hits: number; misses: number }
+
 export interface Timing {
+  /** Snapshot after timed requests, before the next workload. Separate from peak RSS. */
+  memoryAfter?: { rss: number; heapUsed: number; heapTotal: number; external: number };
+  rerankCache?: BatchStats;
   observations: TimedObservation[];
   samplesMs: number[];
   medianMs: number;
@@ -100,7 +105,7 @@ export interface RecallBenchmarkReport {
   timings: Record<Workload, Timing>;
   build: { elapsedMs: number; cacheHits: number; cacheMisses: number; cacheVerified: number };
   memory: { peakRssBytes: number; timedPeakRssBytes: number };
-  phases: Record<Workload, Phases>;
+  phases: Record<Workload, Phases & { rerankCache?: BatchStats }>;
   correctness: {
     caseIdsHash: string;
     cases: {

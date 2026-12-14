@@ -444,6 +444,17 @@ a la vez la misma pregunta sobre contenido restringido. Se comprueba que ninguna
 cliente limitado lo exponga. El informe incluye la mediana y el p95 de latencia, el tiempo de CPU por petición,
 el pico de RSS durante las peticiones cronometradas y el rendimiento con concurrencia.
 
+En las revisiones que permiten vaciar la caché del reordenador, cada carga cronometrada y su traza empiezan
+con esa caché vacía. Las repeticiones dentro de la misma pasada sí la aprovechan. En el informe, `rerankCache`
+cuenta aciertos y fallos por lote en `timings` y `phases` por separado. Su ausencia indica que no hay contadores.
+La carga `repeat` repite 180 de 200 preguntas, pero la traza solo repite 30 de 50. El campo `memoryAfter`
+recoge, en bytes, el RSS y la memoria del proceso de Node al final de cada carga, fuera del cronometraje.
+El pico de RSS se sigue midiendo durante las peticiones.
+
+El servidor registra como máximo una vez por hora los totales acumulados por instancia del reordenador local
+cuando cambian. Busca `Local reranker batches (cumulative)` en el registro. Son lotes, no preguntas completas.
+El registro no contiene textos ni claves de la caché.
+
 La prueba configura sus propios servicios, por lo que las cifras de arranque corresponden al proceso de prueba y
 a la carga de los modelos. Una pasada con instrumentación usa las primeras 50 peticiones de cada carga
 (o las 30 en modo rápido) y calcula las medianas de incrustación, búsqueda de datos, reordenación, búsqueda de
@@ -626,3 +637,65 @@ ejecuciones del mini PC estuvo entre 1.350 y 1.479 MiB. La última ejecución ba
 muestras de Linux mostraron que el aumento se concentró en memoria anónima, sobre todo en bloques de
 256 KiB, mientras la memoria asociada a archivos se mantuvo estable. La prueba se ejecutó fuera del
 contenedor del servidor. Estas mediciones no determinan la memoria que necesita el servidor.
+
+### Caché de puntuaciones del reordenador (14 de diciembre de 2026)
+
+El reordenador local guarda las puntuaciones de los lotes que ya ha leído. La clave es la pregunta y el lote exacto
+y en su orden, porque la puntuación de un dato depende de los datos que comparten su lote. La caché guarda como
+máximo 2.048 lotes en memoria, solo como resúmenes criptográficos y números. Ejecutamos
+`pair --base-ref a73aa2c1 --rounds 4 --target repeat` desde `1c855d70` en cada equipo: la versión 1.13.6 contra el
+mismo código con la caché. Ambas comparaciones devolvieron `accept`. Las 16 ejecuciones pasaron las 48 comprobaciones
+de corrección, y las respuestas emparejadas, las puntuaciones sin procesar y las escrituras de recuperación
+coincidieron en todas las peticiones cronometradas.
+
+| Equipo | Carga | Mediana antes (ms) | Mediana después (ms) | Veredicto |
+|---|---|---:|---:|---|
+| Mac M4 Max | repeat | 216,4 | 32,6 | más rápida (84,9%) |
+| | unique | 222,2 | 225,4 | igual |
+| | mixed-length | 290,8 | 287,1 | no concluyente |
+| | concurrent | 785,8 | 793,0 | no concluyente |
+| Mini PC | repeat | 239,4 | 47,4 | más rápida (80,1%) |
+| | unique | 249,4 | 250,7 | igual |
+| | mixed-length | 315,5 | 307,6 | no concluyente |
+| | concurrent | 912,1 | 920,9 | igual |
+
+Este es el mejor caso. `repeat` hace 20 preguntas diez veces cada una, así que nueve de cada diez peticiones son
+repeticiones. La primera vez que se hace una pregunta cuesta lo mismo que antes, y una pregunta reformulada, un
+candidato cambiado o un reinicio no aprovechan la caché. La CPU por petición de `repeat` bajó de 1.099 a 202 ms en
+el Mac y de 1.561 a 303 ms en el mini PC.
+
+El pico de RSS medido fue entre un 6% y un 14% más alto con la caché en las cuatro rondas del Mac, y un 4% y un 9%
+más alto en las dos rondas del mini PC cuya ejecución base se mantuvo en el rango habitual. El aumento mediano queda
+por debajo del 10% que cuenta como regresión. Una caché llena midió unos 0,5 MiB, así que no explica la diferencia,
+y no se conoce la causa.
+
+En estas mediciones históricas, las fases del candidato no describen una primera pregunta. La pasada con trazas
+repitió peticiones que la pasada cronometrada ya ha puntuado, así que las trazas de `repeat` y `concurrent` mostraron
+la reordenación en unos 0,1 ms. Usa las medianas cronometradas. Un commit posterior, `9687e397`, cambió cómo se
+calcula la clave y nada más en la recuperación; una ejecución emparejada rápida confirmó que las respuestas seguían
+coincidiendo.
+
+### Nueva prueba de la caché con trazas independientes (14 de diciembre de 2026)
+
+Comparamos la versión 1.13.6 (`a73aa2c1`) con `cc48885a` en cuatro pares alternos por configuración, con
+4.000 datos sintéticos y `--target repeat`. Las 24 ejecuciones pasaron las 48 comprobaciones. Coincidieron
+los 9.600 pares de respuestas cronometradas, las 263.028 puntuaciones sin procesar y las escrituras de
+recuperación. La tabla muestra la mediana de latencia de las repeticiones y el mayor pico de RSS del proceso
+durante la medición. Los porcentajes usan la mediana de las cuatro razones de latencia por pareja.
+
+| Configuración | Repetición en ms, base → caché | Reducción | Pico en MiB, base → caché | Veredicto global |
+|---|---:|---:|---:|---|
+| Mac M4 Max | 220,5 → 33,2 | 85,0% | 1.299 → 1.362 | aceptado |
+| Mini PC sin límite | 241,4 → 45,7 | 81,1% | 1.429 → 2.350 | no concluyente |
+| Mini PC con límite de 1.536 MiB | 248,1 → 45,4 | 81,5% | 1.439 → 1.375 | aceptado |
+
+En cada ejecución con caché hubo 1.080 aciertos y 120 fallos en las repeticiones cronometradas, y 184 aciertos
+y 120 fallos en la traza más corta. Las demás cargas no registraron aciertos en ninguna de las dos pasadas.
+Estas repeticiones exactas con datos sintéticos no predicen la tasa de aciertos en un servidor en uso.
+
+En tres ejecuciones sin límite del mini PC, el candidato superó los 2.290 MiB. En esas ejecuciones, el mayor
+tamaño del montón de V8 al terminar una carga fue de 983 a 1.087 MiB. La causa sigue sin conocerse. En la
+prueba adicional se ejecutaron el controlador y sus procesos hijos juntos con Node 22.23.5 y
+`systemd-run --user --scope -p MemoryMax=1536M -p MemorySwapMax=0`. El límite de memoria del montón que
+indicaba V8 bajó de 4.144 a 792 MiB. Los cuatro pares con límite terminaron sin avisos. La prueba se hizo
+de forma aislada y sin datos reales. La opción `--rss-limit-mb 1536` por sí sola solo avisa.

@@ -437,6 +437,17 @@ questions. The concurrent workload has four clients, one with limited project ac
 ask the same visibility question concurrently, and every timed limited reply is checked for restricted content.
 The report includes median and p95 latency, CPU time per request, timed peak RSS and concurrent throughput.
 
+On revisions that support clearing the reranker cache, each timed workload and its trace start with an
+empty score cache. Repeats within a pass can still hit. The report records batch hits and misses under
+`rerankCache` separately in `timings` and `phases`. An absent field means counters were unavailable.
+The full `repeat` workload repeats 180 of 200 requests, while its trace repeats only 30 of 50. The
+`memoryAfter` snapshot records RSS, V8 heap usage and capacity, and external memory in bytes after each
+workload, outside the timer. The benchmark still samples peak RSS during requests.
+
+The server logs cumulative batch counts per local model instance at most hourly when the totals change.
+Look for `Local reranker batches (cumulative)` in the logs. One request may span several batches.
+The log contains no questions, fact text or cache keys.
+
 The harness builds its own service wiring, so its startup figures cover the benchmark process and model loading.
 A separate traced pass uses the first 50 requests per workload (or all 30 in quick mode) to report medians for
 embedding, retrieval, reranking, page search and reply preparation. The concurrent trace runs the same four
@@ -604,3 +615,58 @@ Timed peak RSS ranged from 1,199 to 1,319 MiB on the Mac. Seven mini PC runs pea
 1,479 MiB. The last base run peaked at 2,302 MiB. Linux memory samples showed the increase in anonymous
 memory, mostly in 256 KiB blocks, while file-backed memory stayed stable. The benchmark ran outside the
 server container. These measurements do not establish the server's memory requirements.
+
+### Reranker score cache (14 December 2026)
+
+The local reranker keeps the scores of batches it has already read. The key is the question and the exact ordered
+batch, because a fact's score depends on the facts that share its batch. The cache holds at most 2,048 batches in
+memory, as digests and numbers only. We ran `pair --base-ref a73aa2c1 --rounds 4 --target repeat` from `1c855d70`
+on each machine: version 1.13.6 against the same code with the cache. Both comparisons returned `accept`. All 16 runs
+passed all 48 correctness checks, and the paired replies, raw scores and recall writes matched on every timed request.
+
+| Machine | Workload | Median before (ms) | Median after (ms) | Verdict |
+|---|---|---:|---:|---|
+| M4 Max Mac | repeat | 216.4 | 32.6 | faster (84.9%) |
+| | unique | 222.2 | 225.4 | same |
+| | mixed-length | 290.8 | 287.1 | inconclusive |
+| | concurrent | 785.8 | 793.0 | inconclusive |
+| Mini PC | repeat | 239.4 | 47.4 | faster (80.1%) |
+| | unique | 249.4 | 250.7 | same |
+| | mixed-length | 315.5 | 307.6 | inconclusive |
+| | concurrent | 912.1 | 920.9 | same |
+
+This is the best case. `repeat` asks 20 questions ten times each, so nine requests in ten are repeats. A first asking
+costs the same as before, and a reworded question, a changed candidate or a restart is a miss. CPU per `repeat`
+request fell from 1,099 to 202 ms on the Mac and from 1,561 to 303 ms on the mini PC.
+
+Timed peak RSS was 6% to 14% higher with the cache in all four Mac rounds, and 4% and 9% higher in the two mini PC
+rounds whose base run stayed in the usual range. The median increase is below the 10% that counts as a regression. A
+full cache measured about 0.5 MiB, so it does not explain the difference, and the cause is not known.
+
+In these historical runs the candidate's traced phases do not describe a first asking. The trace replayed requests
+that the timed pass has already scored, so the `repeat` and `concurrent` traces showed reranking at about 0.1 ms. Use
+the timed medians. A later commit, `9687e397`, changed how the key is hashed and nothing else in recall; a quick
+paired run confirmed that replies still matched.
+
+### Cache retest with independent traces (14 December 2026)
+
+We compared 1.13.6 (`a73aa2c1`) with `cc48885a` using four alternating pairs per setting, 4,000 synthetic
+facts and `--target repeat`. All 24 runs passed 48/48 checks. All 9,600 paired timed replies, 263,028
+raw scores and recall writes matched. The table shows median latency for the repeat workload and the
+highest timed process RSS across rounds. Percentages use the median of the four paired latency ratios.
+
+| Setting | Repeat ms, base → cache | Reduction | Peak MiB, base → cache | Overall verdict |
+|---|---:|---:|---:|---|
+| Mac M4 Max | 220.5 → 33.2 | 85.0% | 1,299 → 1,362 | accept |
+| Mini PC, unrestricted | 241.4 → 45.7 | 81.1% | 1,429 → 2,350 | inconclusive |
+| Mini PC, 1,536 MiB limit | 248.1 → 45.4 | 81.5% | 1,439 → 1,375 | accept |
+
+Every cached run had 1,080 hits and 120 misses on timed repeats, and 184 hits and 120 misses on their
+shorter trace. The other workloads had zero hits in both passes. These data describe exact repeats on
+a synthetic workload. They do not predict the hit rate on a live server.
+
+In three unrestricted mini PC runs the candidate peaked above 2,290 MiB. In those runs the largest
+V8 heap snapshot after a workload was 983–1,087 MiB. The trigger remains unknown. The additional test
+ran the controller and its children together under `systemd-run --user --scope -p MemoryMax=1536M -p MemorySwapMax=0`
+with Node 22.23.5. The reported V8 heap limit fell from 4,144 to 792 MiB. All four limited pairs finished
+without warnings. This isolated test used no live data. The `--rss-limit-mb 1536` flag alone only warns.
