@@ -396,3 +396,17 @@ test('a grant filter covers the project and its sub-projects, never look-alike n
   assert.deepEqual(seen(['conciliaciones/grupo-x']), ['conciliaciones/grupo-x']);
   assert.deepEqual(seen([]), []);
 });
+
+test('countCurrent equals the length of list for each kind, with replaced and deleted facts in the store', () => {
+  const { store } = setup();
+  let n = 0;
+  const kinds = ['profile', 'decision', 'summary', 'roadmap'] as const;
+  for (const kind of kinds) {
+    const live = store.insert({ kind, content: `${kind} live`, project: kind === 'profile' ? null : `demo-${n}`, tags: [], embedding: vec(n++), by: 'owner' });
+    const replaced = store.insert({ kind, content: `${kind} replaced`, project: kind === 'profile' ? null : `demo-${n}`, tags: [], embedding: vec(n++), by: 'owner' });
+    const deleted = store.insert({ kind, content: `${kind} deleted`, project: kind === 'profile' ? null : `demo-${n}`, tags: [], embedding: vec(n++), by: 'owner' });
+    store.supersessions.add(replaced.id, live.id, 'owner');
+    store.softDelete(deleted.id, 'owner');
+  }
+  for (const kind of kinds) assert.equal(store.countCurrent({ kind }), store.list({ kind }).length, kind);
+});

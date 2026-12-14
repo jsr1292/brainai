@@ -13,13 +13,23 @@ import { modelSessionOptions } from './onnxOptions.js';
 export interface Reranker {
   /** Per-model counters. Reset only between completed benchmark passes. */
   readonly batchCache?: Pick<ScoreCache, 'stats' | 'reset'>;
-  /** One score per text, higher = answers the query better. */
-  score(query: string, texts: string[]): Promise<number[]>;
+  /**
+   * One score per text, higher = answers the query better. Some implementations watch a `signal`: the local
+   * single-file queue (`oneAtATime`) stops before its next batch and rejects with the signal's reason (a batch already
+   * inside the model finishes), and the online reranker and `withFallback` reject on an aborted one. Others ignore it
+   * and resolve normally, so a caller that passes a signal must check it again after the call.
+   */
+  score(query: string, texts: string[], opts?: ScoreOptions): Promise<number[]>;
   /**
    * All of one recall's phrasings from ONE source: `online` says the scores are an online service's (its own scale, so
    * recall uses no rank prior and no weak-match note). Without it, recall scores each phrasing with `score`.
    */
-  scoreMany?(queries: string[], texts: string[]): Promise<{ scores: number[][]; online: boolean }>;
+  scoreMany?(queries: string[], texts: string[], opts?: ScoreOptions): Promise<{ scores: number[][]; online: boolean }>;
+}
+
+/** Optional per-call settings of a reranker call. */
+export interface ScoreOptions {
+  signal?: AbortSignal;
 }
 
 /** cross-encoder/mmarco-mMiniLMv2-L12-H384-v1 (Apache-2.0), int8. */
@@ -225,19 +235,25 @@ export function oneAtATime(inner: Reranker, size: number, cache?: ScoreCache): R
     queue = next.catch(() => undefined);
     return next;
   };
-  const batch = async (query: string, texts: string[]): Promise<number[]> => {
+  const batch = async (query: string, texts: string[], signal?: AbortSignal): Promise<number[]> => {
+    signal?.throwIfAborted();
     const key = cache ? batchKey(query, texts) : '';
     const hit = cache?.get(key);
     if (hit) return hit;
-    const scores = await run(() => inner.score(query, texts));
+    const scores = await run(() => {
+      signal?.throwIfAborted(); // abandoned while it waited in the queue: the model never sees it
+      return inner.score(query, texts);
+    });
+    // A batch that was already running when the signal aborted is still worth keeping: the next call may ask for it.
     if (cache && Array.isArray(scores) && scores.length === texts.length && scores.every((n) => typeof n === 'number' && Number.isFinite(n))) cache.set(key, scores);
+    signal?.throwIfAborted();
     return scores;
   };
   return {
     batchCache: cache,
-    async score(query, texts) {
+    async score(query, texts, opts) {
       const out: number[] = [];
-      for (let i = 0; i < texts.length; i += size) out.push(...await batch(query, texts.slice(i, i + size)));
+      for (let i = 0; i < texts.length; i += size) out.push(...await batch(query, texts.slice(i, i + size), opts?.signal));
       return out;
     },
   };

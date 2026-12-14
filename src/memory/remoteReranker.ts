@@ -5,7 +5,7 @@
  * Problems are told in plain words that hold neither the key nor any memory text; withFallback keeps recall working
  * with the local order when the service is down, refuses the key, is out of credit or is too slow.
  */
-import type { Reranker } from './reranker.js';
+import type { Reranker, ScoreOptions } from './reranker.js';
 
 const URL = 'https://openrouter.ai/api/v1/rerank';
 
@@ -81,7 +81,8 @@ export function createOpenRouterReranker(o: OpenRouterOptions): Reranker {
     }
   };
   return {
-    async score(query, texts) {
+    async score(query, texts, opts) {
+      opts?.signal?.throwIfAborted(); // the caller left: no call, and no problem to show the owner
       try {
         const out = await call(query, texts);
         o.onOk?.();
@@ -101,18 +102,22 @@ export function createOpenRouterReranker(o: OpenRouterOptions): Reranker {
 /** The first reranker, or the second when the first fails. */
 export function withFallback(primary: Reranker, backup: Reranker): Reranker {
   return {
-    async score(query, texts) {
-      try { return await primary.score(query, texts); } catch { return backup.score(query, texts); }
+    async score(query, texts, opts) {
+      try { return await primary.score(query, texts, opts); } catch {
+        opts?.signal?.throwIfAborted(); // the caller left: the backup would only do wasted work
+        return backup.score(query, texts, opts);
+      }
     },
     /** One source per recall: if any phrasing fails online, every phrasing is scored by the backup (never a mix). */
-    async scoreMany(queries, texts) {
+    async scoreMany(queries, texts, opts) {
       try {
         const scores: number[][] = [];
-        for (const q of queries) scores.push(await primary.score(q, texts));
+        for (const q of queries) scores.push(await primary.score(q, texts, opts));
         return { scores, online: true };
       } catch {
+        opts?.signal?.throwIfAborted();
         const scores: number[][] = [];
-        for (const q of queries) scores.push(await backup.score(q, texts));
+        for (const q of queries) scores.push(await backup.score(q, texts, opts));
         return { scores, online: false };
       }
     },

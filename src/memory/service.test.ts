@@ -2260,3 +2260,56 @@ test('deleteEmptyProject fails closed when no attachments check is set', () => {
   assert.throws(() => service.deleteEmptyProject('solo', owner), MemoryError);
   assert.equal(service.isEmptyProject('solo'), false);
 });
+
+/** A brain with one fact the query finds, and a reranker whose calls are counted. */
+async function rerankingBrain(score: (calls: number, signal?: AbortSignal) => Promise<number[]>) {
+  const store = new MemoryStore(openDb(':memory:'), () => new Date());
+  let calls = 0;
+  const reranker = { async score(_q: string, _texts: string[], opts?: { signal?: AbortSignal }) { calls++; return score(calls, opts?.signal); } };
+  const service = new MemoryService(store, createFakeEmbedder(), { duplicateThreshold: 0.9, minRecallSimilarity: 0.2, recallConfidentSimilarity: 0.2, reranker });
+  await service.remember({ kind: 'decision', content: 'casa uses SQLite for storage' }, owner);
+  return { service, store, calls: () => calls };
+}
+
+test('recall with an aborted signal rejects, scores nothing and marks no fact recalled', async () => {
+  const b = await rerankingBrain(async () => [1]);
+  const reason = new Error('abandoned');
+  const ctrl = new AbortController();
+  ctrl.abort(reason);
+  await assert.rejects(b.service.recall({ query: 'casa SQLite storage', signal: ctrl.signal }), (e) => e === reason);
+  assert.equal(b.calls(), 0);
+  assert.equal(b.store.list({})[0]!.lastRecalledAt, null);
+});
+
+test('recall whose signal aborts during reranking rejects rather than returning the search\'s order', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const ctrl = new AbortController();
+  const b = await rerankingBrain(async () => { ctrl.abort(); throw new Error('the reranker stopped'); });
+  await assert.rejects(b.service.recall({ query: 'casa SQLite storage', signal: ctrl.signal }), (e) => e === ctrl.signal.reason);
+  assert.equal(b.store.list({})[0]!.lastRecalledAt, null);
+  assert.equal(logged.mock.callCount(), 0, 'an abandoned recall is not a reranker failure: nothing is logged');
+});
+
+test('recall without a signal still falls back to the search\'s order when the reranker throws', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const b = await rerankingBrain(async () => { throw new Error('boom'); });
+  const found = await b.service.recall({ query: 'casa SQLite storage' });
+  assert.equal(found.length, 1);
+  assert.equal(b.calls(), 1);
+});
+
+test('recall whose signal aborts while the reranker is scoring rejects even when the scoring succeeds, and marks no fact recalled', async () => {
+  const ctrl = new AbortController();
+  const b = await rerankingBrain(async () => { ctrl.abort(); return [1]; });
+  await assert.rejects(b.service.recall({ query: 'casa SQLite storage', signal: ctrl.signal }), (e) => e === ctrl.signal.reason);
+  assert.equal(b.calls(), 1);
+  assert.equal(b.store.list({})[0]!.lastRecalledAt, null);
+});
+
+test('recall hands its signal to a reranker that scores one phrasing at a time', async () => {
+  const ctrl = new AbortController();
+  const seen: Array<AbortSignal | undefined> = [];
+  const b = await rerankingBrain(async (_n, signal) => { seen.push(signal); return [1]; });
+  await b.service.recall({ query: 'casa SQLite storage', signal: ctrl.signal });
+  assert.deepEqual(seen, [ctrl.signal]);
+});

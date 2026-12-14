@@ -12,7 +12,7 @@ import type { DB } from '../db.js';
 import type { Embedder } from '../memory/embedder.js';
 import type { EmbeddingProfile } from '../memory/embeddingProfile.js';
 import { embedPending, ensureEmbeddings, modelOf, type ReembedResult } from '../memory/reembed.js';
-import type { Reranker } from '../memory/reranker.js';
+import type { Reranker, ScoreOptions } from '../memory/reranker.js';
 
 /** Switchable embedders whose re-read is running: off (keywords only) until it ends. */
 const rereading = new WeakSet<SwitchableEmbedder>();
@@ -85,16 +85,16 @@ export class SwitchableReranker implements Reranker {
   }
 
   /** With none in use, every text scores the same, which keeps the order it was given. */
-  async score(query: string, texts: string[]): Promise<number[]> {
+  async score(query: string, texts: string[], opts?: ScoreOptions): Promise<number[]> {
     const r = this.#reranker;
-    return r === null ? texts.map(() => 0) : r.score(query, texts);
+    return r === null ? texts.map(() => 0) : r.score(query, texts, opts);
   }
 
-  async scoreMany(queries: string[], texts: string[]): Promise<{ scores: number[][]; online: boolean }> {
+  async scoreMany(queries: string[], texts: string[], opts?: ScoreOptions): Promise<{ scores: number[][]; online: boolean }> {
     const r = this.#reranker;
-    if (r?.scoreMany) return r.scoreMany(queries, texts);
+    if (r?.scoreMany) return r.scoreMany(queries, texts, opts);
     const scores: number[][] = [];
-    for (const q of queries) scores.push(await this.score(q, texts));
+    for (const q of queries) scores.push(await this.score(q, texts, opts));
     return { scores, online: false };
   }
 }

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connectClient, loggedIn, startTestApp } from '../testing/helpers.js';
+import { connStatuses } from './connStatus.js';
 import { decodeEntities } from '../testing/entities.js';
 
 // These tests are about the owner's calendar in Berlin; the app's own default zone is UTC.
@@ -433,4 +434,45 @@ test('a failed copy shows the folder name, a good one shows when', async (t) => 
   assert.doesNotMatch(failed, /The folder is not there/);
   writeFileSync(join(dir, 'backup-copy.json'), JSON.stringify({ folder, last: { ok: true, at: '2026-11-04T02:10:00Z' } }));
   assert.match(await (await f('/settings')).text(), /Last copy: <time/);
+});
+
+test('Settings shows the same number of facts as before', async (t) => {
+  const { app, f } = await start(t);
+  const { KINDS } = await import('../memory/types.js');
+  const vec = (i: number) => { const v = new Float32Array(384); v[i] = 1; return v; };
+  let i = 0;
+  for (const kind of KINDS) {
+    app.deps.store.insert({ kind, content: `${kind} one`, project: kind === 'profile' ? null : `demo-${i}`, tags: [], embedding: vec(i++), by: 'owner' });
+    const gone = app.deps.store.insert({ kind, content: `${kind} two`, project: kind === 'profile' ? null : `demo-${i}`, tags: [], embedding: vec(i++), by: 'owner' });
+    app.deps.store.softDelete(gone.id, 'owner');
+  }
+  const expected = KINDS.reduce((n, kind) => n + app.deps.store.list({ kind }).length, 0);
+  assert.ok(expected > 0);
+  const body = await (await f('/settings')).text();
+  assert.match(body, new RegExp(`${expected} facts? ·`));
+});
+
+test('Settings works out connection statuses once', async (t) => {
+  const { app, f } = await start(t);
+  await connectClient(app.baseUrl, f, 'Claude Code');
+  await connectClient(app.baseUrl, f, 'Codex');
+  const live = app.deps.provider.listGrants().filter((g) => !g.revokedAt);
+  assert.equal(live.length, 2);
+  // A build of the MCP server reads the feature switches; count those reads rather than reaching into the module.
+  const reads = t.mock.method(app.deps.store, 'switchValue');
+  // One status pass over the very grants the page sees is exactly one build per live grant.
+  connStatuses(app.deps, live);
+  const onePass = reads.mock.callCount();
+  assert.ok(onePass > 0);
+  // Warm the page once so one-shot state is used up and caches are filled the same way for both measured renders.
+  await f('/settings');
+  reads.mock.resetCalls();
+  assert.equal((await f('/settings')).status, 200);
+  const rendered = reads.mock.callCount();
+  const probe = t.mock.method(app.deps.provider, 'listGrants', () => []);
+  reads.mock.resetCalls();
+  await f('/settings');
+  const without = reads.mock.callCount();
+  probe.mock.restore();
+  assert.equal(rendered - without, onePass, 'one build per live connection, not two');
 });

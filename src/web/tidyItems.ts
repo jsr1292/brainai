@@ -7,7 +7,11 @@ import { t } from '../i18n/core.js';
 
 /** One lazy set of Tidy checks, shared by the list and summary renderers. */
 const shared = new WeakMap<object, () => TidyItems>();
-export function makeTidyItems(d: Pick<AppDeps, 'store' | 'service' | 'now' | 'sameProjectFloor'>): () => TidyItems {
+type TidyDeps = Pick<AppDeps, 'store' | 'service' | 'now' | 'sameProjectFloor'> & {
+  /** Names the model behind the stored vectors; a switch re-embeds everything without touching memoryVersion. */
+  vectorsEpoch?: () => string;
+};
+export function makeTidyItems(d: TidyDeps): () => TidyItems {
   // One per store: the Inbox list, the Tidy-up page and the weekly review (built from its own deps object in index.ts)
   // all read the same memoized checks, so a change costs one scan, not one per caller.
   const had = shared.get(d.store);
@@ -17,11 +21,11 @@ export function makeTidyItems(d: Pick<AppDeps, 'store' | 'service' | 'now' | 'sa
   return made;
 }
 
-function build(d: Pick<AppDeps, 'store' | 'service' | 'now' | 'sameProjectFloor'>): () => TidyItems {
+function build(d: TidyDeps): () => TidyItems {
   // The pair checks and the map compare every pair of memories (seconds of CPU at a few thousand, with every other
-  // request waiting), so they are recomputed only when the memories changed: not on a recall, which nearly every
+  // request waiting), so they are recomputed only when the memories, their vectors' model or the same-project floor changed: not on a recall, which nearly every
   // assistant session makes. The cheap stale list also follows recalls and the date.
-  const pairChecks = memoByKey(() => d.store.memoryVersion(), () => ({
+  const pairChecks = memoByKey(() => `${d.store.memoryVersion()}|${d.vectorsEpoch?.() ?? ''}|${d.sameProjectFloor}`, () => ({
     duplicates: d.service.duplicates(), overlaps: projectOverlaps(d.store, d.sameProjectFloor), statuses: statusGroups(d.store),
   }));
   const staleList = memoByKey(

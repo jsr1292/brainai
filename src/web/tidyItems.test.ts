@@ -52,3 +52,45 @@ test('Tidy items share the checks and summarize old statuses, pairs and missing 
   assert.equal(first.statuses[0]!.statuses.some((m) => m.id === old.id), true);
   assert.deepEqual(tidySummary({ duplicates: [], statuses: [], overlaps: [], stale: [] }), empty);
 });
+
+function pairCheckHarness(t: import('node:test').TestContext) {
+  const now = () => new Date('2026-11-04T10:00:00Z');
+  const w = makeService({ now });
+  t.after(() => w.db.close());
+  w.store.insert({ content: 'a fact', kind: 'decision', project: 'wildlog', tags: [], embedding: new Float32Array([1, 0, 0, 0]), by: 'owner' });
+  const checks = t.mock.method(w.service, 'duplicates');
+  return { w, now, checks };
+}
+
+test("the pair checks are worked out again when the stored vectors' model changes and no fact was edited", (t) => {
+  const { w, now, checks } = pairCheckHarness(t);
+  let epoch = 'model-a';
+  const items = makeTidyItems({ ...w, now, sameProjectFloor: 0.88, vectorsEpoch: () => epoch });
+  items();
+  items();
+  assert.equal(checks.mock.callCount(), 1);
+  epoch = 'model-b';
+  items();
+  assert.equal(checks.mock.callCount(), 2);
+});
+
+test('the pair checks are worked out again when the same-project floor changes', (t) => {
+  const { w, now, checks } = pairCheckHarness(t);
+  let floor = 0.88;
+  const items = makeTidyItems({ ...w, now, get sameProjectFloor() { return floor; } });
+  items();
+  items();
+  assert.equal(checks.mock.callCount(), 1);
+  floor = 0.9;
+  items();
+  assert.equal(checks.mock.callCount(), 2);
+});
+
+test('the pair checks are not worked out again on a recall', (t) => {
+  const { w, now, checks } = pairCheckHarness(t);
+  const items = makeTidyItems({ ...w, now, sameProjectFloor: 0.88, vectorsEpoch: () => 'model-a' });
+  items();
+  w.store.markRecalled([w.store.list({})[0]!.id]);
+  items();
+  assert.equal(checks.mock.callCount(), 1);
+});

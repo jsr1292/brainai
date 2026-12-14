@@ -36,7 +36,7 @@ import { DiscussionStore } from './discussions/store.js';
 import { EXIT_SCHEMA_TOO_NEW, openDb, purgeExpired, SchemaTooNewError } from './db.js';
 import { applyPendingRestore } from './saved/restore.js';
 import { createLocalEmbedder } from './memory/embedder.js';
-import { embedPending, ensureEmbeddings, staleOverrides } from './memory/reembed.js';
+import { embedPending, ensureEmbeddings, staleOverrides, vectorsEpoch } from './memory/reembed.js';
 import { activeCutOffs, memoryCutOffs } from './models/cutOffs.js';
 import { ModelManager } from './models/manager.js';
 import { SwitchableEmbedder, SwitchableReranker } from './models/switchable.js';
@@ -142,7 +142,7 @@ pages.setPictureStore(images);
 const projects = new ProjectsService(registry, service, store, discussions, pages, folders, learning);
 const graph = new GraphService({ db, projects, registry, service, pages, meaning, now });
 const growth = new GrowthService(new GrowthStore(db, now), embedder, service, registry, store, { get duplicateThreshold() { return cut().duplicate; } }, now);
-const tidyItems = makeTidyItems({ store, service, now, get sameProjectFloor() { return cut().sameProject; } });
+const tidyItems = makeTidyItems({ store, service, now, get sameProjectFloor() { return cut().sameProject; }, vectorsEpoch: () => vectorsEpoch(db) });
 const reviews = new ReviewService({
   store: new ReviewStore(db), memories: store, service, registry, folders, pages, growth, grants: () => provider.listGrants(),
   tidy: () => tidySummary(tidyItems()),

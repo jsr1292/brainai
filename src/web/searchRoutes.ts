@@ -22,12 +22,24 @@ export function searchRoutes(d: AppDeps): Router {
     const projects = wanted.length === 0 ? [] : d.registry.list()
       .filter((p) => { const hay = normalWords(`${p.name} ${p.oneLiner ?? ''}`); return wanted.every((w) => hay.includes(w)); })
       .slice(0, PROJECT_RESULTS);
+    // The browser cancels the request when the owner types on: stop before the next costly step, write nothing.
+    const gone = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) gone.abort(); });
+    if (res.closed || res.destroyed) gone.abort(); // the client left before this handler ran
     // One embedding of the query for facts and pages.
-    const vector = q === '' ? undefined : await d.pages.embedQuery(q);
-    // Replaced facts stay out of the results; the ones that ranked among them are counted in one quiet line.
-    const found = vector === undefined ? [] : await d.service.recall({
-      query: q, limit: FACT_RESULTS, touch: false, vector, replaced: 'include', replacedCut: 'joint-top', replacedLimit: FACT_RESULTS,
-    });
+    let vector: Float32Array | undefined;
+    let found: Awaited<ReturnType<typeof d.service.recall>> = [];
+    try {
+      vector = q === '' ? undefined : await d.pages.embedQuery(q);
+      gone.signal.throwIfAborted();
+      // Replaced facts stay out of the results; the ones that ranked among them are counted in one quiet line.
+      found = vector === undefined ? [] : await d.service.recall({
+        query: q, limit: FACT_RESULTS, touch: false, vector, replaced: 'include', replacedCut: 'joint-top', replacedLimit: FACT_RESULTS, signal: gone.signal,
+      });
+    } catch (e) {
+      if (gone.signal.aborted && e === gone.signal.reason) return; // only the abort itself is swallowed; a real failure still reaches Express
+      throw e;
+    }
     const facts = found.filter((r) => !r.replaced).map((r) => r.memory);
     const alsoReplaced = found.length - facts.length;
     const hits = vector === undefined ? [] : d.pages.search(q, vector, PAGE_RESULTS, d.service.recallFloor());

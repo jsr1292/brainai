@@ -106,3 +106,31 @@ test('a good recall is online, one call per phrasing', async () => {
   assert.equal(r.online, true);
   assert.deepEqual(r.scores, [[0, 0.7, 0], [0, 0.7, 0]]);
 });
+
+test('withFallback: when the signal aborts and the primary throws, the backup is never called and the call rejects with the abort reason', async () => {
+  const ctrl = new AbortController();
+  let backupCalls = 0;
+  const primary: Reranker = { score: async () => { ctrl.abort(); throw new Error('primary failed'); } };
+  const backup: Reranker = { score: async (_q, texts) => { backupCalls++; return texts.map(() => 0); } };
+  const r = withFallback(primary, backup);
+  await assert.rejects(r.score('q', TEXTS, { signal: ctrl.signal }), (e) => e === ctrl.signal.reason);
+  assert.equal(backupCalls, 0);
+  const again = new AbortController();
+  const primaryMany: Reranker = { score: async () => { again.abort(); throw new Error('primary failed'); } };
+  await assert.rejects(withFallback(primaryMany, backup).scoreMany!(['q'], TEXTS, { signal: again.signal }), (e) => e === again.signal.reason);
+  assert.equal(backupCalls, 0);
+});
+
+test('an already-aborted signal makes the online reranker reject without reporting a problem', async () => {
+  let fetches = 0;
+  const s = setup({ fetch: (async () => { fetches++; return new Response('{}', { status: 500 }); }) as never });
+  const online = createOpenRouterReranker({ apiKey: () => KEY, model: 'm', fetch: (async () => { fetches++; return new Response('{}', { status: 500 }); }) as never, onProblem: (p) => s.problems.push(p) });
+  const ctrl = new AbortController();
+  ctrl.abort();
+  await assert.rejects(online.score('q', TEXTS, { signal: ctrl.signal }), (e) => e === ctrl.signal.reason);
+  assert.deepEqual(s.problems, []);
+  assert.equal(fetches, 0);
+  // No cool-off was started: the next, unaborted call still reaches the service.
+  await assert.rejects(online.score('q', TEXTS), /not available/);
+  assert.equal(fetches, 1, 'the next call was not resting');
+});

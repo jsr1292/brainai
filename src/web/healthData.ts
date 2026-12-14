@@ -8,10 +8,10 @@ import { isLifeArea } from '../projects/service.js';
 import { localDay } from '../timezone.js';
 import type { AppDeps } from './app.js';
 import { needsYouCounts } from './inboxModel.js';
-import { connStatuses } from './connStatus.js';
+import { connStatuses, type ConnStatus } from './connStatus.js';
 
 /** What brain health reads (B1), gathered from what the dashboard already knows. */
-export function healthInput(d: AppDeps, now: Date): HealthInput {
+export function healthInput(d: AppDeps, now: Date, given?: { statuses: Map<string, ConnStatus> }): HealthInput {
   // Open projects, as the home lists them: a personal area of life is not work that needs a status.
   const facts = d.store.projectFacts();
   const projects = d.registry.list().filter((p) => parentOf(p.name) === null && p.state === 'open' && !isLifeArea(p)).map((p) => {
@@ -22,7 +22,8 @@ export function healthInput(d: AppDeps, now: Date): HealthInput {
   const headers = d.pages.headers();
   const flagged = d.pages.flaggedIds(headers);
   const grants = d.provider.listGrants().filter((g) => !g.revokedAt);
-  const statuses = connStatuses(d, grants);
+  // Settings has already worked every status out (each one builds an MCP server): reuse them.
+  const statuses = given?.statuses ?? connStatuses(d, grants);
   const apps = grants.flatMap((g) => {
     const s = statuses.get(g.id);
     if (!s || s.setup === 'none') return [];
@@ -57,7 +58,7 @@ export function healthInput(d: AppDeps, now: Date): HealthInput {
   };
 }
 
-export const healthOf = (d: AppDeps, now: Date): Health => brainHealth(healthInput(d, now), now);
+export const healthOf = (d: AppDeps, now: Date, given?: { statuses: Map<string, ConnStatus> }): Health => brainHealth(healthInput(d, now, given), now);
 
 /** The profile's size and near-identical entries (A4), worked out only when Brain health renders: a handful of entries, N² is cheap. */
 export function profileHealth(d: AppDeps): ProfileHealth {

@@ -299,3 +299,85 @@ test('batch key preserves length-prefixed UTF-16 bytes including unpaired surrog
   assert.equal(batchKey('🧠\ud800', ['alpha', 'β', '\udfff']),
     '55a52c07da1ff58c7944ceb88c26ee9dca166f159793a82048f6ec20a87e96d2');
 });
+
+/** An inner reranker whose every call waits until the test releases it; `entered` resolves when the n-th call starts. */
+function gated() {
+  const calls: string[][] = [];
+  const waiting: Array<() => void> = [];
+  const waiters: Array<() => void> = [];
+  let open = false;
+  return {
+    calls,
+    /** Frees the running call, and every later one at once (so a missing abort fails the test instead of hanging it). */
+    release: () => { open = true; waiting.splice(0).forEach((w) => w()); },
+    entered: (n: number) => new Promise<void>((resolve) => { const check = () => (calls.length >= n ? resolve() : void waiters.push(check)); check(); }),
+    inner: {
+      async score(_q: string, texts: string[]) {
+        calls.push(texts);
+        waiters.splice(0).forEach((w) => w());
+        if (!open) await new Promise<void>((resolve) => waiting.push(resolve));
+        return texts.map(() => 1);
+      },
+    },
+  };
+}
+
+test('oneAtATime: a batch whose signal is already aborted never reaches the model and rejects with the abort reason', async () => {
+  const { calls, inner } = counting();
+  const r = oneAtATime(inner, 5, scoreCache(10));
+  const reason = new Error('gone');
+  const ctrl = new AbortController();
+  ctrl.abort(reason);
+  await assert.rejects(r.score('q', ['a', 'b'], { signal: ctrl.signal }), (e) => e === reason);
+  assert.equal(calls.length, 0);
+});
+
+test('oneAtATime: a call aborted while it waits behind another call\'s batch runs none of its own batches', async () => {
+  const g = gated();
+  const r = oneAtATime(g.inner, 1);
+  const ctrl = new AbortController();
+  const a = r.score('q', ['a']);
+  await g.entered(1);
+  const b = r.score('q', ['x', 'y'], { signal: ctrl.signal });
+  const bResult = assert.rejects(b, (e) => e === ctrl.signal.reason);
+  ctrl.abort();
+  g.release();
+  await a;
+  await bResult;
+  assert.equal(g.calls.length, 1);
+});
+
+test('oneAtATime: aborting after the first of three batches stops before the second', async () => {
+  const g = gated();
+  const r = oneAtATime(g.inner, 1);
+  const ctrl = new AbortController();
+  const p = assert.rejects(r.score('q', ['a', 'b', 'c'], { signal: ctrl.signal }), (e) => e === ctrl.signal.reason);
+  await g.entered(1);
+  ctrl.abort();
+  g.release();
+  await p;
+  assert.equal(g.calls.length, 1);
+});
+
+test('oneAtATime: a batch that was running when the signal aborted still stores its scores', async () => {
+  const g = gated();
+  const r = oneAtATime(g.inner, 5, scoreCache(10));
+  const ctrl = new AbortController();
+  const p = assert.rejects(r.score('q', ['a', 'b'], { signal: ctrl.signal }), (e) => e === ctrl.signal.reason);
+  await g.entered(1);
+  ctrl.abort();
+  g.release();
+  await p;
+  assert.deepEqual(await r.score('q', ['a', 'b']), [1, 1]);
+  assert.equal(g.calls.length, 1, 'the second ask was a cache hit');
+});
+
+test('oneAtATime: an aborted signal rejects even when the batch is already cached', async () => {
+  const { calls, inner } = counting();
+  const r = oneAtATime(inner, 5, scoreCache(10));
+  await r.score('q', ['a', 'b']);
+  const ctrl = new AbortController();
+  ctrl.abort(new Error('gone'));
+  await assert.rejects(r.score('q', ['a', 'b'], { signal: ctrl.signal }), (e) => e === ctrl.signal.reason);
+  assert.equal(calls.length, 1);
+});

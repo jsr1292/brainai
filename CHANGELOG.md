@@ -4,6 +4,14 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.8 (2026-12-14)
+
+Nothing to do when updating.
+
+- **Typing in ⌘K no longer holds up your assistants.** Each pause while you type starts a search. When you keep typing, BrainAI now drops the earlier searches before the slow reordering step, so they no longer queue ahead of the questions your assistants ask. The results you see are the same.
+- **Tidy catches up after you change the search model.** Possible duplicates and overlapping projects are worked out again once your facts have been read with the new model. Before, Tidy kept showing the old model's pairs until you edited a fact.
+- **Settings opens with less work.** It counts your facts without loading them and checks each connection once, not twice.
+
 ## 1.13.7 (2026-12-14)
 
 Nothing to do when updating.

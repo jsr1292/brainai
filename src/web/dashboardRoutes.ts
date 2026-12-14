@@ -164,11 +164,14 @@ export function dashboardRoutes(d: AppDeps): Router {
     const installedNow = d.localMode && d.models ? await d.models.installedIds() : [];
     const space = spaceOn() && !viaDoor(req) ? await spaceCache.get(SPACE_WAIT_MS) : undefined;
     const token = readCookie(req, SESSION_COOKIE);
+    // Each status builds an MCP server, so they are worked out once and healthOf reads the same map.
+    const grants = d.provider.listGrants();
+    const statuses = connStatuses(d, grants);
     send(res, status, 'settings', t('shell.nav.settings'), settingsView({
       space,
       error,
-      grants: d.provider.listGrants(),
-      connStatus: connStatuses(d, d.provider.listGrants()),
+      grants,
+      connStatus: statuses,
       sessions: d.sessions.list(),
       currentSessionId: token ? d.sessions.idFor(token) : undefined,
       localMode: d.localMode,
@@ -178,13 +181,13 @@ export function dashboardRoutes(d: AppDeps): Router {
       version: { brain: BRAIN_VERSION, database: d.store.schemaVersion() },
       versionPanel: versionInput(tooSoon),
       brainUrl: d.publicUrl.origin,
-      counts: { facts: KINDS.reduce((n, kind) => n + d.store.list({ kind }).length, 0), projects: d.registry.list().length, pages: d.pages.count() },
+      counts: { facts: KINDS.reduce((n, kind) => n + d.store.countCurrent({ kind }), 0), projects: d.registry.list().length, pages: d.pages.count() },
       pictures: d.images.totals(),
       devices: d.devices.list(),
       now: d.now(),
       device: deviceLabel(req.get('user-agent') ?? null),
       created,
-      health: healthOf(d, d.now()),
+      health: healthOf(d, d.now(), { statuses }),
       profile: profileHealth(d),
       quiet: { apps: quietAppsOf(d, d.now()), local: !!d.localMode },
       language: { choice: storedChoice(d.store.switchValue(UI_LANGUAGE_SWITCH)) },

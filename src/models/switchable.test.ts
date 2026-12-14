@@ -292,3 +292,15 @@ test('reranker cache statistics follow the active model and disappear when disab
   r.use(null);
   assert.equal(r.cacheStats(), undefined);
 });
+
+test('SwitchableReranker hands the call\'s signal to the reranker in use, for score and scoreMany', async () => {
+  const ctrl = new AbortController();
+  const seen: Array<AbortSignal | undefined> = [];
+  const r = new SwitchableReranker({
+    async score(_q, texts, opts) { seen.push(opts?.signal); return texts.map(() => 0); },
+    async scoreMany(queries, texts, opts) { seen.push(opts?.signal); return { scores: queries.map(() => texts.map(() => 0)), online: false }; },
+  });
+  await r.score('q', ['a'], { signal: ctrl.signal });
+  await r.scoreMany(['q'], ['a'], { signal: ctrl.signal });
+  assert.deepEqual(seen, [ctrl.signal, ctrl.signal]);
+});

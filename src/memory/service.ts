@@ -560,6 +560,8 @@ export class MemoryService {
   async recall(q: {
     query: string; kind?: Kind; project?: string; projects?: string[]; limit?: number; touch?: boolean; vector?: Float32Array;
     replaced?: 'hide' | 'include'; replacedLimit?: number; replacedCut?: 'follow' | 'joint-top'; rerank?: boolean;
+    /** When aborted, recall rejects with the signal's reason and marks no fact recalled; reranker batches not yet started are skipped. */
+    signal?: AbortSignal;
     /** Other phrasings written by the asking assistant (an English version, the project's real name): see otherPhrasings. */
     alt?: string[];
     /**
@@ -575,6 +577,7 @@ export class MemoryService {
      */
     report?: (r: { bestScore: number | null; timeRange?: { from: string; to: string; source: 'question' | 'given' }; fellBack?: boolean }) => void;
   }): Promise<{ memory: Memory; score: number; replaced?: true; inRange?: true; level?: RecallLevel; from?: string; distance?: number }[]> {
+    q.signal?.throwIfAborted();
     const limit = Math.min(Math.max(Math.trunc(q.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1), MAX_LIMIT);
     const project = q.project === undefined ? undefined : this.lookup(q.project);
     const projects = q.projects;
@@ -582,6 +585,7 @@ export class MemoryService {
     const scope = project === undefined ? undefined : scopeFor(project, { ancestors: true, descendants: true });
     if (projects && ((project !== undefined && !canRead(projects, project)) || q.kind === 'profile')) return [];
     const vector = q.vector ?? await this.embedder.embed(q.query, 'query');
+    q.signal?.throwIfAborted();
     // A question naming a project by a nickname or alias is also asked with the project's real name (B4), so the
     // search and the reranker see the name its facts use. A project filter has already chosen the project; a
     // read-only grant limits the names that count.
@@ -607,6 +611,7 @@ export class MemoryService {
         reserve: isExtra ? altPoolReserve : 0,
       });
     }
+    q.signal?.throwIfAborted();
     const rerank = this.rerankerOn() && q.rerank !== false;
     // B10: the time the question is about, from the caller or from its words.
     const now = this.store.nowDate();
@@ -646,7 +651,8 @@ export class MemoryService {
         { text: q.query, margin: 0 },
         ...altSpecs.map(({ text, isExtra }) => ({ text, margin: isExtra ? altRerankMargin : 0 })),
       ];
-      const reordered = await this.reordered(rerankQueries, current, limit);
+      const reordered = await this.reordered(rerankQueries, current, limit, q.signal);
+      q.signal?.throwIfAborted();
       bestScore = reordered.best;
       // A reranker that failed leaves the search's order, where the added facts would sit last: pin them as before.
       if (!reordered.ran && competing.length > 0) pinned = competing;
@@ -704,9 +710,10 @@ export class MemoryService {
   /**
    * The hits in the reranker's order (ties keep the search's order); each active phrasing is scored and a hit keeps
    * max(score - margin) for ranking (question and nickname phrasings have margin 0; margin === Infinity skips the phrasing);
-   * `best` is the highest raw score (null when the reranker did not run). On any reranker error, the search's order.
+   * `best` is the highest raw score (null when the reranker did not run). On any reranker error, the search's order,
+   * unless `signal` is aborted: then the signal's reason is thrown.
    */
-  private async reordered(queries: { text: string; margin: number }[], hits: SearchHit[], keep = hits.length): Promise<{ hits: SearchHit[]; best: number | null; ran: boolean }> {
+  private async reordered(queries: { text: string; margin: number }[], hits: SearchHit[], keep = hits.length, signal?: AbortSignal): Promise<{ hits: SearchHit[]; best: number | null; ran: boolean }> {
     // A single hit is scored too (a few milliseconds): only its score tells whether it matches the question at all.
     if (hits.length === 0 || !this.rerankerOn() || !this.opts.reranker) return { hits, best: null, ran: false };
     try {
@@ -717,10 +724,10 @@ export class MemoryService {
       const r = this.opts.reranker;
       // One source for all phrasings: an online reranker answers them together (or falls back to the local one whole).
       let many: { scores: number[][]; online: boolean };
-      if (r.scoreMany) many = await r.scoreMany(active.map((q) => q.text), texts);
+      if (r.scoreMany) many = await r.scoreMany(active.map((q) => q.text), texts, { signal });
       else {
         const scores: number[][] = []; // one at a time: the local model's memory is bounded by its batch
-        for (const q of active) scores.push(await r.score(q.text, texts));
+        for (const q of active) scores.push(await r.score(q.text, texts, { signal }));
         many = { scores, online: false };
       }
       many.scores.forEach((scores, qIdx) => {
@@ -752,6 +759,7 @@ export class MemoryService {
       const best = Math.max(...ranked.slice(0, keep).map((r) => r.raw));
       return { hits: ranked.map(({ hit }) => hit), best: many.online ? null : best, ran: true };
     } catch (e) {
+      if (signal?.aborted) throw signal.reason; // the asker left: no fallback order to serve
       console.error(`reranker failed: ${e instanceof Error ? e.message : String(e)}`);
       return { hits, best: null, ran: false };
     }
