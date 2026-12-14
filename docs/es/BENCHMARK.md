@@ -431,3 +431,198 @@ en `bench-results/cache/` y comprueba sus SHA-256; un archivo que no coincide se
 se imprimen como tabla y se escriben en `bench-results/locomo-<date>-top<limit>.json` (con `-norerank` añadido sin el
 reordenador, y `-original` con la evidencia propia de LoCoMo), con los modelos y ajustes usados y el puesto de cada pregunta, de modo que dos
 ejecuciones se puedan comparar pregunta a pregunta. Nada de LoCoMo ni de la auditoría se conserva en el repositorio.
+
+## Velocidad y paridad de la recuperación (`npm run bench:recall`)
+
+Esta prueba mide la petición MCP `recall` completa y comprueba que una revisión más rápida sigue devolviendo los mismos
+datos, en el mismo orden y con las mismas páginas y avisos, respeta los permisos y las ediciones y marca los mismos datos
+como recuperados. Mide por separado el arranque del proceso y la primera petición. Después descarta 20 peticiones
+de calentamiento antes de cronometrar 200 por carga. Las preguntas de la primera petición y del calentamiento
+son distintas de las cronometradas. Solo la carga de repetición vuelve a usar sus preguntas. La carga concurrente
+usa cuatro clientes, uno con acceso limitado a proyectos. Los clientes con acceso completo y limitado hacen
+a la vez la misma pregunta sobre contenido restringido. Se comprueba que ninguna respuesta cronometrada del
+cliente limitado lo exponga. El informe incluye la mediana y el p95 de latencia, el tiempo de CPU por petición,
+el pico de RSS durante las peticiones cronometradas y el rendimiento con concurrencia.
+
+La prueba configura sus propios servicios, por lo que las cifras de arranque corresponden al proceso de prueba y
+a la carga de los modelos. Una pasada con instrumentación usa las primeras 50 peticiones de cada carga
+(o las 30 en modo rápido) y calcula las medianas de incrustación, búsqueda de datos, reordenación, búsqueda de
+páginas y preparación de la respuesta. La traza concurrente mantiene los cuatro clientes en paralelo.
+Los tiempos incluyen la espera por los modelos compartidos. El relleno se estima cuando terminan todos
+los clientes. Los tiempos de búsqueda de datos y de preparación de la respuesta se
+calculan restando las demás fases. El campo `paddingEstimate` estima el relleno con el recuento de tokens limitado
+al máximo del modelo y supone lotes secuenciales de `RERANK_BATCH` en el orden de entrada. Un experimento sobre
+los lotes debe medir sus dimensiones reales.
+
+La prueba genera a partir de una semilla una memoria desechable con 4.000 datos sintéticos en inglés y español, proyectos
+públicos y restringidos, páginas, fragmentos de distintas longitudes, casi empates y datos sustituidos. Los casos comprueban
+listas, filtros por fecha y proyecto, extractos restringidos y preguntas idénticas tras una edición o un cambio de permisos.
+
+```bash
+npm run bench:recall -- run --models real --label base
+npm run bench:recall -- compare bench-results/recall/base.json bench-results/recall/candidate.json --target unique
+npm run bench:recall -- pair --base-ref HEAD --candidate-dir . --rounds 4 --target unique --label paired
+```
+
+El ejemplo compara el último commit (`HEAD`) con tu copia de trabajo, incluidos los cambios sin confirmar.
+Los identificadores de las mediciones históricas corresponden al repositorio de desarrollo.
+
+Instala primero los modelos locales con `npm run model`. `run` escribe un informe en `bench-results/recall/`.
+Para comparar dos archivos, ambos informes deben tener los mismos hashes del código de prueba y del archivo de
+bloqueo de dependencias, además de modelos, equipo, hilos, datos de prueba y cargas compatibles. Los commits de
+la aplicación pueden diferir. El informe registra el commit de la prueba y si había cambios locales. La comparación
+de dos archivos comprueba la paridad con una sola ronda, por lo que el resultado de velocidad con modelos reales
+es inconcluyente.
+
+`pair` crea copias desechables de ambas revisiones, incluida la copia de trabajo actual cuando es la candidata.
+Usa `--base-dir DIR` para indicar una copia de trabajo de base o `--base-ref REF` para crear un árbol de trabajo
+temporal con HEAD separado. Ambas copias usan el código de prueba de la copia de trabajo actual y las dependencias
+instaladas de la candidata. Si los archivos de bloqueo difieren, la comparación es incompatible antes de lanzar
+ningún proceso hijo. Cada proceso calcula el hash del código de aplicación que ejecuta. Si cambia en cualquiera
+de los lados entre rondas, la comparación es incompatible. Los árboles y las copias temporales se eliminan al
+terminar o al recibir SIGHUP, SIGINT o SIGTERM. Cada proceso hijo termina si desaparece su padre. La opción
+`--child-timeout-min` ajusta el límite de tiempo (45 minutos por defecto, también para el precalentamiento).
+
+Antes de la primera ronda, un proceso de la base construye los datos de prueba y llena la caché compartida de
+incrustaciones de fragmentos fuera de la medición. Antes de construir los datos, cada ejecución vuelve a incrustar
+la misma muestra de 24 fragmentos de ambos idiomas y de las tres bandas de longitud. Para cada muestra en caché,
+la similitud coseno con el vector calculado debe ser de al menos 0,9999. Si la comprobación falla, revisa si la
+caché está obsoleta o si la revisión cambió las incrustaciones. Un cambio de incrustaciones en la candidata
+cuenta como un cambio de resultados. Las incrustaciones de preguntas siempre se calculan con el modelo activo.
+
+Cada ejecución cronometrada inicia un proceso nuevo. Las cuatro rondas por defecto hacen que cada revisión se
+ejecute primero dos veces. Para comparar un informe guardado, ejecuta
+`npm run bench:recall -- compare bench-results/recall/paired.json`. En experimentos con el número de hilos,
+pasa `--allow-threads-differ` a `pair` o `compare` para que una diferencia entre revisiones genere un aviso.
+Los ajustes de hilos deben mantenerse dentro de cada revisión, y los modelos deben coincidir.
+Usa `--models fake --facts 80 --quick` con `run` o `pair` para comprobar que la prueba funciona. Las
+comparaciones con modelos simulados solo comprueban la paridad. Con menos de tres rondas devuelven
+`inconclusive` si se cumple la paridad. Las comparaciones rápidas con modelos reales muestran los tiempos
+observados y devuelven un resultado de velocidad inconcluyente.
+
+La comparación muestra por separado las fases de la base y de la candidata. Cada ejecución v2 tiene un
+identificador único. Reutilizar una ejecución en cualquier lado de una comparación de varias rondas hace
+incompatibles los informes. Los informes v1 se pueden comparar entre sí. Se usa la hora de inicio para
+detectar repeticiones y se avisa de que faltan las puntuaciones originales y las escrituras por petición.
+En la versión v1 se trazaban las peticiones concurrentes una a una.
+
+Cada informe v2 guarda las puntuaciones originales del reordenador en el orden de entrada de los candidatos
+para cada formulación de cada petición cronometrada y de cada caso de corrección. Un disparador temporal de
+SQLite registra cada actualización de la fecha de última recuperación en cada base desechable. El informe
+guarda un hash de las escrituras por cliente, petición e identificador lógico del dato, junto con el estado
+final. Así se detectan las actualizaciones omitidas incluso con el reloj fijo.
+
+La decisión se lee así.
+
+- **`accept`** indica que la carga elegida es más rápida, pasan las comprobaciones de paridad y no hay regresiones medidas.
+- **`no-change`** indica que la diferencia y el ruido son inferiores al 5%, sin fallos ni regresiones. Con modelos simulados indica que se cumple la paridad.
+- **`inconclusive`** indica que faltan mediciones, que el ruido impide confirmar un posible empeoramiento o que han variado las puntuaciones.
+- **`reject`** indica que falló una comprobación, que alguna métrica empeoró o que los informes no se pudieron comparar.
+
+Todos los veredictos de velocidad y las comprobaciones de regresión requieren al menos tres rondas cronometradas con modelos reales. La velocidad se calcula con la mediana de los cocientes de latencia entre candidata y base en cada ronda. El ruido es
+la mayor dispersión relativa de las dos (rango dividido por la mediana) entre rondas. Para declarar una carga más rápida
+hacen falta al menos tres rondas, una latencia mediana al menos un 10% menor, una mejora superior al doble del ruido y
+una mejora en cada ronda. Para declararla más lenta, la latencia debe subir al menos un 5% y cumplir las mismas condiciones
+de rondas y ruido. Para el p95, la CPU por petición y el pico de RSS medido, una subida superior al 10% en
+cada par cuenta como regresión aunque la magnitud varíe. También cuenta si la mediana de las subidas
+por par supera el 10% y el doble del ruido. Si la mediana supera el umbral correspondiente pero faltan
+pruebas para rechazar la candidata, se bloquea la aceptación y aparece el aviso `uncertain-regression`. `--rss-limit-mb N` también avisa si ese pico
+supera los N MiB en alguna ejecución; sin esa opción no hay tal aviso.
+
+| Código de fallo | Qué significa |
+|---|---|
+| `incompatible` | Un informe está incompleto o no coinciden el esquema, los casos o los ajustes (salida 2). |
+| `request-failed`, `unknown-id` | Una petición falló o devolvió un identificador ajeno a los datos de prueba. |
+| `forbidden-leak`, `stale-answer` | La respuesta expuso información restringida o no reflejó una edición o un cambio de permisos. |
+| `missing-required`, `lost-item` | Falta un dato esperado o la candidata perdió un dato que devolvía la base. |
+| `order-changed`, `page-order-changed`, `flag-changed`, `text-changed` | Cambiaron el orden de los datos, los resultados de páginas, los avisos o el contenido de la respuesta. |
+| `score-shape-changed` | El reordenador puntuó un número diferente de formulaciones o candidatos. |
+| `side-effect-changed`, `tracing-changed-reply` | Cambiaron las marcas de recuperación o la instrumentación alteró una respuesta. |
+
+| Código de salida de la comparación | Significado |
+|---:|---|
+| 0 | `accept` o `no-change` |
+| 1 | Fallo de corrección o paridad |
+| 2 | Informes incompatibles |
+| 3 | Regresión de velocidad o memoria con la paridad intacta |
+| 4 | `inconclusive` |
+
+Los fallos que ya ocurrían en la base se enumeran aparte. El aviso `score-drift` muestra la mayor
+diferencia absoluta entre las puntuaciones originales o de diagnóstico. Si solo varían las puntuaciones,
+el veredicto de velocidad con modelos reales es inconcluyente. Los resultados son propios de cada máquina. Compara
+ejecuciones en el mismo equipo y separa los resultados del Mac y del mini PC. El proceso de la prueba consume más memoria
+que el servidor, así que usa el pico de RSS medido para comparar ejecuciones. Dimensiona el contenedor con mediciones del servidor.
+
+| Equipo y revisión | Carga | Mediana (ms) | p95 (ms) | CPU (ms/petición) | Pico de RSS medido (MiB) | Incrustación / búsqueda / reordenación / páginas / respuesta (ms) | Relleno estimado |
+|---|---|---:|---:|---:|---:|---|---:|
+| Mac M4 Max, `74127fd0` | unique | 228,3 | 874,7 | 1.127 | 1.288 | 15,0 / 11,9 / 229,4 / 1,0 / 2,2 | 30,0% |
+| | repeat | 219,3 | 812,8 | 1.090 | | 15,7 / 11,3 / 198,0 / 0,9 / 2,3 | 40,9% |
+| | mixed-length | 288,9 | 346,4 | 1.029 | | 12,8 / 5,3 / 239,5 / 1,1 / 2,6 | 38,7% |
+| | concurrent (4 clientes) | 797,6 | 2.520,4 | 1.054 | | 15,0 / 12,7 / 154,7 / 1,1 / 2,2 | 33,9% |
+| Mini PC (Core Ultra 7 155H), `74127fd0` | unique | 254,1 | 961,5 | 1.531 | 2.292 (lo habitual: de 1.317 a 1.384) | 21,4 / 19,4 / 253,2 / 2,0 / 4,8 | 31,6% |
+| | repeat | 241,9 | 926,2 | 1.532 | | 22,2 / 17,4 / 205,3 / 1,8 / 5,3 | 41,2% |
+| | mixed-length | 318,4 | 383,2 | 1.448 | | 17,1 / 8,6 / 273,2 / 2,2 / 6,3 | 39,2% |
+| | concurrent (4 clientes) | 921,4 | 2.835,6 | 1.468 | | 22,0 / 21,0 / 166,5 / 2,0 / 4,5 | 34,4% |
+
+Los dos equipos se midieron el 2026-12-14 con `pair --base-ref 74127fd0 --rounds 4`: la revisión desplegada contra
+el mismo código de la aplicación, EmbeddingGemma y el reordenador con 6 hilos cada uno, 200 peticiones cronometradas
+por carga en cada una de las 8 ejecuciones. Las cifras son medianas de las cuatro ejecuciones base; el RSS es el pico
+medido más alto. Las columnas de fases salen de la pasada con trazas sobre las primeras 50 peticiones de cada carga,
+así que no suman la mediana de las 200. Estos informes históricos v1 midieron la latencia concurrente
+con cuatro clientes, pero trazaron sus fases en serie. Para medir las fases con los clientes en paralelo,
+ejecuta una nueva comparación con v2.
+
+En el Mac (Node 26), los 48 casos de corrección pasaron en todas las ejecuciones, sin fallos de paridad ni fallos de
+base. Las medianas de los dos lados difirieron entre un 0,2% y un 1,1%. El ruido entre rondas fue del 3,1% al 6,6%,
+así que en este Mac `unique` necesita una mejora superior a un 13% aproximadamente para declararse más rápida, y la
+comparación de la revisión consigo misma dio `inconclusive` en lugar de `no-change` (el ruido en `unique` superó el
+límite del 5%). La reordenación supone alrededor del 88% de la suma de las medianas de las fases de `unique`, y cerca de un tercio
+de los tokens que lee son relleno.
+
+La ejecución del mini PC usó Node 22 en el propio equipo, fuera del contenedor, con el servidor en producción y los
+demás servicios de la máquina en marcha. Los 48 casos de corrección pasaron en todas las ejecuciones, sin fallos de
+paridad ni fallos de base. Las medianas de los dos lados difirieron entre un 1,0% y un 1,7%. El ruido entre rondas fue
+del 4,1% al 9,7% (6,7% en `unique`), así que en el mini PC `unique` también necesita una mejora superior a un 13%
+aproximadamente para declararse más rápida y `mixed-length` cerca de un 19%, y la comparación de la revisión consigo
+misma volvió a dar `inconclusive`. La reordenación supone alrededor del 84% de la suma de las medianas de las fases de `unique`.
+
+Seis de las ocho ejecuciones del mini PC alcanzaron un pico de RSS medido de 1.317 a 1.384 MiB. Las otras dos, ambas
+ejecuciones base que iban en segundo lugar en su ronda, llegaron a 2.264 y 2.292 MiB, y su latencia mediana quedó
+entre un 2% y un 8% por encima de la mediana de las otras seis en todas las cargas. Esas dos están entre las cuatro
+ejecuciones base de la tabla y marcan el ruido de `mixed-length` y `concurrent`. El código de la aplicación era el
+mismo en las ocho ejecuciones y no se conoce la causa, así que no juzgues la memoria en Linux por una sola ejecución.
+
+### Validación del informe v2 (14 de diciembre de 2026)
+
+Ejecutamos `pair --base-ref 74127fd0 --rounds 4` desde `1205351a` en cada equipo con 4.000 datos sintéticos.
+El hash del código de la aplicación coincidió en las dos revisiones. Las 16 ejecuciones pasaron los 48 casos
+de corrección. En cada equipo coincidieron las respuestas, las puntuaciones originales y las marcas de
+recuperación en las cuatro cargas. Las trazas no alteraron ninguna respuesta. En total se compararon
+6.400 pares de peticiones cronometradas entre los dos equipos.
+
+En la versión 1.13.6 cambió uno de los temas de los datos sintéticos. Para comparar con esta versión,
+vuelve a medir la base con los mismos datos.
+
+La tabla muestra la mediana de las cuatro ejecuciones base de cada métrica en milisegundos. Las trazas
+concurrentes ahora usan cuatro clientes e incluyen la espera por el reordenador compartido. Las cifras
+por fase de la carga concurrente de v1 se obtuvieron con una reproducción en serie.
+
+| Equipo | Carga | Mediana | p95 | Reordenación (con trazas) |
+|---|---|---:|---:|---:|
+| Mac M4 Max | unique | 232,4 | 897,1 | 231,1 |
+| | repeat | 222,7 | 823,8 | 197,5 |
+| | mixed-length | 293,6 | 359,5 | 242,4 |
+| | concurrent | 805,8 | 2.498,3 | 602,3 |
+| Mini PC | unique | 257,1 | 972,3 | 250,8 |
+| | repeat | 243,6 | 924,5 | 202,3 |
+| | mixed-length | 316,4 | 376,0 | 264,1 |
+| | concurrent | 924,6 | 2.904,1 | 709,7 |
+
+Ambas comparaciones devolvieron `inconclusive` (salida 4). El ruido en `unique` llegó al 6,6% en el Mac
+y al 6,5% en el mini PC, por encima del límite del 5% para `no-change`. Ninguna detectó una regresión.
+
+El pico de RSS durante las peticiones cronometradas osciló entre 1.199 y 1.319 MiB en el Mac. En siete
+ejecuciones del mini PC estuvo entre 1.350 y 1.479 MiB. La última ejecución base alcanzó 2.302 MiB. Las
+muestras de Linux mostraron que el aumento se concentró en memoria anónima, sobre todo en bloques de
+256 KiB, mientras la memoria asociada a archivos se mantuvo estable. La prueba se ejecutó fuera del
+contenedor del servidor. Estas mediciones no determinan la memoria que necesita el servidor.

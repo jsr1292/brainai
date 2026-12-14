@@ -60,6 +60,16 @@ async function bigProject() {
   return { ...s, c };
 }
 
+test('fitting a large brief checks project activity once, across all trial renders', async (t) => {
+  const { c, service } = await bigProject();
+  const quiet = t.mock.method(service, 'isQuiet');
+  const individual = t.mock.method(service, 'replacesOf');
+  const brief = dataOf(await c('project_brief', { project: 'big' }));
+  assert.ok(brief.shortened.decisions_as_excerpts > 0);
+  assert.equal(quiet.mock.callCount(), 1);
+  assert.equal(individual.mock.callCount(), 0, 'replacement history is read together');
+});
+
 test('a big project brief stays within the budget, with roadmap and latest status in full', async () => {
   const { c } = await bigProject();
   const text = await c('project_brief', { project: 'big' });

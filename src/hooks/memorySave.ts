@@ -8,6 +8,13 @@ import { pathToFileURL } from 'node:url';
 
 /** How many changes (edits, writes, shell commands) since the last save earn a reminder. */
 export const WORK_THRESHOLD = 12;
+
+/** The reminder threshold: BRAINAI_SAVE_THRESHOLD when it is a whole number of 1 or more, else the default. */
+export function workThreshold(env: NodeJS.ProcessEnv | Record<string, string | undefined>): number {
+  const v = (env.BRAINAI_SAVE_THRESHOLD ?? '').trim();
+  const n = /^\d+$/.test(v) ? Number(v) : 0;
+  return Number.isSafeInteger(n) && n >= 1 ? n : WORK_THRESHOLD;
+}
 const WORK = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash']);
 const SAVE = /^mcp__.+__(remember|update_memory|suggest_memories|write_page|edit_page_section)$/;
 const STATE_DAYS = 7;
@@ -314,13 +321,13 @@ export function readToolUses(transcript: string): ToolUse[] {
  * Whether to stop Claude with a reminder. `nudgedAt` is how many tool uses the transcript had at the last reminder,
  * so each stretch of work is reminded about once. Never blocks a stop that a stop hook already caused.
  */
-export function saveNudge(s: { tools: ToolUse[]; stopHookActive: boolean; nudgedAt: number }): { block: boolean; reason?: string; nudgedAt: number } {
+export function saveNudge(s: { tools: ToolUse[]; stopHookActive: boolean; nudgedAt: number }, threshold = WORK_THRESHOLD): { block: boolean; reason?: string; nudgedAt: number } {
   if (s.stopHookActive) return { block: false, nudgedAt: s.nudgedAt };
   let lastSave = -1;
   s.tools.forEach((t, i) => { if (SAVE.test(t.name)) lastSave = i; });
   const from = Math.max(lastSave + 1, s.nudgedAt);
   const work = s.tools.slice(from).filter(isWork).length;
-  if (work < WORK_THRESHOLD) return { block: false, nudgedAt: s.nudgedAt };
+  if (work < threshold) return { block: false, nudgedAt: s.nudgedAt };
   return { block: true, reason: REASON, nudgedAt: s.tools.length };
 }
 
@@ -354,7 +361,7 @@ function main(): void {
     const stateFile = join(dir, `memory-save-${(input.session_id ?? 'unknown').replace(/[^A-Za-z0-9-]/g, '')}.json`);
     let nudgedAt = 0;
     try { nudgedAt = Number((JSON.parse(readFileSync(stateFile, 'utf8')) as { nudgedAt?: number }).nudgedAt) || 0; } catch { /* first stop */ }
-    const r = saveNudge({ tools: readToolUses(readFileSync(input.transcript_path, 'utf8')), stopHookActive: false, nudgedAt });
+    const r = saveNudge({ tools: readToolUses(readFileSync(input.transcript_path, 'utf8')), stopHookActive: false, nudgedAt }, workThreshold(process.env));
     if (!r.block) return;
     writeFileSync(stateFile, JSON.stringify({ nudgedAt: r.nudgedAt }));
     process.stdout.write(JSON.stringify({ decision: 'block', reason: r.reason }));

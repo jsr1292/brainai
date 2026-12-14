@@ -39,6 +39,15 @@ export class DisagreementStore {
     return r && toDisagreement(r);
   }
 
+  /** Remove both open and settled disagreements from a ranked set without a query for each pair. */
+  unknownPairs<T extends { a: string; b: string }>(pairs: T[]): T[] {
+    if (!pairs.length) return [];
+    const keys = pairs.map(({ a, b }) => pairKey(a, b));
+    const known = new Set(this.db.prepare('SELECT pair FROM disagreements WHERE pair IN (SELECT value FROM json_each(?))')
+      .pluck().all(JSON.stringify(keys)) as string[]);
+    return pairs.filter((_, i) => !known.has(keys[i]!));
+  }
+
   get(id: string): Disagreement | undefined {
     const r = this.db.prepare('SELECT * FROM disagreements WHERE id = ?').get(id) as Row | undefined;
     return r && toDisagreement(r);

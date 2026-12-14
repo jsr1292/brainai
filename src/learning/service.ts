@@ -10,7 +10,7 @@ import type { DB } from '../db.js';
 import { notPushed, REPORT_FRESH_DAYS, type FolderMatch } from '../folders/match.js';
 import { looksLikeInstruction } from '../memory/instructionLike.js';
 import { looksLikeSecret } from '../memory/secrets.js';
-import { isLifeArea } from '../projects/service.js';
+import { isLifeArea, projectAreas } from '../projects/service.js';
 import type { Area, Project } from '../projects/types.js';
 import { LearningStore, type CheckRow } from './store.js';
 import {
@@ -23,6 +23,16 @@ const DAY_MS = 86_400_000;
 export const HANDBOOK_PROJECT = 'developer-handbook';
 /** How bad a status is, for "the worse of the report and the hand status wins". */
 const SEVERITY: Record<CheckStatus, number> = { not_needed: 0, done: 1, look: 2, todo: 3 };
+
+/** A hand status holds until the folder report gets worse. "Not needed" always holds. */
+function handHolds(hand: Pick<CheckRow, 'status' | 'reportAtSet'>, report: CheckStatus | null): boolean {
+  return hand.status === 'not_needed' || report === null || SEVERITY[report] <= SEVERITY[hand.reportAtSet ?? hand.status];
+}
+
+/** First unsnoozed area that still needs attention, in learning order. */
+export function nextAreaOf(areas: AreaState[] | null): CheckArea | null {
+  return areas?.find((a) => (a.status === 'todo' || a.status === 'look') && a.snoozedUntil === null)?.area ?? null;
+}
 
 export class LearningError extends SayableError {
   constructor(readonly code: 'invalid' | 'not_found', message: string, say?: Say) { super(message, say); }
@@ -60,8 +70,8 @@ export class LearningService {
   }
 
   /** Open or parked projects that are not an area of life (finances, health…); ideas and finished ones have none. */
-  inScope(p: Project): boolean {
-    return (p.state === 'open' || p.state === 'parked') && !isLifeArea(p, this.projects.areaOf?.(p.name) ?? p.area) && p.name !== HANDBOOK_PROJECT;
+  inScope(p: Project, area = this.projects.areaOf?.(p.name) ?? p.area): boolean {
+    return (p.state === 'open' || p.state === 'parked') && !isLifeArea(p, area) && p.name !== HANDBOOK_PROJECT;
   }
 
   private project(name: string): Project | undefined {
@@ -82,21 +92,21 @@ export class LearningService {
   areas(name: string, folders?: FolderMatch): AreaState[] | null {
     const p = this.project(name);
     if (!p || !this.inScope(p)) return null;
+    return this.areaStates(p.name, this.store.checks(p.name), this.store.snoozes(p.name), folders);
+  }
+
+  private areaStates(name: string, checks: CheckRow[], snoozes: Map<CheckArea, string> | undefined, folders?: FolderMatch): AreaState[] {
     const now = this.now();
-    const hand = new Map(this.store.checks(p.name).map((r) => [r.area, r]));
-    const snoozes = this.store.snoozes(p.name);
+    const hand = new Map(checks.map((r) => [r.area, r]));
     return CHECK_AREAS.map((area): AreaState => {
       const h = hand.get(area);
-      const until = snoozes.get(area);
+      const until = snoozes?.get(area);
       const snoozedUntil = until && until > now.toISOString() ? until : null;
       const base = { area, snoozedUntil, automatic: h?.automatic ?? false };
       const fromHand = (r: CheckRow, status: ShownStatus = r.status): AreaState => ({ ...base, status, note: r.note, setBy: r.setBy, setAt: r.setAt, source: 'hand' });
       if (area === 'safe') {
-        const report = this.reported(p.name, folders);
-        // A hand status holds until the report is worse than when it was set (a folder kept out of git on purpose stays
-        // done); with no report at the time, worse than the hand status itself. "Not needed" always holds.
-        const baseline = h?.reportAtSet ?? h?.status;
-        if (h && (h.status === 'not_needed' || report === null || SEVERITY[report] <= SEVERITY[baseline!])) return fromHand(h);
+        const report = this.reported(name, folders);
+        if (h && handHolds(h, report)) return fromHand(h);
         if (report !== null) return { ...base, status: report, note: null, setBy: null, setAt: null, source: 'report' };
         return { ...base, status: 'unknown', note: null, setBy: null, setAt: null, source: 'none' };
       }
@@ -132,7 +142,7 @@ export class LearningService {
 
   /** The area to bring up next for a project: the first not started or worth-a-look one in learning order, not snoozed. */
   nextArea(name: string, folders?: FolderMatch): CheckArea | null {
-    return this.areas(name, folders)?.find((a) => (a.status === 'todo' || a.status === 'look') && a.snoozedUntil === null)?.area ?? null;
+    return nextAreaOf(this.areas(name, folders));
   }
 
   /**
@@ -141,10 +151,23 @@ export class LearningService {
    * exists only on the Mac is exactly what must not go unseen.
    */
   safeWarning(name: string, folders?: FolderMatch): boolean {
-    const areas = this.areas(name, folders);
-    if (areas === null) return this.project(name) !== undefined && this.reported(this.project(name)!.name, folders) === 'look';
-    const safe = areas.find((a) => a.area === 'safe')!;
-    return safe.source === 'report' && (safe.status === 'look' || safe.status === 'todo');
+    const p = this.project(name);
+    if (!p) return false;
+    return this.safeWarnings([p], folders ?? this.folders.match(), (n) => this.projects.areaOf?.(n) ?? p.area).has(p.name);
+  }
+
+  /** Project cards already have canonical registry rows and a single folder report. */
+  safeWarnings(projects: Project[], folders: FolderMatch, areaOf: (name: string) => Area | null): Set<string> {
+    const warnings = new Set<string>();
+    if (!folders.byProject.size) return warnings;
+    const checks = this.store.safetyChecks();
+    for (const p of projects) {
+      const report = this.reported(p.name, folders);
+      if (report !== 'look' && report !== 'todo') continue;
+      const hand = checks.get(p.name);
+      if (this.inScope(p, areaOf(p.name)) ? !hand || !handHolds(hand, report) : report === 'look') warnings.add(p.name);
+    }
+    return warnings;
   }
 
   recordLesson(t: { title: string; level: LessonLevel; project?: string; pageId?: string }, by: string): HandbookTopic {
@@ -180,22 +203,31 @@ export class LearningService {
     this.store.forgetProject(name);
   }
 
-  /** Every project that has the five areas, by name. */
-  scopeNames(): string[] {
-    return (this.projects.list?.() ?? []).filter((p) => this.inScope(p)).map((p) => p.name);
-  }
-
-  /** Records, for the week starting `week` (its Monday), how many in-scope projects stand where in each area; once per week, replaced on a later view. */
-  snapshot(week: string): void {
+  /** Record this week's totals and return the very same five areas for the Map's rows and next suggestion. */
+  snapshot(week: string, folders: FolderMatch = this.folders.match()): Map<string, AreaState[]> {
+    const projects = this.projects.list?.() ?? [];
+    const areaOf = projectAreas(projects);
+    const checks = new Map<string, CheckRow[]>();
+    for (const row of this.store.checks()) {
+      const rows = checks.get(row.project) ?? [];
+      rows.push(row);
+      checks.set(row.project, rows);
+    }
+    const snoozes = this.store.allSnoozes();
+    const states = new Map<string, AreaState[]>();
     const counts = new Map<string, number>();
-    for (const name of this.scopeNames()) {
-      for (const a of this.areas(name) ?? []) counts.set(`${a.area}\n${a.status}`, (counts.get(`${a.area}\n${a.status}`) ?? 0) + 1);
+    for (const p of projects) {
+      if (!this.inScope(p, areaOf(p.name))) continue;
+      const areas = this.areaStates(p.name, checks.get(p.name) ?? [], snoozes.get(p.name), folders);
+      states.set(p.name, areas);
+      for (const a of areas) counts.set(`${a.area}\n${a.status}`, (counts.get(`${a.area}\n${a.status}`) ?? 0) + 1);
     }
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM map_snapshots WHERE week = ?').run(week);
       const put = this.db.prepare('INSERT INTO map_snapshots(week, area, status, count) VALUES (?, ?, ?, ?)');
       for (const [k, n] of counts) { const [area, status] = k.split('\n'); put.run(week, area, status, n); }
     })();
+    return states;
   }
 
   /** The recorded weeks, newest `weeks` of them, oldest first. */

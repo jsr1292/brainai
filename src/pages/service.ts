@@ -96,16 +96,12 @@ export class PageService {
     return t;
   }
 
-  private projectExists(name: string): boolean {
-    return this.registry.get(name) !== undefined || this.memoryStore.list({ project: name, limit: 1, replaced: 'include' }).length > 0;
-  }
-
   /** The real project for a name (aliases followed), or null for none; refused when there is no such project. */
   private project(name: string | null | undefined): string | null {
     const raw = name?.trim();
     if (!raw) return null;
     const real = this.memories.projectNamed(raw);
-    if (!this.projectExists(real)) throw invalid(`No project named ${raw}`, { key: 'err.page.noProject', params: { name: raw } });
+    if (!this.memories.projectExists(real)) throw invalid(`No project named ${raw}`, { key: 'err.page.noProject', params: { name: raw } });
     return real;
   }
 
@@ -168,7 +164,7 @@ export class PageService {
       const page = this.store.byTitle(l.target);
       if (page) { if (page.id !== id) out.push({ kind: 'page', target: page.id }); continue; }
       const real = this.memories.projectNamed(l.target);
-      if (this.projectExists(real)) out.push({ kind: 'project', target: real });
+      if (this.memories.projectExists(real)) out.push({ kind: 'project', target: real });
     }
     return out;
   }
@@ -421,7 +417,7 @@ export class PageService {
       const page = this.store.byTitle(target);
       if (page) return { href: `/pages/${page.id}`, label: page.title };
       const real = this.memories.projectNamed(target);
-      return this.projectExists(real) ? { href: `/?project=${encodeURIComponent(real)}#panel`, label: target } : null;
+      return this.memories.projectExists(real) ? { href: `/?project=${encodeURIComponent(real)}#panel`, label: target } : null;
     };
   }
 
@@ -458,12 +454,12 @@ export class PageService {
     const key = (pageId: string, anchor: string) => `${pageId}\n${anchor}`;
     const scores = new Map<string, number>();
     const add = (k: string, weight: number, rank: number) => scores.set(k, (scores.get(k) ?? 0) + weight / (RRF_K + rank));
-    const allowed = accept === undefined ? undefined : new Set(this.store.headers().filter(accept).map((p) => p.id));
-    if (allowed?.size === 0) return [];
+    const allowed = accept === undefined ? undefined : this.store.headers().filter(accept).map((p) => p.id);
+    if (allowed?.length === 0) return [];
     const q = toFtsQuery(text);
-    const fts = q ? this.store.ftsSections(q, CANDIDATES, allowed && [...allowed]) : [];
+    const fts = q ? this.store.ftsSections(q, CANDIDATES, allowed) : [];
     // Keywords only while no search model is ready (a zero question vector) or the vectors are another model's.
-    const stored = this.store.sectionEmbeddings().filter((e) => allowed === undefined || allowed.has(e.pageId));
+    const stored = isZeroVector(vector) ? [] : this.store.sectionEmbeddings(allowed);
     const meaning = byMeaning(vector, stored);
     fts.forEach((s, i) => add(key(s.pageId, s.anchor), meaning ? this.keywordWeightOf() : 1, i + 1));
     (meaning ? stored : [])
@@ -472,15 +468,19 @@ export class PageService {
       .sort((a, b) => b.sim - a.sim)
       .slice(0, CANDIDATES)
       .forEach((e, i) => add(e.k, 1, i + 1));
-    const sections = new Map<string, StoredSection[]>();
+    const matches = new Map<string, { page: Page; sections: Omit<StoredSection, 'embedding'>[] }>();
     const out: { page: Page; anchor: string; heading: string; headingPath: string; snippet: string; instructionLike: boolean }[] = [];
     for (const [k] of [...scores.entries()].sort((a, b) => b[1] - a[1])) {
       if (out.length >= limit) break;
       const [pageId, anchor] = k.split('\n') as [string, string];
-      const page = this.store.get(pageId);
-      if (!page || page.deletedAt !== null) continue;
-      if (!sections.has(pageId)) sections.set(pageId, this.store.sections(pageId));
-      const all = sections.get(pageId)!;
+      let match = matches.get(pageId);
+      if (!match) {
+        const page = this.store.get(pageId);
+        if (!page || page.deletedAt !== null) continue;
+        match = { page, sections: this.store.sectionText(pageId) };
+        matches.set(pageId, match);
+      }
+      const { page, sections: all } = match;
       const i = all.findIndex((x) => x.anchor === anchor);
       const s = all[i];
       // B10: where the section sits (a subsection under its section) and the passage that matched.
@@ -511,17 +511,20 @@ export class PageService {
   }
 
   /** Open projects with at least one fact and no live page yet, by name. */
-  withoutPage(): string[] {
+  withoutPage(live: PageHeader[] = this.headers()): string[] {
+    const withFacts = new Set(this.memoryStore.listProjects({ withoutProfile: true }).map((p) => p.project));
+    const aliases = new Map(this.memories.aliases().map((a) => [a.alias, a.project]));
+    const withPages = new Set<string>();
+    for (const p of live) if (p.project !== null) withPages.add(aliases.get(p.project) ?? p.project);
     return this.registry.list()
-      .filter((p) => parentOf(p.name) === null && p.state === 'open' && this.memoryStore.list({ project: p.name, limit: 1 }).some((m) => m.kind !== 'profile'))
-      .filter((p) => this.forProject(p.name).length === 0)
+      .filter((p) => parentOf(p.name) === null && p.state === 'open' && withFacts.has(p.name) && !withPages.has(p.name))
       .map((p) => p.name)
       .sort();
   }
 }
 
 /** B10: a section's place in its page: "Section › Subsection" for a subsection, its own heading otherwise. */
-export function headingPath(sections: StoredSection[], i: number): string {
+export function headingPath(sections: Pick<StoredSection, 'level' | 'heading'>[], i: number): string {
   const s = sections[i]!;
   if (s.level < 3) return s.heading;
   for (let j = i - 1; j >= 0; j--) if (sections[j]!.level === 2) return `${sections[j]!.heading} › ${s.heading}`;

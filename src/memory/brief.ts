@@ -26,24 +26,30 @@ export interface Brief {
   founding: number;
 }
 
+/** The same decision ordering and cap apply to a project and to each ancestor it inherits from. */
+function briefDecisions(memories: Memory[]) {
+  const all = memories.filter((m) => m.kind === 'decision' && !isStatus(m))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const decisions = all.length <= MAX_DECISIONS
+    ? all
+    : [...all.slice(0, FOUNDING_DECISIONS), ...all.slice(-(MAX_DECISIONS - FOUNDING_DECISIONS))];
+  return { decisions, omitted: all.length - decisions.length };
+}
+
 /** Everything active in one project, or undefined when it has no active memories. */
 export function projectBrief(store: MemoryStore, project: string): Brief | undefined {
   const memories = store.list({ project });
   if (memories.length === 0) return undefined;
   const statuses = memories.filter(isStatus);
-  const decisions = memories.filter((m) => m.kind === 'decision' && !isStatus(m))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const keptStatuses = statuses.slice(0, MAX_STATUSES);
-  const keptDecisions = decisions.length <= MAX_DECISIONS
-    ? decisions
-    : [...decisions.slice(0, FOUNDING_DECISIONS), ...decisions.slice(-(MAX_DECISIONS - FOUNDING_DECISIONS))];
+  const { decisions, omitted } = briefDecisions(memories);
   return {
     project,
     roadmap: memories.find((m) => m.kind === 'roadmap') ?? null,
     statuses: keptStatuses,
-    decisions: keptDecisions,
-    omitted: statuses.length - keptStatuses.length + decisions.length - keptDecisions.length,
-    founding: decisions.length > MAX_DECISIONS ? FOUNDING_DECISIONS : 0,
+    decisions,
+    omitted: statuses.length - keptStatuses.length + omitted,
+    founding: omitted > 0 ? FOUNDING_DECISIONS : 0,
   };
 }
 
@@ -53,10 +59,7 @@ export function projectBrief(store: MemoryStore, project: string): Brief | undef
  * Each ancestor keeps what its own brief keeps (founding decisions and the newest ones, at most MAX_DECISIONS).
  */
 export function inheritedFor(store: MemoryStore, project: string, canSee: (p: string) => boolean): { from: string; decisions: Memory[]; omitted: number }[] {
-  return ancestorsOf(project).filter(canSee).map((from) => {
-    const decisions = projectBrief(store, from)?.decisions ?? [];
-    // How many of the ancestor's own decisions its brief leaves out (past MAX_DECISIONS): the brief's not_included, for decisions.
-    const total = store.list({ project: from }).filter((m) => m.kind === 'decision' && !isStatus(m)).length;
-    return { from, decisions, omitted: total - decisions.length };
-  });
+  return ancestorsOf(project).filter(canSee).map((from) => ({
+    from, ...briefDecisions(store.list({ project: from, kind: 'decision' })),
+  }));
 }

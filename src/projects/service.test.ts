@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../db.js';
+import { LearningService } from '../learning/service.js';
+import type { FolderMatch } from '../folders/match.js';
 import { createFakeEmbedder } from '../memory/fakeEmbedder.js';
 import { MAX_ROADMAP, MemoryService } from '../memory/service.js';
 import { MemoryStore } from '../memory/store.js';
@@ -31,6 +33,67 @@ function make(start = '2026-11-03T10:00:00Z') {
 }
 const roadmapText = (m: MemoryService, p: string) => m.roadmapOf(p)!.content;
 const isInvalid = (msg: RegExp) => (e: unknown) => e instanceof ProjectError && e.code === 'invalid' && msg.test(e.message);
+
+test('home, health and what is left prepare a fixed number of queries as projects grow', (t) => {
+  const { db, now, store, registry, memories } = make();
+  const report: FolderMatch = { byProject: new Map(), unmatched: [], receivedAt: now().toISOString(), device: 'Mac' };
+  const folders = { match: () => report };
+  const learning = new LearningService(db, now, folders, {
+    get: (n) => registry.get(n), named: (n) => memories.projectNamed(n), areaOf: (n) => registry.areaOf(n),
+  });
+  const projects = new ProjectsService(registry, memories, store, undefined, undefined, folders, learning);
+  const prepare = t.mock.method(db, 'prepare');
+  function counts(size: number) {
+    for (let i = report.byProject.size; i < size; i++) {
+      const name = 'app-' + i;
+      store.insert({ project: name, kind: 'roadmap', content: 'Now: ship', tags: [], embedding: new Float32Array(2), by: 'ai' });
+      report.byProject.set(name, { name, git: true, branch: 'main', uncommitted: 0, unpushed: 1, lastCommit: null, remotes: [] });
+    }
+    prepare.mock.resetCalls();
+    const cards = projects.home(now()).open;
+    assert.equal(cards.length, size);
+    assert.ok(cards.every((c) => c.safeWarning && c.next === 'ship'));
+    const home = prepare.mock.callCount();
+    prepare.mock.resetCalls();
+    assert.equal(projects.healthAll(now()).size, size);
+    const health = prepare.mock.callCount();
+    prepare.mock.resetCalls();
+    assert.equal(memories.whatsLeft(now()).projects.length, size);
+    return { home, health, left: prepare.mock.callCount() };
+  }
+  const small = counts(2);
+  assert.deepEqual(counts(20), small);
+});
+
+test('a project named constructor can have children just like any other root', () => {
+  const { registry, projects, now } = make();
+  registry.create('constructor', { state: 'open', area: 'tools' }, 'owner');
+  assert.equal(projects.home(now()).subs['constructor'], undefined);
+  registry.create('constructor/ui', { state: 'open' }, 'owner');
+  assert.deepEqual(projects.home(now()).subs['constructor'].map((c) => c.project.name), ['constructor/ui']);
+});
+
+test('a replaced status counts as card activity but not progress or current roadmap activity', () => {
+  const { store, memories, projects, now, tick } = make();
+  const base = { project: 'garden', tags: [], embedding: new Float32Array(2), by: 'ai' };
+  store.insert({ ...base, kind: 'roadmap', content: 'Now: ship' });
+  const kept = store.insert({ ...base, kind: 'decision', content: 'First update', tags: ['status'] });
+  tick(30 * DAY);
+  const replaced = store.insert({ ...base, kind: 'summary', content: 'Accidental update' });
+  const revision = store.supersessions.add(replaced.id, kept.id, 'owner');
+  tick(DAY);
+  const deleted = store.insert({ ...base, kind: 'summary', content: 'Deleted update' });
+  store.softDelete(deleted.id, 'owner');
+  const card = projects.home(now()).open[0]!;
+  assert.equal(card.lastTouched, replaced.updatedAt);
+  assert.equal(card.health?.state, 'stuck');
+  assert.deepEqual(projects.healthFor('garden', now()), card.health);
+  assert.deepEqual(projects.healthAll(now()).get('garden'), card.health);
+  assert.equal(memories.whatsLeft(now()).projects[0]!.lastActivity, kept.updatedAt);
+  store.supersessions.undo(revision.id, 'owner');
+  assert.equal(projects.home(now()).open[0]!.health?.state, 'on_track');
+  assert.equal(memories.whatsLeft(now()).projects[0]!.lastActivity, replaced.updatedAt);
+});
 
 test('home sorts and groups: on the go in pin order, other open projects newest first, personal, ideas, parked and done', async () => {
   const { memories, registry, projects, now, tick } = make();
@@ -522,7 +585,7 @@ test('next takes the roadmap\'s Now before its first Next', async () => {
 test('a card says when its work is not safe, from the learning layer', async () => {
   const { db, memories, registry, store } = make();
   await memories.remember({ kind: 'decision', content: 'pizza uses something particular', project: 'pizza', newProject: true }, ai);
-  const p = new ProjectsService(registry, memories, store, undefined, undefined, undefined, { safeWarning: (n: string) => n === 'pizza' });
+  const p = new ProjectsService(registry, memories, store, undefined, undefined, undefined, { safeWarnings: () => new Set(['pizza']) });
   void db;
   assert.equal(p.home(new Date()).sections.flatMap((s) => [...s.live, ...s.quiet])[0]!.safeWarning, true);
 });

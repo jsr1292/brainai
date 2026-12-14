@@ -1,3 +1,4 @@
+import { embeddingFromBlob } from '../memory/store.js';
 import { randomUUID } from 'node:crypto';
 import type { Clock } from '../clock.js';
 import type { DB } from '../db.js';
@@ -17,7 +18,6 @@ interface VersionRow { page_id: string; version: number; title: string; project:
 interface SectionRow { anchor: string; position: number; heading: string; level: number; text: string; embedding: Buffer; instruction_like: number }
 
 const toBlob = (v: Float32Array) => Buffer.from(v.buffer, v.byteOffset, v.byteLength);
-const fromBlob = (b: Buffer) => new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 
 /** A NULL column (a row written before migration 23 filled it) falls back to the last save. */
 const caughtOf = (r: Omit<PageRow, 'body' | 'title_key'>): CaughtUp => ({
@@ -215,12 +215,23 @@ export class PageStore {
 
   sections(id: string): StoredSection[] {
     return (this.db.prepare('SELECT * FROM page_sections WHERE page_id = ? ORDER BY position').all(id) as SectionRow[])
-      .map((r) => ({ anchor: r.anchor, position: r.position, heading: r.heading, level: r.level, text: r.text, embedding: fromBlob(r.embedding), instructionLike: r.instruction_like === 1 }));
+      .map((r) => ({ anchor: r.anchor, position: r.position, heading: r.heading, level: r.level, text: r.text, embedding: embeddingFromBlob(r.embedding), instructionLike: r.instruction_like === 1 }));
   }
 
-  sectionEmbeddings(): { pageId: string; anchor: string; embedding: Float32Array }[] {
-    return (this.db.prepare('SELECT s.page_id, s.anchor, s.embedding FROM page_sections s JOIN pages p ON p.id = s.page_id WHERE p.deleted_at IS NULL')
-      .all() as { page_id: string; anchor: string; embedding: Buffer }[]).map((r) => ({ pageId: r.page_id, anchor: r.anchor, embedding: fromBlob(r.embedding) }));
+  /** Search results need the section text and heading hierarchy, never a second copy of the vectors. */
+  sectionText(id: string): Omit<StoredSection, 'embedding'>[] {
+    const rows = this.db.prepare(`SELECT anchor, position, heading, level, text, instruction_like FROM page_sections
+      WHERE page_id = ? ORDER BY position`).all(id) as Omit<SectionRow, 'embedding'>[];
+    return rows.map(({ instruction_like, ...r }) => ({ ...r, instructionLike: instruction_like === 1 }));
+  }
+
+  sectionEmbeddings(pageIds?: string[]): { pageId: string; anchor: string; embedding: Float32Array }[] {
+    // Filtering by the page index can change the order of tied matches. Keep the table's insertion order.
+    const only = pageIds === undefined ? '' : 'AND s.page_id IN (SELECT value FROM json_each(?))';
+    const rows = this.db.prepare(`SELECT s.page_id, s.anchor, s.embedding FROM page_sections s JOIN pages p ON p.id = s.page_id
+      WHERE p.deleted_at IS NULL ${only} ORDER BY s.rowid`).all(...(pageIds === undefined ? [] : [JSON.stringify(pageIds)])) as
+      { page_id: string; anchor: string; embedding: Buffer }[];
+    return rows.map((r) => ({ pageId: r.page_id, anchor: r.anchor, embedding: embeddingFromBlob(r.embedding) }));
   }
 
   /** Sections matching the keywords, best first; with `pageIds`, only sections of those pages. */

@@ -527,7 +527,7 @@ export class MemoryService {
 
   /** A project with memories, or with a row in the projects registry (an idea added on the home screen, an adopted folder). */
   projectExists(project: string): boolean {
-    return this.store.list({ project, limit: 1, replaced: 'include' }).length > 0 || this.store.projectState(project) !== undefined;
+    return this.store.projectExists(project);
   }
 
   /**
@@ -536,7 +536,7 @@ export class MemoryService {
    */
   newerStatus(m: Memory): Memory | undefined {
     if (m.project === null || !isStatus(m)) return undefined;
-    const statuses = this.store.list({ project: m.project }).filter(isStatus);
+    const statuses = this.store.currentStatuses(m.project);
     // Newer ones come first. Statuses kept as separate work, or confirmed as all current, are not "newer" than each other.
     for (const s of statuses) {
       if (s.id === m.id) return undefined;
@@ -804,7 +804,7 @@ export class MemoryService {
     if (named.length === 0) return [];
     return [...named].flatMap((p) => {
       const roadmap = this.roadmapOf(p);
-      const status = this.store.list({ project: p }).find(isStatus);
+      const status = this.store.currentStatuses(p, 1)[0];
       return [roadmap, status].filter((m): m is Memory => m !== undefined);
     });
   }
@@ -1441,7 +1441,7 @@ export class MemoryService {
 
   /** The project's live statuses, newest first (at most 3). */
   statusesOf(project: string): Memory[] {
-    return this.store.list({ project }).filter(isStatus).slice(0, 3);
+    return this.store.currentStatuses(project, 3);
   }
 
   /** The project's roadmap, if it has one. */
@@ -1462,14 +1462,10 @@ export class MemoryService {
   /** Every project with a roadmap, newest activity first, each with its state. */
   roadmapProjects(now: Date): ProjectLeft[] {
     const cutoff = new Date(now.getTime() - QUIET_DAYS * DAY_MS).toISOString();
-    return this.store.list({ kind: 'roadmap' })
-      .filter((m) => m.project !== null)
-      .map((roadmap): ProjectLeft => {
-        const lastActivity = this.store.list({ project: roadmap.project!, limit: 1 })[0]!.updatedAt;
-        const quiet = lastActivity < cutoff;
-        const state: ProjectState = this.store.projectState(roadmap.project!) ?? 'open';
-        return { project: roadmap.project!, roadmap, parsed: parseRoadmap(roadmap.content), lastActivity, quiet, state };
-      })
+    return this.store.roadmapsWithActivity()
+      .map(({ project, roadmap, lastActivity, state }): ProjectLeft => ({
+        project, roadmap, parsed: parseRoadmap(roadmap.content), lastActivity, quiet: lastActivity < cutoff, state,
+      }))
       .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity));
   }
 
@@ -2106,18 +2102,22 @@ export class MemoryService {
     const cut = this.closeNudgeCut();
     const facts = [...new Map(given.map((m) => [m.id, m])).values()].filter((m) => !m.deletedAt && m.kind !== 'roadmap' && !isStatus(m));
     const vectors = this.store.embeddingsOf(facts.map((m) => m.id));
-    const project = (x: Memory) => (x.project === null ? null : this.canonical(x.project));
+    const projects = new Map<string, string>();
+    for (const { project } of facts) {
+      if (project !== null && !projects.has(project)) projects.set(project, this.canonical(project));
+    }
+    const names = facts.map((m) => m.project === null ? null : projects.get(m.project));
     const out: { a: string; b: string; similarity: number }[] = [];
     for (let i = 0; i < facts.length; i++) {
       for (let j = i + 1; j < facts.length; j++) {
         const a = facts[i]!, b = facts[j]!;
         const va = vectors.get(a.id), vb = vectors.get(b.id);
-        if (!va || !vb || a.kind !== b.kind || project(a) !== project(b)) continue;
+        if (!va || !vb || a.kind !== b.kind || names[i] !== names[j]) continue;
         const similarity = cosine(va, vb);
-        if (similarity >= cut && !this.store.disagreements.forPair(a.id, b.id)) out.push({ a: a.id, b: b.id, similarity });
+        if (similarity >= cut) out.push({ a: a.id, b: b.id, similarity });
       }
     }
-    return out.sort((x, y) => y.similarity - x.similarity).slice(0, limit);
+    return this.store.disagreements.unknownPairs(out).sort((x, y) => y.similarity - x.similarity).slice(0, limit);
   }
 
   /** Every fact in an open disagreement, with the facts it disagrees with (and their projects, to check visibility). */
@@ -2165,11 +2165,23 @@ export class MemoryService {
     return this.store.get(row.oldId)!;
   }
 
-  /** The facts this one replaced directly: live rows, not deleted, oldest first. */
+  /** The facts each result replaced directly, oldest first, excluding deleted or undone rows. */
+  replacesOfMany(ids: string[]): Map<string, Memory[]> {
+    const rows = this.store.supersessions.liveByMany(ids);
+    const old = this.store.getMany(rows.map((r) => r.oldId));
+    const out = new Map<string, Memory[]>();
+    for (const { newId, oldId } of rows) {
+      const m = old.get(oldId);
+      if (!m || m.deletedAt !== null) continue;
+      const group = out.get(newId) ?? [];
+      group.push(m);
+      out.set(newId, group);
+    }
+    return out;
+  }
+
   replacesOf(id: string): Memory[] {
-    return this.store.supersessions.liveBy(id)
-      .map((r) => this.store.get(r.oldId))
-      .filter((m): m is Memory => m !== undefined && m.deletedAt === null);
+    return this.replacesOfMany([id]).get(id) ?? [];
   }
 
   /** What replaced a fact: its live row and the end of its chain (`end` null when that fact is deleted); null when current. */

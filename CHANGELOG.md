@@ -4,6 +4,14 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.6 (2026-12-14)
+
+Nothing to do when updating.
+
+- **Faster project views and search.** The project board, health dashboard and project briefs fetch related information in batches. Searching memories and pages also does less work on each request. Search ranking stays the same.
+- **Choose how often you get save reminders.** Claude Code, Codex and Cursor still remind you after 12 changes since your last save. To change that, set `BRAINAI_SAVE_THRESHOLD` to a positive whole number in the tool's environment.
+- **For contributors.** Run `npm run bench:recall -- run --models real` with local models installed to measure recall speed and check that results and access permissions stay the same on synthetic data.
+
 ## 1.13.5 (2026-12-10)
 
 Nothing to do when updating.

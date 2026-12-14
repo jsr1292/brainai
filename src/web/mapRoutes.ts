@@ -2,6 +2,7 @@ import { coachingOn } from '../learning/coaching.js';
 import { coachingOffView } from './coachingOff.js';
 /** GET /map: every project against the five areas (spec 2026-11-11), owner only; viewing it records this week's counts. */
 import { Router } from 'express';
+import { nextAreaOf } from '../learning/service.js';
 import { CHECK_AREAS, type CheckArea } from '../learning/types.js';
 import { weekOf } from '../memory/digest.js';
 import type { AppDeps } from './app.js';
@@ -22,12 +23,12 @@ export function mapRoutes(d: AppDeps): Router {
     const now = d.now();
     // One read of the Mac's folder report for the whole page, not one per project.
     const folders = d.folders.match();
-    d.learning.snapshot(weekOf(now).monday);
-    const home = d.projects.home(now);
+    const snapshot = d.learning.snapshot(weekOf(now).monday, folders);
+    const home = d.projects.home(now, { folders });
     const sections = home.sections
       .map((s) => {
         const row = (c: ProjectCard): MapRow[] => {
-          const areas = d.learning.areas(c.project.name, folders);
+          const areas = snapshot.get(c.project.name);
           return areas ? [{ name: c.project.name, areas, next: c.next }] : [];
         };
         // A sub-project is not a tile of its own (Home.subs): it sits on the Map right after its root, and under a root that is
@@ -40,7 +41,7 @@ export function mapRoutes(d: AppDeps): Router {
       .filter((s) => s.rows.length > 0);
     // The next thing to learn: the earliest area in learning order that any project has waiting, on the first such project.
     let learnNext: MapView['learnNext'] = null;
-    const nexts = sections.flatMap((s) => s.rows).map((r) => ({ project: r.name, area: d.learning.nextArea(r.name, folders) }))
+    const nexts = sections.flatMap((s) => s.rows).map((r) => ({ project: r.name, area: nextAreaOf(r.areas) }))
       .filter((x): x is { project: string; area: CheckArea } => x.area !== null);
     for (const area of CHECK_AREAS) { const hit = nexts.find((x) => x.area === area); if (hit) { learnNext = hit; break; } }
     const view: MapView = { sections, total: sections.reduce((n, s) => n + s.rows.length, 0), learnNext, history: d.learning.history(MAP_WEEKS), now };

@@ -426,3 +426,181 @@ into `bench-results/cache/` and checks their SHA-256s; a file that doesn't match
 print as a table and are written to `bench-results/locomo-<date>-top<limit>.json` (`-norerank` added without the
 reranker, `-original` with LoCoMo's own evidence), with the models and settings used and each question's rank, so two
 runs can be compared question by question. Nothing from LoCoMo or the audit is kept in the repository.
+
+## Recall speed and parity (`npm run bench:recall`)
+
+This benchmark times the full MCP `recall` request and checks that a faster revision still returns the same
+facts, order, pages and reply flags, respects access and edits, and marks the same facts as recalled. It measures
+process startup and the first request separately, then discards 20 warm-up requests before timing 200 requests per
+workload. The cold and warm-up questions are separate from the timed questions. Only the repeat workload cycles its
+questions. The concurrent workload has four clients, one with limited project access. The full and limited clients
+ask the same visibility question concurrently, and every timed limited reply is checked for restricted content.
+The report includes median and p95 latency, CPU time per request, timed peak RSS and concurrent throughput.
+
+The harness builds its own service wiring, so its startup figures cover the benchmark process and model loading.
+A separate traced pass uses the first 50 requests per workload (or all 30 in quick mode) to report medians for
+embedding, retrieval, reranking, page search and reply preparation. The concurrent trace runs the same four
+client streams in parallel. Phase durations include time waiting for shared models. Padding estimates are
+calculated after all clients finish. Retrieval and reply preparation are calculated
+from the time remaining after the other phases. The `paddingEstimate` field uses token counts capped at the model
+limit and assumes sequential batches of `RERANK_BATCH` in call order. A batching experiment needs its own
+measurement of the actual batch shapes.
+
+The fixture is a seeded, disposable brain with 4,000 synthetic facts across public and restricted projects, in English
+and Spanish, with pages, varied passage lengths, near ties and replaced facts. Correctness cases cover lists, date and
+project filters, restricted excerpts and identical questions after edits or access changes.
+
+```bash
+npm run bench:recall -- run --models real --label base
+npm run bench:recall -- compare bench-results/recall/base.json bench-results/recall/candidate.json --target unique
+npm run bench:recall -- pair --base-ref HEAD --candidate-dir . --rounds 4 --target unique --label paired
+```
+
+The example compares the last commit (`HEAD`) with your working tree, including uncommitted changes.
+The revision IDs in the historical measurements refer to the development repository.
+
+Install the local models with `npm run model` first. `run` writes one report in `bench-results/recall/`.
+For a two-file comparison, both reports must use the same harness source hash and dependency lock hash, along
+with compatible models, host, threads, fixture and workload settings. The application commits may differ.
+Harness commit and dirty status are recorded for context. A two-file comparison checks parity with one round
+of evidence, so a real-model timing result is inconclusive.
+
+`pair` takes disposable snapshots of both application trees, including the current checkout when it is the
+candidate. Use `--base-dir DIR` to snapshot a base checkout or `--base-ref REF` for a temporary detached worktree.
+Both snapshots use this checkout's harness and the candidate's installed dependencies. A dependency lockfile
+difference makes the pair incompatible before any child runs. Each child hashes the application source it runs.
+A source hash change on either side between rounds makes the pair incompatible. Temporary worktrees and
+snapshots are cleaned up on completion or interruption via SIGHUP, SIGINT or SIGTERM. A child exits when its
+parent disappears, and `--child-timeout-min` sets its time limit (45 minutes by default, including priming).
+
+Before round one, an untimed base child builds the fixture to prime the shared passage cache. Every run
+re-embeds the same 24 sample passages across both languages and all three length bands before fixture building.
+For each cached sample, cosine similarity to the live vector must be at least 0.9999. If validation fails,
+check whether the cache is stale or the revision changed embeddings. A candidate embedding change counts as
+a result change. Query embeddings always use the live model.
+
+Each timed run starts a fresh process. Four rounds by default let each revision run first twice.
+Compare a saved paired report with `npm run bench:recall -- compare bench-results/recall/paired.json`.
+For thread-tuning experiments, pass `--allow-threads-differ` to `pair` or `compare` to warn about a cross-side
+thread mismatch. Thread settings must stay fixed within each side, and model identities must match.
+Use `--models fake --facts 80 --quick` with `run` or `pair` for a smoke test. Fake-model comparisons
+check parity only. With fewer than three rounds, they return `inconclusive` when parity passes. Quick real-model
+comparisons report observations and return an inconclusive speed decision.
+
+The comparison labels both revisions' phase breakdowns separately. Each v2 run has a unique ID.
+Reusing a run on either side of a multi-round comparison makes the reports incompatible. Old v1 reports
+can still be compared with each other, using start times to detect reuse. They carry a warning because
+they lack raw scores and per-request writes, and traced concurrent queries one at a time.
+
+Each v2 report includes the raw reranker scores in candidate order for every phrasing of each timed
+and correctness request. A temporary SQLite trigger on each disposable database records every update to
+the last-recalled timestamp. The report hashes these writes by client, request and logical fact ID,
+along with the final state. This catches skipped updates even with a frozen clock.
+
+Read the decision as follows.
+
+- **`accept`** means the target workload is faster, all parity checks pass and there are no measured regressions.
+- **`no-change`** means the target workload is within 5% (exclusive) and noise is below 5%, with no failures or regressions. For fake models it means parity passed.
+- **`inconclusive`** means there is too little evidence, a possible regression is too noisy to resolve, or scores drifted.
+- **`reject`** means a correctness check failed, a metric regressed or the reports could not be compared.
+
+All real-model speed verdicts and regression checks require at least three timed rounds. Speed uses the median of the paired candidate/base latency ratios. Noise is the larger of the two relative spreads
+(range divided by median) across rounds. Calling a workload faster requires at least three rounds, at least 10% lower
+median latency, an improvement greater than twice the noise, and improvement in every round. A slower verdict uses
+at least 5% higher latency and the same round and noise checks. For p95, CPU per request and timed peak RSS, an increase over 10%
+in every pair counts as a regression even if the size of the increase varies. A median paired increase over
+10% also counts if it exceeds twice the noise. A median increase over the applicable threshold without
+enough evidence to reject blocks acceptance and produces an `uncertain-regression` warning. `--rss-limit-mb N` also warns if either
+run's timed peak exceeds N MiB; without it there is no such warning.
+
+| Failure code | What it means |
+|---|---|
+| `incompatible` | A report is incomplete or its schema, cases or run configuration do not match (exit 2). |
+| `request-failed`, `unknown-id` | A request failed or returned an ID outside the fixture. |
+| `forbidden-leak`, `stale-answer` | The reply exposed restricted information or missed an edit or grant change. |
+| `missing-required`, `lost-item` | An expected item is missing or the candidate lost an item the base returned. |
+| `order-changed`, `page-order-changed`, `flag-changed`, `text-changed` | The fact ordering, page hits, reply flags or reply content changed. |
+| `score-shape-changed` | The reranker scored a different number of phrasings or candidates. |
+| `side-effect-changed`, `tracing-changed-reply` | The recalled marks differ or tracing changed a reply. |
+
+| Comparison exit | Meaning |
+|---:|---|
+| 0 | `accept` or `no-change` |
+| 1 | Correctness or parity failure |
+| 2 | Incompatible reports |
+| 3 | Speed or memory regression with parity intact |
+| 4 | `inconclusive` |
+
+Baseline misses are listed separately. A `score-drift` warning gives the largest absolute difference
+in raw or diagnostic scores. Drift alone makes a real-model speed decision inconclusive.
+Results are per machine. Compare runs on the same host and keep Mac and mini PC results separate. The benchmark process
+uses more memory than the server, so use its timed RSS to compare runs. Size the container from server measurements.
+
+| Machine and revision | Workload | Median (ms) | p95 (ms) | CPU (ms/request) | Timed peak RSS (MiB) | Embed / retrieve / rerank / pages / respond (ms) | Estimated padding waste |
+|---|---|---:|---:|---:|---:|---|---:|
+| M4 Max Mac, `74127fd0` | unique | 228.3 | 874.7 | 1,127 | 1,288 | 15.0 / 11.9 / 229.4 / 1.0 / 2.2 | 30.0% |
+| | repeat | 219.3 | 812.8 | 1,090 | | 15.7 / 11.3 / 198.0 / 0.9 / 2.3 | 40.9% |
+| | mixed-length | 288.9 | 346.4 | 1,029 | | 12.8 / 5.3 / 239.5 / 1.1 / 2.6 | 38.7% |
+| | concurrent (4 clients) | 797.6 | 2,520.4 | 1,054 | | 15.0 / 12.7 / 154.7 / 1.1 / 2.2 | 33.9% |
+| Mini PC (Core Ultra 7 155H), `74127fd0` | unique | 254.1 | 961.5 | 1,531 | 2,292 (typically 1,317 to 1,384) | 21.4 / 19.4 / 253.2 / 2.0 / 4.8 | 31.6% |
+| | repeat | 241.9 | 926.2 | 1,532 | | 22.2 / 17.4 / 205.3 / 1.8 / 5.3 | 41.2% |
+| | mixed-length | 318.4 | 383.2 | 1,448 | | 17.1 / 8.6 / 273.2 / 2.2 / 6.3 | 39.2% |
+| | concurrent (4 clients) | 921.4 | 2,835.6 | 1,468 | | 22.0 / 21.0 / 166.5 / 2.0 / 4.5 | 34.4% |
+
+Both machines were measured on 2026-12-14 with `pair --base-ref 74127fd0 --rounds 4`: the deployed revision against
+the same application code, EmbeddingGemma and the reranker at 6 threads each, 200 timed requests per workload in each
+of 8 runs. Figures are medians across the four base runs; the RSS is the highest timed peak. The phase columns come
+from the traced pass over the first 50 requests of each workload, so they do not add up to the median of all 200.
+These historical v1 reports measured concurrent latency with four clients but traced their phases serially.
+Use a fresh v2 pair to measure phases under contention.
+
+On the Mac (Node 26), all 48 correctness cases passed in every run, with no parity failure and no baseline miss. The
+two sides' medians differed by 0.2% to 1.1%. Noise across rounds was 3.1% to 6.6%, so on this Mac `unique` needs an
+improvement above about 13% to be called faster, and the comparison of the revision with itself came out
+`inconclusive` rather than `no-change` (noise on `unique` was above the 5% limit). Reranking accounts for about 88% of the sum of the
+phase medians for `unique`, and roughly a third of the tokens it reads are padding.
+
+The mini PC run used Node 22 on the host, outside the container, while the live server and the machine's other
+services kept running. All 48 correctness cases passed in every run, with no parity failure and no baseline miss. The
+two sides' medians differed by 1.0% to 1.7%. Noise across rounds was 4.1% to 9.7% (6.7% on `unique`), so on the mini PC
+`unique` also needs an improvement above about 13% to be called faster and `mixed-length` about 19%, and the
+self-comparison again came out `inconclusive`. Reranking accounts for about 84% of the sum of the phase medians for `unique`.
+
+Six of the eight mini PC runs peaked at 1,317 to 1,384 MiB of timed RSS. The other two, both base runs that went
+second in their round, peaked at 2,264 and 2,292 MiB, and their median latency was 2% to 8% above the median of the
+other six on every workload. Those two are among the four base runs behind the table, and they set the noise on
+`mixed-length` and `concurrent`. The application code was the same in all eight runs and the cause is not known, so do
+not judge memory on Linux from a single run.
+
+### Validation of report v2 (14 December 2026)
+
+We ran `pair --base-ref 74127fd0 --rounds 4` from `1205351a` on each machine with 4,000 synthetic facts.
+Both revisions had the same application source hash. All 16 runs passed all 48 correctness checks. Within
+each machine, the paired replies, raw scores and recall writes matched across all four workloads. No trace
+changed a reply. This covered 6,400 pairs of timed requests across the two machines.
+
+Version 1.13.6 changed one topic in the synthetic data. For comparisons with this release, rerun the
+baseline with the same fixture.
+
+The table gives the median of the four base runs for each metric, in milliseconds. Concurrent traces now
+use four clients and include time waiting for the shared reranker. The v1 concurrent phase figures above
+came from a serial replay.
+
+| Machine | Workload | Median | p95 | Reranking (traced) |
+|---|---|---:|---:|---:|
+| M4 Max Mac | unique | 232.4 | 897.1 | 231.1 |
+| | repeat | 222.7 | 823.8 | 197.5 |
+| | mixed-length | 293.6 | 359.5 | 242.4 |
+| | concurrent | 805.8 | 2,498.3 | 602.3 |
+| Mini PC | unique | 257.1 | 972.3 | 250.8 |
+| | repeat | 243.6 | 924.5 | 202.3 |
+| | mixed-length | 316.4 | 376.0 | 264.1 |
+| | concurrent | 924.6 | 2,904.1 | 709.7 |
+
+Both comparisons returned `inconclusive` (exit 4). Noise on `unique` reached 6.6% on the Mac and 6.5% on
+the mini PC, above the 5% limit for `no-change`. Neither comparison detected a regression.
+
+Timed peak RSS ranged from 1,199 to 1,319 MiB on the Mac. Seven mini PC runs peaked between 1,350 and
+1,479 MiB. The last base run peaked at 2,302 MiB. Linux memory samples showed the increase in anonymous
+memory, mostly in 256 KiB blocks, while file-backed memory stayed stable. The benchmark ran outside the
+server container. These measurements do not establish the server's memory requirements.

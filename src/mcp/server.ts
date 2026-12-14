@@ -390,9 +390,10 @@ export function buildMcpServer(
     const roadmap = m.kind === 'roadmap';
     if (!status && !roadmap) return {};
     const age = service.ageDays(m);
-    const open = m.project !== null && (registry.get(service.projectNamed(m.project))?.state ?? 'open') === 'open';
-    const eligible = roadmap || (m.project !== null && (latestStatusId !== undefined ? m.id === latestStatusId : service.statusesOf(m.project)[0]?.id === m.id));
-    return open && eligible && age > (status ? STALE_STATUS_DAYS : STALE_ROADMAP_DAYS) ? { age_days: age, check_first: true } : { age_days: age };
+    if (m.project === null || age <= (status ? STALE_STATUS_DAYS : STALE_ROADMAP_DAYS)) return { age_days: age };
+    const eligible = roadmap || m.id === (latestStatusId ?? service.statusesOf(m.project)[0]?.id);
+    const open = eligible && (registry.get(service.projectNamed(m.project))?.state ?? 'open') === 'open';
+    return open ? { age_days: age, check_first: true } : { age_days: age };
   };
   /** Facts dated from today through 14 days from now this connection can read, earliest first: all of them (the caller caps). */
   const comingUpFor = (project?: string, openOnly = false) => service.comingUpFacts(14, project, openOnly).filter((m) => visible(m.project));
@@ -400,8 +401,8 @@ export function buildMcpServer(
   /** Another fact's excerpt, only when this connection can read its project (a fact moved across projects never leaks). */
   const peek = (m: Memory) => (visible(m.project) ? excerpt(m.content) : null);
   /** What a current fact replaced (at most 3), for recall and project_brief; nothing when it replaced none. */
-  const replacesJson = (m: Memory) => {
-    const olds = service.replacesOf(m.id).slice(0, 3);
+  const replacesJson = (previous: Memory[]) => {
+    const olds = previous.slice(0, 3);
     return olds.length > 0 ? { replaces: olds.map((o) => ({ id: o.id, excerpt: peek(o) })) } : {};
   };
   /** For a replaced fact: what replaced it, and the current fact at the end of its chain. */
@@ -612,7 +613,7 @@ export function buildMcpServer(
           rows.push({ ...recallMemJson(m), ...replacedJson(m) });
         } else {
           const newer = service.newerStatus(m);
-          rows.push({ ...recallMemJson(m), ...ageJson(m), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(m), ...mark(m) });
+          rows.push({ ...recallMemJson(m), ...ageJson(m), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(service.replacesOf(m.id)), ...mark(m) });
           toMark.push(m.id);
         }
       }
@@ -650,10 +651,11 @@ export function buildMcpServer(
     const mark = disagreeMarks();
     const close = closeMarks(closePairsOf(results.filter((r) => !r.replaced).map((r) => r.memory), CLOSE_PAIRS_SHOWN));
     const levelJson = (r: { level?: string; from?: string; distance?: number }) => (r.level ? { level: r.level, ...(r.level === 'inherited' && r.from !== undefined ? { from: r.from, distance: r.distance } : {}) } : {});
+    const previous = service.replacesOfMany(results.filter((r) => !r.replaced).map((r) => r.memory.id));
     const rows = results.map((r) => {
       if (r.replaced) return { ...recallMemJson(r.memory), ...levelJson(r), ...replacedJson(r.memory) };
       const newer = service.newerStatus(r.memory);
-      return { ...recallMemJson(r.memory), ...levelJson(r), ...ageJson(r.memory), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(r.memory), ...mark(r.memory), ...close.mark(r.memory), ...(r.inRange ? { in_range: true } : {}) };
+      return { ...recallMemJson(r.memory), ...levelJson(r), ...ageJson(r.memory), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(previous.get(r.memory.id) ?? []), ...mark(r.memory), ...close.mark(r.memory), ...(r.inRange ? { in_range: true } : {}) };
     });
     const unsettled = rows.some((r) => 'disagrees_with' in r);
     // B10: how the time was read (dates only, never stored text), and the fall-back when given dates found too few facts.
@@ -1072,6 +1074,7 @@ export function buildMcpServer(
       const subProjects = subProjectsOf(project);
       const allSubs = allSubProjectsOf(project);
       const info = registry.get(project);
+      const projectInfo = info ? projectInfoJson(info, service.isQuiet(project), registry.areaOf(project)) : null;
       const pg0 = pagesOf(project, true);
       // Open notes ask the assistant to act, so they come before pages; each one's text is cut.
       const allNotes = pg0.open_notes.map((n) => (n.text.length > BRIEF_NOTE_MAX
@@ -1082,12 +1085,23 @@ export function buildMcpServer(
       const handbookHere = (learn.handbook ?? []).filter((t) => t.here);
       const handbookOthers = (learn.handbook ?? []).filter((t) => !t.here).map((t) => ({ title: t.title, level: t.level }));
       const latestStatusId = statuses[0]?.id;
-      const fullRow = (m: Memory) => ({ ...memJson(m), ...ageJson(m, latestStatusId), ...keysJson(m), ...replacesJson(m), ...mark(m) });
-      const cutRow = (m: Memory, len: number) => ({
-        id: m.id, content: m.content.length > len ? `${m.content.slice(0, len - 1)}…` : m.content, excerpt: true, date: m.createdAt.slice(0, 10), ...keysJson(m), ...metaJson(m, service.isPastDate(m), false), ...ageJson(m, latestStatusId), ...instructionMark(m), ...mark(m),
-      });
+      const previous = service.replacesOfMany([...statuses, ...decisions].map((m) => m.id));
+      // The budget tries many layouts. Only excerpt length and the visible close pairs vary between trials.
+      const briefRow = (m: Memory) => {
+        const age = ageJson(m, latestStatusId);
+        const keys = keysJson(m);
+        const flags = instructionMark(m);
+        const disagreements = mark(m);
+        const past = service.isPastDate(m);
+        const full = { ...memoryJson(m), ...metaJson(m, past), ...flags, ...age, ...keys, ...replacesJson(previous.get(m.id) ?? []), ...disagreements };
+        const fields = { excerpt: true, date: m.createdAt.slice(0, 10), ...keys, ...metaJson(m, past, false), ...age, ...flags, ...disagreements };
+        const cut = (len: number) => ({
+          id: m.id, content: m.content.length > len ? `${m.content.slice(0, len - 1)}…` : m.content, ...fields,
+        });
+        return { m, full, cut };
+      };
       const roadmapRow = roadmap ? { ...memJson(roadmap), ...ageJson(roadmap), ...keysJson(roadmap) } : null;
-      const rows = { statuses: statuses.map((m) => ({ full: fullRow(m), m })), decisions: decisions.map((m, i) => ({ full: fullRow(m), m, i })) };
+      const rows = { statuses: statuses.map(briefRow), decisions: decisions.map((m, i) => ({ ...briefRow(m), i })) };
       const healthJsonOnce = healthData(project);
       const staleStatusDays = !readOnly && (info?.state ?? 'open') === 'open' && statuses.length > 0
         ? service.ageDays(statuses[0]!)
@@ -1102,12 +1116,12 @@ export function buildMcpServer(
         }
       }
       const render = (fit: BriefFit): string => {
-        const st = rows.statuses.map((x, i) => (fit.fullStatuses.has(i) ? x.full : cutRow(x.m, fit.excerptLen)));
+        const st = rows.statuses.map((x, i) => (fit.fullStatuses.has(i) ? x.full : x.cut(fit.excerptLen)));
         // The founding decisions (the first ones, when the middle were left out) are never longer than a short excerpt.
         const droppedIds = new Set(rows.decisions.filter((x) => fit.dropped.has(x.i)).map((x) => x.m.id));
         const close = closeMarks(closeCandidates.filter((p) => !droppedIds.has(p.a) && !droppedIds.has(p.b)));
         const de = rows.decisions.filter((x) => !fit.dropped.has(x.i))
-          .map((x) => ({ ...(fit.fullDecisions.has(x.i) ? x.full : cutRow(x.m, x.i < founding ? Math.min(fit.excerptLen, BRIEF_EXCERPT_SHORT) : fit.excerptLen)), ...close.mark(x.m) }));
+          .map((x) => ({ ...(fit.fullDecisions.has(x.i) ? x.full : x.cut(x.i < founding ? Math.min(fit.excerptLen, BRIEF_EXCERPT_SHORT) : fit.excerptLen)), ...close.mark(x.m) }));
         const cutSt = st.length - fit.fullStatuses.size;
         const cutDe = de.length - fit.fullDecisions.size;
         const pages = pg0.pages.slice(0, fit.pages), notes = allNotes.slice(0, fit.notes), others = handbookOthers.slice(0, fit.topics);
@@ -1140,7 +1154,7 @@ export function buildMcpServer(
         return (withData(`${BRIEFING(project, readOnly)}${inheritedSrc.length > 0 ? ` ${t('brief.nearestWins')}` : ''}${hiddenLead(hiddenAncestors)}${SUBS_LEAD(allSubs)}${hasCheckFirst ? CHECK_FIRST_LEAD : ''}${close.text}${allNotes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg0)}${said === '' ? '' : ` ${said}`}${briefNudge === '' ? '' : ` ${briefNudge}`}`.trimEnd(), {
           roadmap: roadmapRow, statuses: st, decisions: de, omitted, coming_up: comingShown,
           ...(Object.keys(shortened).length > 0 ? { shortened } : {}),
-          project_info: info ? projectInfoJson(info, service.isQuiet(project), registry.areaOf(project)) : null, ...healthJsonOnce, pages, open_notes: notes,
+          project_info: projectInfo, ...healthJsonOnce, pages, open_notes: notes,
           ...(learn.handbook ? { ...learn, handbook: handbookHere, ...(others.length > 0 ? { handbook_other_topics: others } : {}) } : learn),
           ...(parentOf(project) !== null ? { inherited: inheritedJson(inheritedSrc, (i) => fit.inherited[i] ?? { full: 0, excerpt: 0 }, fit.excerptLen), ...(hiddenAncestors.length > 0 ? { hidden_ancestors: hiddenAncestors } : {}) } : {}),
           ...(subProjects.length > 0 ? { sub_projects: subProjects } : {}),
@@ -1167,14 +1181,17 @@ export function buildMcpServer(
       const subs = subProjectsOf(bare.name);
       const allSubs = allSubProjectsOf(bare.name);
       const notes = pg.open_notes.map((n) => (n.text.length > BRIEF_NOTE_MAX ? { ...n, text: `${n.text.slice(0, BRIEF_NOTE_MAX - 1)}…`, text_cut: true } : n));
+      const bareInfo = projectInfoJson(bare, false, registry.areaOf(bare.name));
+      const bareHealth = healthData(bare.name);
+      const bareLearning = learningJson(bare.name);
       const renderBare = (fit: BriefFit): string => {
         const morePages = pg.pages.length - Math.min(fit.pages, 20), moreNotes = notes.length - Math.min(fit.notes, 10);
         const more = `${moreNotes > 0 ? ` ${moreNotes} more notes: read_page.` : ''}${morePages > 0 ? ` ${morePages} more pages: list_pages.` : ''}`;
         const cut = inheritedCutOf(sources, fit.inherited);
         const cutLead = inheritedCutLead(sources, fit.inherited);
         return (withData(`${BRIEFING(bare.name, readOnly)}${sources.length > 0 ? ` ${t('brief.nearestWins')}` : ''}${hiddenLead(hidden)}${SUBS_LEAD(allSubs)} It has no memories yet.${cutLead === '' ? '' : ` ${cutLead}`}${pg.open_notes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg)}${more}`, {
-          roadmap: null, statuses: [], decisions: [], omitted: 0, coming_up: [], project_info: projectInfoJson(bare, false, registry.areaOf(bare.name)), ...healthData(bare.name), pages: pg.pages.slice(0, Math.min(fit.pages, 20)),
-          open_notes: notes.slice(0, Math.min(fit.notes, 10)), ...learningJson(bare.name),
+          roadmap: null, statuses: [], decisions: [], omitted: 0, coming_up: [], project_info: bareInfo, ...bareHealth, pages: pg.pages.slice(0, Math.min(fit.pages, 20)),
+          open_notes: notes.slice(0, Math.min(fit.notes, 10)), ...bareLearning,
           ...(Object.keys(cut).length > 0 ? { shortened: { inherited_cut: cut } } : {}),
           ...(parentOf(bare.name) !== null ? { inherited: inheritedJson(sources, (i) => fit.inherited[i] ?? { full: 0, excerpt: 0 }, fit.excerptLen), ...(hidden.length > 0 ? { hidden_ancestors: hidden } : {}) } : {}),
           ...(subs.length > 0 ? { sub_projects: subs } : {}),

@@ -2,10 +2,10 @@ import type { AreaState, HandbookTopic } from '../learning/types.js';
 import type { PageHeader } from '../pages/types.js';
 import { isStatus } from '../memory/brief.js';
 import { checkRoadmap, DUE, formatRoadmap, parseRoadmap, type Roadmap } from '../memory/roadmap.js';
-import { freshNotPushed, notPushed, type FolderMatch } from '../folders/match.js';
+import { freshNotPushed, type FolderMatch } from '../folders/match.js';
 import type { FolderState } from '../folders/report.js';
 import { LIST_CHANGED, MAX_ROADMAP, QUIET_DAYS, type MemoryService } from '../memory/service.js';
-import type { MemoryStore } from '../memory/store.js';
+import type { MemoryStore, ProjectFacts } from '../memory/store.js';
 import type { Supersession } from '../memory/supersessions.js';
 import type { Memory } from '../memory/types.js';
 import type { Disagreement } from '../memory/disagreements.js';
@@ -97,6 +97,14 @@ export interface ProjectDetail {
 /** What the panel needs from pages: a project's live pages, and which of them may be out of date. */
 export interface PageList { forProject(name: string): PageHeader[]; flaggedIds?(ps: PageHeader[]): Set<string> }
 export interface DiscussionList { ownerList(): { id: string; title: string; project: string | null; round: number; closed: boolean; waitingFor: string[]; closedAt: string | null }[] }
+type Discussions = ReturnType<DiscussionList['ownerList']>;
+interface CardLearning {
+  safeWarnings(projects: Project[], folders: FolderMatch, areaOf: (name: string) => Area | null): Set<string>;
+  areas?(name: string, folders?: FolderMatch): AreaState[] | null;
+  topics?(project: string): HandbookTopic[];
+}
+interface HealthContext { now: Date; today: string; folders: FolderMatch; area: Area | null }
+
 export const PANEL_FACTS = 3;
 /** The Replaced fold lists at most this many, then "All N replaced facts →" (calm rule: every list has a hard cap). */
 export const PANEL_REPLACED = 10;
@@ -130,6 +138,13 @@ export interface Home {
 /** "Today", late and Done dates follow the owner's calendar, not UTC (src/timezone.ts). */
 const day = localDay;
 const addDays = (d: Date, n: number): Date => new Date(d.getTime() + n * DAY_MS);
+/** Resolve inherited areas from the registry snapshot already loaded for this request. */
+export function projectAreas(all: Project[]) {
+  const areas = new Map(all.map((p) => [p.name, p.area]));
+  return (name: string) => areas.get(rootOf(name)) ?? null;
+}
+
+const roadmapFrom = (row: ProjectFacts | undefined) => row?.roadmap == null ? null : parseRoadmap(row.roadmap);
 const newestFirst = (a: ProjectCard, b: ProjectCard) => b.lastTouched.localeCompare(a.lastTouched);
 
 /**
@@ -161,7 +176,7 @@ export function ideaName(text: string): string {
 /** The projects home: the registry joined with roadmaps and memories, and the owner's actions on it. */
 export class ProjectsService {
   constructor(private registry: ProjectStore, private memories: MemoryService, private store: MemoryStore, private discussions?: DiscussionList, private pages?: PageList, private folders?: FolderSource,
-    private learning?: { safeWarning(name: string, folders?: FolderMatch): boolean; areas?(name: string, folders?: FolderMatch): AreaState[] | null; topics?(project: string): HandbookTopic[] }) {}
+    private learning?: CardLearning) {}
 
   /** The area a project sits in: its root's, for a sub-project too. */
   areaOf(name: string): Area | null {
@@ -174,23 +189,11 @@ export class ProjectsService {
   }
 
   /** Projects something waits on the owner for: a held save or suggestion filed under them, or a discussion round they must answer. */
-  private needingOwner(): Set<string> {
+  private needingOwner(discussions: Discussions): Set<string> {
     const out = new Set<string>();
     for (const sg of this.memories.pendingSuggestions()) if (sg.project) out.add(this.memories.projectNamed(sg.project));
-    for (const d of this.discussions?.ownerList() ?? []) if (!d.closed && d.waitingFor.length === 0 && d.project) out.add(this.memories.projectNamed(d.project));
+    for (const d of discussions) if (!d.closed && d.waitingFor.length === 0 && d.project) out.add(this.memories.projectNamed(d.project));
     return out;
-  }
-
-  /** The newest change to the project's facts, or its folder's last commit on the Mac when that is newer. */
-  private lastTouched(p: Project, folders?: FolderMatch): string {
-    const facts = this.store.newestChange(p.name) ?? p.updatedAt;
-    const commit = folders?.byProject.get(p.name)?.lastCommit;
-    return commit && new Date(commit).toISOString() > facts ? new Date(commit).toISOString() : facts;
-  }
-
-  /** The newest change by an assistant: the owner's own ticks are not "new activity" on a parked project. */
-  private lastAiChange(p: Project): string | undefined {
-    return this.store.newestChange(p.name, 'owner');
   }
 
   /** When the owner last dealt with this project's state: setting it, or "Not now" on a suggestion about it. */
@@ -199,35 +202,34 @@ export class ProjectsService {
     return snoozedAt > p.stateChangedAt ? snoozedAt : p.stateChangedAt;
   }
 
-  /** A row with nothing behind it: open, no live memories, and nothing the owner or an assistant set on it. */
-  private isEmpty(p: Project): boolean {
-    return nothingSet(p) && this.store.list({ project: p.name, limit: 1, replaced: 'include' }).length === 0;
-  }
-
   private match(): FolderMatch {
     return this.folders?.match() ?? { byProject: new Map(), unmatched: [], receivedAt: null, device: null };
   }
 
-  /** The computed health of an open project; the Mac's report counts only while it is fresh (`freshNotPushed`). `statusAt`: its latest status time. */
-  private healthOf(p: Project, roadmap: Roadmap | null, now: Date, folders: FolderMatch, statusAt: string | null): Health | null {
+  /** Cards supply the roadmap they already parsed. Health-only callers use the stored text. */
+  private healthOf(p: Project, row: ProjectFacts | undefined, context: HealthContext, roadmap = roadmapFrom(row)): Health | null {
+    const { now, today, folders, area } = context;
     if (p.state !== 'open') return null;
     const f = folders.byProject.get(p.name);
     const unsafe = f !== undefined && freshNotPushed(f, folders.receivedAt, now);
     return projectHealth({
-      state: p.state, roadmap, statusAt, createdAt: p.createdAt, lifeArea: isLifeArea(p, this.areaOf(p.name)),
+      state: p.state, roadmap, statusAt: row?.statusAt ?? null, createdAt: p.createdAt, lifeArea: isLifeArea(p, area),
       notPushed: unsafe ? { count: f.unpushed ?? 0, uncommitted: f.uncommitted ?? 0 } : null,
-    }, day(now));
+    }, today);
   }
 
   /** The health of every open project with something in it, by name: one folder match, one registry read, one status query. */
   healthAll(now: Date): Map<string, Health> {
     const folders = this.match();
-    const statuses = this.store.latestStatusTimes();
+    const facts = this.store.projectFacts();
+    const all = this.registry.list();
+    const areaOf = projectAreas(all);
+    const today = day(now);
     const out = new Map<string, Health>();
-    for (const p of this.registry.list()) {
-      if (p.state !== 'open' || this.isEmpty(p)) continue;
-      const memory = this.memories.roadmapOf(p.name);
-      const h = this.healthOf(p, memory ? parseRoadmap(memory.content) : null, now, folders, statuses.get(p.name) ?? null);
+    for (const p of all) {
+      const row = facts.get(p.name);
+      if (p.state !== 'open' || (nothingSet(p) && !row)) continue;
+      const h = this.healthOf(p, row, { now, today, folders, area: areaOf(p.name) });
       if (h) out.set(p.name, h);
     }
     return out;
@@ -236,9 +238,9 @@ export class ProjectsService {
   /** A project's health by name (aliases followed), for the assistants' tools; null when it has none. */
   healthFor(name: string, now: Date): Health | null {
     const p = this.registry.get(this.memories.projectNamed(name));
-    if (!p) return null;
-    const memory = this.memories.roadmapOf(p.name);
-    return this.healthOf(p, memory ? parseRoadmap(memory.content) : null, now, this.match(), this.store.latestStatusTimes().get(p.name) ?? null);
+    if (!p || p.state !== 'open') return null;
+    const row = this.store.projectFacts([p.name]).get(p.name);
+    return this.healthOf(p, row, { now, today: day(now), folders: this.match(), area: this.areaOf(p.name) });
   }
 
   /** The Monday card's two live numbers (items waiting on the owner now, projects stuck now) over a set of healths. */
@@ -257,13 +259,25 @@ export class ProjectsService {
     return ProjectsService.countHealth(this.healthAll(now).values());
   }
 
-  /** `statusAt`: the project's latest status time (null when it has none); a caller that has the whole list passes `home()`'s single query's answer. */
-  private card(p: Project, now: Date, statusAt: string | null, folders: FolderMatch = this.match(), owner: Set<string> = this.needingOwner()): ProjectCard {
-    const memory = this.memories.roadmapOf(p.name);
-    const roadmap = memory ? parseRoadmap(memory.content) : null;
-    const lastTouched = this.lastTouched(p, folders);
-    const days = Math.floor((now.getTime() - Date.parse(lastTouched)) / DAY_MS);
+  /** Gather the shared inputs once for all cards, including the children in a project's panel. */
+  private cards(projects: Project[], now: Date, folders: FolderMatch, areaOf: (name: string) => Area | null,
+    facts: Map<string, ProjectFacts>, discussions = this.discussions?.ownerList() ?? []): ProjectCard[] {
+    const owner = this.needingOwner(discussions);
+    const warnings = this.learning?.safeWarnings(projects, folders, areaOf);
     const today = day(now);
+    return projects.map((p) => this.card(p, facts.get(p.name), {
+      now, today, folders, area: areaOf(p.name), needsOwner: owner.has(p.name), safeWarning: warnings?.has(p.name) ?? false,
+    }));
+  }
+
+  private card(p: Project, row: ProjectFacts | undefined, input: HealthContext & { needsOwner: boolean; safeWarning: boolean }): ProjectCard {
+    const { now, today, folders, needsOwner, safeWarning } = input;
+    const roadmap = roadmapFrom(row);
+    const factsAt = row?.lastChange ?? p.updatedAt;
+    const folder = folders.byProject.get(p.name);
+    const commit = folder?.lastCommit && new Date(folder.lastCommit).toISOString();
+    const lastTouched = commit && commit > factsAt ? commit : factsAt;
+    const days = Math.floor((now.getTime() - Date.parse(lastTouched)) / DAY_MS);
     // A done or archived project has nothing left: no waiting count, no late chip (as in What's left).
     const finished = p.state === 'done' || p.state === 'archived';
     const waiting = finished ? [] : roadmap?.waiting ?? [];
@@ -278,36 +292,37 @@ export class ProjectsService {
       waiting: waiting.length,
       late: dues.filter((d) => d < today).length,
       soonestDue: dues[0] ?? null,
-      newActivity: (p.state === 'parked' || p.state === 'done') && (this.lastAiChange(p) ?? '') > this.acknowledged(p),
+      newActivity: (p.state === 'parked' || p.state === 'done') && (row?.lastAiChange ?? '') > this.acknowledged(p),
       // Done projects too: finished work that exists only on the Mac is exactly what must not go unseen.
-      notPushed: folders.byProject.has(p.name) && freshNotPushed(folders.byProject.get(p.name)!, folders.receivedAt, now),
-      dot: waiting.length > 0 || owner.has(p.name) ? 'wait' : p.state === 'open' && (p.pinnedAt !== null || days < QUIET_DAYS) ? 'on' : 'quiet',
-      safeWarning: this.learning?.safeWarning(p.name, folders) ?? false,
-      health: this.healthOf(p, roadmap, now, folders, statusAt),
+      notPushed: folder !== undefined && freshNotPushed(folder, folders.receivedAt, now),
+      dot: waiting.length > 0 || needsOwner ? 'wait' : p.state === 'open' && (p.pinnedAt !== null || days < QUIET_DAYS) ? 'on' : 'quiet',
+      safeWarning,
+      health: this.healthOf(p, row, input, roadmap),
     };
   }
 
   /** `holdBackPark`: projects whose "park it?" suggestion waits while the Monday line already says they went quiet. */
-  home(now: Date, opts: { holdBackPark?: ReadonlySet<string> } = {}): Home {
-    const folders = this.match();
-    const owner = this.needingOwner();
-    const statuses = this.store.latestStatusTimes();
+  home(now: Date, opts: { holdBackPark?: ReadonlySet<string>; folders?: FolderMatch } = {}): Home {
+    const folders = opts.folders ?? this.match();
+    const facts = this.store.projectFacts();
     const all = this.registry.list();
+    const areaOf = projectAreas(all);
     // A project with sub-projects is never "empty", and a sub-project exists to be seen: only a lone root with nothing in it is left out.
     const parents = new Set(all.filter((p) => parentOf(p.name) !== null).flatMap((p) => ancestorsOf(p.name)));
-    const cards = all.filter((p) => parentOf(p.name) !== null || parents.has(p.name) || !this.isEmpty(p)).map((p) => this.card(p, now, statuses.get(p.name) ?? null, folders, owner));
+    const visible = all.filter((p) => parentOf(p.name) !== null || parents.has(p.name) || !nothingSet(p) || facts.has(p.name));
+    const cards = this.cards(visible, now, folders, areaOf, facts);
     // Sub-projects are listed under their root, not as tiles of their own (unless their root is not among the cards).
     const roots = new Set(cards.filter((c) => parentOf(c.project.name) === null).map((c) => c.project.name));
     const top = cards.filter((c) => parentOf(c.project.name) === null || !roots.has(rootOf(c.project.name)));
     const topSet = new Set(top);
-    const subs: Record<string, ProjectCard[]> = {};
+    const subs: Record<string, ProjectCard[]> = Object.create(null);
     for (const c of cards.filter((x) => !topSet.has(x)).sort((a, b) => compareAsTree(a.project.name, b.project.name))) (subs[rootOf(c.project.name)] ??= []).push(c);
     const by = (f: (c: ProjectCard) => boolean) => cards.filter(f).sort(newestFirst);
-    const personal = (c: ProjectCard) => isLifeArea(c.project, this.areaOf(c.project.name));
+    const personal = (c: ProjectCard) => isLifeArea(c.project, areaOf(c.project.name));
     const pinnedFirst = (a: ProjectCard, b: ProjectCard) =>
       (a.project.pinnedAt === null ? 1 : 0) - (b.project.pinnedAt === null ? 1 : 0) || (a.project.pinnedAt ?? '').localeCompare(b.project.pinnedAt ?? '') || newestFirst(a, b);
     const sections = SECTION_ORDER.map((area): AreaSection => {
-      const mine = top.filter((c) => this.areaOf(c.project.name) === area);
+      const mine = top.filter((c) => areaOf(c.project.name) === area);
       const open = (c: ProjectCard) => c.project.state === 'open' && !personal(c);
       return {
         area,
@@ -354,30 +369,37 @@ export class ProjectsService {
     const p = this.registry.get(this.memories.projectNamed(name));
     if (!p) return undefined;
     const folders = this.match();
-    const leftOff = this.store.list({ project: p.name }).find(isStatus) ?? null;
-    const card = this.card(p, now, leftOff?.updatedAt ?? null, folders);
+    const current = this.store.list({ project: p.name });
+    const leftOff = current.find(isStatus) ?? null;
+    const all = this.registry.list();
+    const children = all.filter((c) => parentOf(c.name) === p.name);
+    const areaOf = projectAreas(all);
+    const discussions = this.discussions?.ownerList() ?? [];
+    const panel = this.discussionsOf(p.name, discussions);
+    const shown = [p, ...children];
+    const facts = this.store.projectFacts(shown.map((c) => c.name));
+    const [card, ...subs] = this.cards(shown, now, folders, areaOf, facts, discussions);
     const today = day(now);
     const soonEnd = day(addDays(now, SOON_DAYS));
     const r = card.roadmap;
-    const statusTimes = this.store.latestStatusTimes();
     return {
       card,
       leftOff,
       waiting: (r?.waiting ?? []).map((w, index) => ({ index, text: w.text, due: w.due, late: w.due !== null && w.due < today, soon: w.due !== null && w.due >= today && w.due <= soonEnd })),
-      doneToday: this.ownerTickedToday(p.name, r, today),
+      doneToday: this.ownerTickedToday(current.find((m) => m.kind === 'roadmap'), r, today),
       nextSteps: r?.nextSteps ?? [],
       continueCommand: `cd ~/Projects/${shellWord(folders.byProject.get(p.name)?.name.normalize('NFC') ?? p.folder ?? p.name)} && claude`,
-      facts: this.panelFacts(p.name),
+      facts: this.panelFacts(current),
       replaced: this.panelReplaced(p.name),
-      discussions: this.panelDiscussions(p.name, now),
-      discussionsTotal: this.discussionsOf(p.name).length,
+      discussions: this.panelDiscussions(panel, now),
+      discussionsTotal: panel.length,
       pages: this.panelPages(p.name),
       folder: folders.byProject.get(p.name) ?? null,
       disagreements: this.memories.openDisagreements(p.name),
-      areas: this.learning?.areas?.(p.name) ?? null,
+      areas: this.learning?.areas?.(p.name, folders) ?? null,
       handbook: this.learning?.topics?.(p.name) ?? [],
-      area: this.areaOf(p.name),
-      subs: this.childrenOf(p.name).flatMap((n) => { const c = this.registry.get(n); return c ? [this.card(c, now, statusTimes.get(n) ?? null, folders)] : []; }),
+      area: areaOf(p.name),
+      subs,
       inherited: this.memories.inheritedDecisions(p.name, () => true).map((x) => ({ ...x, pages: this.panelPages(x.from).map(({ id, title }) => ({ id, title })) })),
     };
   }
@@ -387,8 +409,7 @@ export class ProjectsService {
    * each earlier version and who replaced it), even when an assistant has saved the roadmap since. Steps an assistant
    * finished get no Undo.
    */
-  private ownerTickedToday(name: string, r: Roadmap | null, today: string): DoneRow[] {
-    const m = this.memories.roadmapOf(name);
+  private ownerTickedToday(m: Memory | undefined, r: Roadmap | null, today: string): DoneRow[] {
     if (!m || !r) return [];
     const key = (d: { text: string; date: string | null }) => `${d.text}|${d.date}`;
     const ticked = new Set<string>();
@@ -405,8 +426,8 @@ export class ProjectsService {
       .filter((d) => d.date === today && ticked.has(key(d)));
   }
 
-  private panelFacts(name: string): ProjectDetail['facts'] {
-    const all = this.store.list({ project: name }).filter((m) => m.kind !== 'roadmap' && m.kind !== 'profile');
+  private panelFacts(current: Memory[]): ProjectDetail['facts'] {
+    const all = current.filter((m) => m.kind !== 'roadmap' && m.kind !== 'profile');
     const newest = all.filter((m) => m.kind === 'decision' && !isStatus(m)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, PANEL_FACTS);
     return { total: all.length, newest, replaces: Object.fromEntries(this.store.supersessions.liveCounts(newest.map((m) => m.id))) };
   }
@@ -422,15 +443,15 @@ export class ProjectsService {
   }
 
   /** The project's discussions (aliases followed), open ones first; the panel shows at most PANEL_DISCUSSIONS. */
-  private discussionsOf(name: string) {
-    return (this.discussions?.ownerList() ?? [])
+  private discussionsOf(name: string, discussions: Discussions) {
+    return discussions
       // A discussion filed under an alias (or under a name since moved) belongs to the real project.
       .filter((d) => d.project !== null && this.memories.projectNamed(d.project) === name)
       .sort((a, b) => Number(a.closed) - Number(b.closed) || (b.closedAt ?? '').localeCompare(a.closedAt ?? ''));
   }
 
-  private panelDiscussions(name: string, now: Date): PanelDiscussion[] {
-    return this.discussionsOf(name)
+  private panelDiscussions(discussions: Discussions, now: Date): PanelDiscussion[] {
+    return discussions
       .slice(0, PANEL_DISCUSSIONS)
       .map((d) => ({
         id: d.id, title: d.title, open: !d.closed, needsYou: !d.closed && d.waitingFor.length === 0, round: d.round, waitingFor: d.waitingFor, closedAt: d.closed ? d.closedAt ?? null : null,

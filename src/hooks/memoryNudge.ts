@@ -10,6 +10,13 @@ import { pathToFileURL } from 'node:url';
 
 /** Work calls since the last save that earn a reminder (the same as Claude Code's, src/hooks/memorySave.ts). */
 export const WORK_THRESHOLD = 12;
+
+/** The reminder threshold (the same parser as src/hooks/memorySave.ts, copied because each hook runs as a standalone file): BRAINAI_SAVE_THRESHOLD when it is a whole number of 1 or more, else the default. */
+export function workThreshold(env: NodeJS.ProcessEnv | Record<string, string | undefined>): number {
+  const v = (env.BRAINAI_SAVE_THRESHOLD ?? '').trim();
+  const n = /^\d+$/.test(v) ? Number(v) : 0;
+  return Number.isSafeInteger(n) && n >= 1 ? n : WORK_THRESHOLD;
+}
 /** The one reminder text: the same words in every tool's hook (a test keeps this equal to memorySave.ts's). */
 export const NUDGE = 'Shared memory check: if decisions were made or the status changed in this session and are not saved yet, '
   + 'save them now with remember (update the project\'s status rather than adding another), or run the harvest-session skill '
@@ -37,13 +44,13 @@ export interface HookInput {
 }
 
 /** One event in: the new count, and the text to print (null: nothing). */
-export function handle(tool: Tool, input: HookInput, work: number): { work: number; out: string | null } {
+export function handle(tool: Tool, input: HookInput, work: number, threshold = WORK_THRESHOLD): { work: number; out: string | null } {
   const event = (input.hook_event_name ?? '').toLowerCase();
   if (event === 'posttooluse') {
     const c = countFor(input.tool_name ?? '');
     return { work: c === 'save' ? 0 : c === 'change' ? work + 1 : work, out: null };
   }
-  if (event === 'stop' && !input.stop_hook_active && work >= WORK_THRESHOLD) return { work: 0, out: stopOutput(tool) };
+  if (event === 'stop' && !input.stop_hook_active && work >= threshold) return { work: 0, out: stopOutput(tool) };
   return { work, out: null };
 }
 
@@ -67,7 +74,7 @@ function main(): void {
     const file = join(dir, `nudge-${tool}-${id}.json`);
     let work = 0;
     try { work = Number((JSON.parse(readFileSync(file, 'utf8')) as { work?: number }).work) || 0; } catch { /* first event */ }
-    const r = handle(tool, input, work);
+    const r = handle(tool, input, work, workThreshold(process.env));
     if (r.work !== work) writeFileSync(file, JSON.stringify({ work: r.work }));
     if (r.out !== null) process.stdout.write(r.out);
   } catch {

@@ -27,6 +27,19 @@ test('the map lists every in-scope project by area with its five cells', async (
   for (const name of ['Work is safe', 'Clear finish line', 'Runs by itself', 'You&#39;d know if it broke', 'Kept up to date']) assert.match(page, new RegExp(`<th scope="col"[^>]*>${name}`), name);
 });
 
+test('the map reads the folder report once and reuses the weekly snapshot for rows and suggestions', async (t) => {
+  const { app, f } = await start(t);
+  const { folders, learning } = app.deps;
+  learning.notNow('gpx', 'finish', 'owner');
+  learning.notNow('homelab', 'finish', 'owner');
+  const match = t.mock.method(folders, 'match');
+  const areas = t.mock.method(learning, 'areas');
+  const page = await (await f('/map')).text();
+  assert.match(page, /next to learn: Clear finish line, on <a href="\/\?project=larder#p-areas">larder/);
+  assert.equal(match.mock.callCount(), 1);
+  assert.equal(areas.mock.callCount(), 0, 'no individual project reads');
+});
+
 test('a cell shows its note and date', async (t) => {
   const { app, f } = await start(t);
   app.deps.learning.set('gpx', 'auto', { status: 'look', note: 'tests run in Xcode only' }, 'Claude Code');

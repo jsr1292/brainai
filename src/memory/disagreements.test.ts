@@ -21,6 +21,20 @@ async function two(kind: 'decision' | 'profile' = 'decision') {
   return { ...w, a, b };
 }
 
+test('close pairs resolve a shared project once and skip known pairs before taking the limit', (t) => {
+  const { store, service } = makeService();
+  const facts = Array.from({ length: 10 }, (_, i) => store.insert({
+    project: 'garden', kind: 'decision', content: 'crop ' + i, embedding: Float32Array.of(1, 0), tags: [], by: 'owner',
+  }));
+  const [a, b, c, d] = facts;
+  const settled = store.disagreements.add(a.id, b.id, 'different crops', 'owner');
+  store.disagreements.settle(settled.id, 'both', 'owner');
+  store.disagreements.add(c.id, a.id, 'check', 'owner');
+  const lookup = t.mock.method(store, 'aliasTarget');
+  assert.deepEqual(service.closePairs(facts, 1), [{ a: a.id, b: d.id, similarity: 1 }]);
+  assert.ok(lookup.mock.callCount() <= 1, 'one project lookup for all pairs');
+});
+
 test('a pair is flagged once, whichever order it is given in', async () => {
   const { service, a, b } = await two();
   const first = service.flagDisagreement(a.id, b.id, 'One says 3000, the other 3100', ai);

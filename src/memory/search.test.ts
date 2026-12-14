@@ -160,6 +160,27 @@ function replacedWorld() {
 const search = (store: MemoryStore, extra: Record<string, unknown>) => hybridSearch(store, { vector: Q, text: 'zzzz', limit: 8, minSimilarity: 0.2, confidentSimilarity: 0.2, touch: false, ...extra } as any);
 const strip = (rs: { memory: { id: string }; score: number; replaced?: true }[]) => rs.map((r) => ({ id: r.memory.id, score: r.score, replaced: r.replaced }));
 
+test('keyword-only search skips embeddings and still separates replaced results', (t) => {
+  const { store, add, replaced } = replacedWorld();
+  const old = replaced(0.9, 'orchards past');
+  const current = add(0.7, 'orchards now');
+  const vectors = t.mock.method(store, 'activeEmbeddings');
+  const hits = search(store, { text: 'orchards', vector: new Float32Array(EMBEDDING_DIM), replaced: 'include' });
+  assert.deepEqual(hits.map((h) => [h.memory.id, h.sure]), [[current, true], [old, false]]);
+  assert.equal(vectors.mock.callCount(), 0);
+});
+
+test('joint ranking reads the vectors once and fetches the chosen facts in batches', (t) => {
+  const { store, add, replaced } = replacedWorld();
+  const first = add(0.93), second = add(0.77), old = replaced(0.84);
+  const vectors = t.mock.method(store, 'activeEmbeddings');
+  const get = t.mock.method(store, 'get');
+  const hits = search(store, { replaced: 'include' });
+  assert.deepEqual(hits.map((h) => h.memory.id), [first, second, old]);
+  assert.equal(vectors.mock.callCount(), 1);
+  assert.equal(get.mock.callCount(), 0);
+});
+
 test('with include, the current hits are exactly the hide result and replaced hits follow', () => {
   const { store, add, replaced } = replacedWorld();
   add(0.9); add(0.85); add(0.8);

@@ -3,6 +3,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const WORK_THRESHOLD = 12;
+function workThreshold(env) {
+  const v = (env.BRAINAI_SAVE_THRESHOLD ?? "").trim();
+  const n = /^\d+$/.test(v) ? Number(v) : 0;
+  return Number.isSafeInteger(n) && n >= 1 ? n : WORK_THRESHOLD;
+}
 const WORK = /* @__PURE__ */ new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "Bash"]);
 const SAVE = /^mcp__.+__(remember|update_memory|suggest_memories|write_page|edit_page_section)$/;
 const STATE_DAYS = 7;
@@ -316,7 +321,7 @@ function readToolUses(transcript) {
   }
   return uses;
 }
-function saveNudge(s) {
+function saveNudge(s, threshold = WORK_THRESHOLD) {
   if (s.stopHookActive) return { block: false, nudgedAt: s.nudgedAt };
   let lastSave = -1;
   s.tools.forEach((t, i) => {
@@ -324,7 +329,7 @@ function saveNudge(s) {
   });
   const from = Math.max(lastSave + 1, s.nudgedAt);
   const work = s.tools.slice(from).filter(isWork).length;
-  if (work < WORK_THRESHOLD) return { block: false, nudgedAt: s.nudgedAt };
+  if (work < threshold) return { block: false, nudgedAt: s.nudgedAt };
   return { block: true, reason: REASON, nudgedAt: s.tools.length };
 }
 function compactNote(tools) {
@@ -361,7 +366,7 @@ function main() {
       nudgedAt = Number(JSON.parse(readFileSync(stateFile, "utf8")).nudgedAt) || 0;
     } catch {
     }
-    const r = saveNudge({ tools: readToolUses(readFileSync(input.transcript_path, "utf8")), stopHookActive: false, nudgedAt });
+    const r = saveNudge({ tools: readToolUses(readFileSync(input.transcript_path, "utf8")), stopHookActive: false, nudgedAt }, workThreshold(process.env));
     if (!r.block) return;
     writeFileSync(stateFile, JSON.stringify({ nudgedAt: r.nudgedAt }));
     process.stdout.write(JSON.stringify({ decision: "block", reason: r.reason }));
@@ -377,5 +382,6 @@ export {
   isReadOnlyBash,
   pruneState,
   readToolUses,
-  saveNudge
+  saveNudge,
+  workThreshold
 };

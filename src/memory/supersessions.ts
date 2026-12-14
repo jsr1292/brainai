@@ -73,6 +73,14 @@ export class SupersessionStore {
     return (this.db.prepare('SELECT * FROM supersessions WHERE new_id = ? AND undone_at IS NULL ORDER BY id').all(newId) as Row[]).map(toSupersession);
   }
 
+  /** All active replacements made by a set of facts, in the same order as liveBy. */
+  liveByMany(newIds: string[]): Supersession[] {
+    if (!newIds.length) return [];
+    return (this.db.prepare(`SELECT * FROM supersessions
+      WHERE new_id IN (SELECT value FROM json_each(?)) AND undone_at IS NULL ORDER BY id`)
+      .all(JSON.stringify(newIds)) as Row[]).map(toSupersession);
+  }
+
   /** Every row with this old fact, undone ones included (its History), oldest first. */
   allFor(oldId: string): Supersession[] {
     return (this.db.prepare('SELECT * FROM supersessions WHERE old_id = ? ORDER BY id').all(oldId) as Row[]).map(toSupersession);

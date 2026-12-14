@@ -175,6 +175,36 @@ test('relatedFacts gives the project\'s facts first, then the nearest others, wi
   assert.ok(pages.relatedFacts(p, 0.2).every((m) => m.kind === 'decision'));
 });
 
+test('keyword-only page search skips vector scans and reads each matching page once', async (t) => {
+  const { pages } = await setup();
+  const p = await pages.create({ title: 'Cellar', project: 'wildlog', body: '## Planning\nIrrigation\n\n### Layout\nIrrigation' }, 'owner');
+  const scan = t.mock.method(PageStore.prototype, 'sectionEmbeddings');
+  const get = t.mock.method(PageStore.prototype, 'get');
+  const hits = pages.search('irrigation', new Float32Array(384), 10, 0.2);
+  assert.deepEqual(hits.map((h) => h.page.id), [p.id, p.id]);
+  assert.ok(hits.some((h) => h.headingPath === 'Planning › Layout'));
+  assert.equal(scan.mock.callCount(), 0);
+  assert.equal(get.mock.callCount(), 1);
+});
+
+test('withoutPage follows aliases, ignores deleted pages and avoids reading each project separately', async (t) => {
+  const { db, pages, memories, registry, memoryStore } = await setup();
+  registry.create('vista', { state: 'open' }, 'owner');
+  const page = await pages.create({ title: 'Cellar', project: 'vista', body: 'x' }, 'owner');
+  memories.addAlias('vista', 'wildlog', owner);
+  const prepare = t.mock.method(db, 'prepare');
+  assert.deepEqual(pages.withoutPage(), []);
+  const small = prepare.mock.callCount();
+  pages.remove(page.id, 'owner');
+  const names = ['app-one', 'app-three', 'app-two'];
+  for (const project of names) {
+    memoryStore.insert({ project, kind: 'decision', content: 'Use clay pots', tags: [], embedding: new Float32Array(2), by: 'owner' });
+  }
+  prepare.mock.resetCalls();
+  assert.deepEqual(pages.withoutPage(), [...names, 'wildlog']);
+  assert.equal(prepare.mock.callCount(), small);
+});
+
 test('withoutPage lists open projects that have facts but no page', async () => {
   const { pages, registry, memories } = await setup();
   registry.create('castle3d', { state: 'open' }, 'owner');

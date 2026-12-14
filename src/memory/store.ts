@@ -10,6 +10,7 @@ import { activityAssistants, assistantActivity, deleteUndoable, replacementUndoa
 import { OWNER_LABEL, type FactMeta, type HistoryEntry, type Kind, type Memory, type Source, type Suggestion } from './types.js';
 import { words } from './words.js';
 import type { ProjectScope } from './projectScope.js';
+import type { ProjectStateName } from '../projects/types.js';
 import { MAX_NICKNAMES } from '../projects/store.js';
 
 export interface MemoryRow {
@@ -32,7 +33,9 @@ interface SuggestionRow {
 }
 
 const toBlob = (v: Float32Array) => Buffer.from(v.buffer, v.byteOffset, v.byteLength);
-const fromBlob = (b: Buffer) => new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+/** SQLite already copied the blob into an owned Buffer. Never expose neighbouring bytes of a pooled view. */
+export const embeddingFromBlob = (b: Buffer): Float32Array =>
+  new Float32Array(b.byteLength === b.buffer.byteLength ? b.buffer : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 
 /** What a stored row says, trusted no further than its shape: a restored or hand-edited database can hold anything. */
 const cleanDay = (v: unknown): string | null => (typeof v === 'string' && isDay(v) ? v : null);
@@ -52,6 +55,9 @@ const rowMeta = (r: { valid_until: unknown; source: unknown; source_note: unknow
 export const MOVED_PREFIX = 'moved-to-page:';
 /** deleted_by of a fact removed by an Undo (an approval or a merge taken back): not a deletion the owner chose. */
 export const UNDONE_MARK = 'undo';
+
+/** All fields consumed by toMemory, without copying the embedding for every result. */
+const MEMORY_COLUMNS = 'id, kind, content, project, tags, keys, created_at, created_by, updated_at, updated_by, last_recalled_at, deleted_at, deleted_by, valid_until, source, source_note, source_by';
 
 export const toMemory = (r: MemoryRow): Memory => ({
   id: r.id, kind: r.kind, content: r.content, project: r.project, tags: JSON.parse(r.tags) as string[], keys: r.keys ?? '',
@@ -95,6 +101,10 @@ export interface Filter { kind?: Kind; project?: string; projects?: string[]; re
 export const replacedSql = (alias: string): string =>
   `EXISTS (SELECT 1 FROM supersessions s WHERE s.old_id = ${alias}.id AND s.undone_at IS NULL)`;
 
+/** SQL equivalent of isStatus for a memories row aliased to m. */
+const STATUS_SQL = `(m.kind = 'summary' OR
+  (m.kind = 'decision' AND EXISTS (SELECT 1 FROM json_each(m.tags) j WHERE j.value = 'status')))`;
+
 function filterSql(f: Filter, alias: string): { sql: string; params: string[] } {
   const p = `${alias}.`;
   let sql = '';
@@ -124,6 +134,12 @@ function filterSql(f: Filter, alias: string): { sql: string; params: string[] } 
 /** `kind` is the memory's kind (a project's Lately shows a roadmap as its Now line). */
 export interface ActivityRow { at: string; by: string; action: 'created' | 'updated' | 'deleted' | 'restored' | 'replaced' | 'brought back'; memoryId: string; content: string; kind: Kind }
 
+/** Card and health data for one project with at least one non-deleted fact. */
+export interface ProjectFacts {
+  project: string; lastChange: string; lastAiChange: string | null;
+  statusAt: string | null; roadmap: string | null; roadmapAt: string | null;
+}
+
 export class MemoryStore {
   /** Which fact replaced which (section 16): the one source of truth for replaced facts. */
   readonly supersessions: SupersessionStore;
@@ -140,26 +156,32 @@ export class MemoryStore {
       WHERE settled_at IS NULL AND NOT (${live('a')} AND ${live('b')})`).run(this.ts()).changes;
   }
 
-  /** Each project's newest live, current status time in one query; the predicate is `isStatus` (src/memory/brief.ts). */
-  latestStatusTimes(): Map<string, string> {
-    const rows = this.db.prepare(`SELECT m.project AS project, max(m.updated_at) AS at FROM memories m
-      WHERE m.deleted_at IS NULL AND m.project IS NOT NULL AND NOT ${replacedSql('m')}
-        AND (m.kind = 'summary' OR (m.kind NOT IN ('roadmap', 'profile') AND EXISTS (SELECT 1 FROM json_each(m.tags) j WHERE j.value = 'status')))
-      GROUP BY m.project`).all() as { project: string; at: string }[];
-    return new Map(rows.map((r) => [r.project, r.at]));
+  /**
+   * Project cards count replaced facts for activity and presence, but only current facts for status (isStatus)
+   * and roadmap. The unique memories_one_roadmap index guarantees at most one live roadmap per project.
+   */
+  projectFacts(projects?: string[]): Map<string, ProjectFacts> {
+    const roadmap = `m.kind = 'roadmap' AND NOT ${replacedSql('m')}`;
+    const scope = projects === undefined ? 'IS NOT NULL' : 'IN (SELECT value FROM json_each(?))';
+    const rows = this.db.prepare(`SELECT m.project, max(m.updated_at) AS lastChange,
+        max(m.updated_at) FILTER (WHERE m.updated_by != ?) AS lastAiChange,
+        max(m.updated_at) FILTER (WHERE ${STATUS_SQL} AND NOT ${replacedSql('m')}) AS statusAt,
+        max(m.content) FILTER (WHERE ${roadmap}) AS roadmap,
+        max(m.updated_at) FILTER (WHERE ${roadmap}) AS roadmapAt
+      FROM memories m WHERE m.deleted_at IS NULL AND m.project ${scope}
+      GROUP BY m.project`).all(OWNER_LABEL, ...(projects === undefined ? [] : [JSON.stringify(projects)])) as ProjectFacts[];
+    return new Map(rows.map((r) => [r.project, r]));
   }
 
-  /** Brain health: each project's newest live, current status (kind summary, or decision tagged status), in one query. */
-  statusTimes(): Map<string, string> {
-    const rows = this.db.prepare(`SELECT m.project AS project, m.kind AS kind, m.tags AS tags, m.updated_at AS at FROM memories m
-      WHERE m.deleted_at IS NULL AND m.project IS NOT NULL AND m.kind IN ('summary', 'decision') AND NOT ${replacedSql('m')}`)
-      .all() as { project: string; kind: string; tags: string; at: string }[];
-    const times = new Map<string, string>();
-    for (const r of rows) {
-      if (r.kind === 'decision' && !(JSON.parse(r.tags) as string[]).includes('status')) continue;
-      if ((times.get(r.project) ?? '') < r.at) times.set(r.project, r.at);
-    }
-    return times;
+  /** What's left uses only current facts for activity, unlike project cards. Preserve roadmap order for ties. */
+  roadmapsWithActivity(): { roadmap: Memory; project: string; lastActivity: string; state: ProjectStateName }[] {
+    const rows = this.db.prepare(`SELECT r.*, coalesce(p.state, 'open') AS state,
+        (SELECT max(m.updated_at) FROM memories m WHERE m.project = r.project
+          AND m.deleted_at IS NULL AND NOT ${replacedSql('m')}) AS lastActivity
+      FROM memories r LEFT JOIN projects p ON p.name = r.project
+      WHERE r.deleted_at IS NULL AND r.kind = 'roadmap' AND r.project IS NOT NULL AND NOT ${replacedSql('r')}
+      ORDER BY r.updated_at DESC, r.rowid DESC`).all() as (MemoryRow & { project: string; state: ProjectStateName; lastActivity: string })[];
+    return rows.map((r) => ({ roadmap: toMemory(r), project: r.project, state: r.state, lastActivity: r.lastActivity }));
   }
 
   constructor(private db: DB, private now: Clock) {
@@ -245,12 +267,10 @@ export class MemoryStore {
       VALUES (?, 'open', ?, ?, ?, ?, ?)`).run(project, t, t, by, t, by);
   }
 
-  /** When a project's live memories last changed, optionally ignoring one writer (the owner's own ticks); no embeddings read. */
-  newestChange(project: string, notBy?: string): string | undefined {
-    const row = (notBy === undefined
-      ? this.db.prepare('SELECT max(updated_at) AS at FROM memories WHERE project = ? AND deleted_at IS NULL').get(project)
-      : this.db.prepare('SELECT max(updated_at) AS at FROM memories WHERE project = ? AND deleted_at IS NULL AND updated_by != ?').get(project, notBy)) as { at: string | null };
-    return row.at ?? undefined;
+  /** Check the registry first, then any non-deleted fact (including replaced ones) under this exact name. */
+  projectExists(name: string): boolean {
+    return this.db.prepare(`SELECT 1 FROM projects WHERE name = ?
+      UNION ALL SELECT 1 FROM memories WHERE project = ? AND deleted_at IS NULL LIMIT 1`).get(name, name) !== undefined;
   }
 
   /** The owner-set state of a project in the registry, or undefined when it has no row. */
@@ -338,7 +358,7 @@ export class MemoryStore {
   }
 
   get(id: string): Memory | undefined {
-    const r = this.db.prepare('SELECT * FROM memories WHERE id = ?').get(id) as MemoryRow | undefined;
+    const r = this.db.prepare(`SELECT ${MEMORY_COLUMNS} FROM memories WHERE id = ?`).get(id) as MemoryRow | undefined;
     return r && toMemory(r);
   }
 
@@ -460,10 +480,18 @@ export class MemoryStore {
     return rows.map(toHistory);
   }
 
+  /** Current statuses only, with the same tie order as list(). */
+  currentStatuses(project: string, limit = -1): Memory[] {
+    const rows = this.db.prepare(`SELECT ${MEMORY_COLUMNS} FROM memories m
+      WHERE m.project = ? AND m.deleted_at IS NULL AND ${STATUS_SQL} AND NOT ${replacedSql('m')}
+      ORDER BY m.updated_at DESC, m.rowid DESC LIMIT ?`).all(project, limit) as MemoryRow[];
+    return rows.map(toMemory);
+  }
+
   /** Replaced facts are left out unless `replaced` says otherwise. */
   list(f: { kind?: Kind; project?: string; includeDeleted?: boolean; limit?: number; offset?: number; replaced?: ReplacedFilter }): Memory[] {
     const fs = filterSql(f, 'm');
-    const sql = `SELECT m.* FROM memories m WHERE 1=1${f.includeDeleted ? '' : ' AND m.deleted_at IS NULL'}${fs.sql}
+    const sql = `SELECT ${MEMORY_COLUMNS} FROM memories m WHERE 1=1${f.includeDeleted ? '' : ' AND m.deleted_at IS NULL'}${fs.sql}
       ORDER BY m.updated_at DESC, m.rowid DESC LIMIT ? OFFSET ?`;
     const rows = this.db.prepare(sql).all(...fs.params, f.limit ?? -1, f.offset ?? 0) as MemoryRow[];
     return rows.map(toMemory);
@@ -534,7 +562,7 @@ export class MemoryStore {
   /** Current, live decisions and summaries filed under exactly these names, or under no project when `projects` is null. */
   currentDecisionsAndStatuses(projects: string[] | null): Memory[] {
     const where = projects === null ? 'm.project IS NULL' : projects.length === 0 ? '0' : `m.project IN (${projects.map(() => '?').join(', ')})`;
-    const rows = this.db.prepare(`SELECT m.* FROM memories m WHERE m.deleted_at IS NULL AND m.kind IN ('decision', 'summary') AND ${where}
+    const rows = this.db.prepare(`SELECT ${MEMORY_COLUMNS} FROM memories m WHERE m.deleted_at IS NULL AND m.kind IN ('decision', 'summary') AND ${where}
       AND NOT ${replacedSql('m')}`).all(...(projects ?? [])) as MemoryRow[];
     return rows.map(toMemory);
   }
@@ -545,7 +573,7 @@ export class MemoryStore {
    */
   decisionsTouchedAfter(projects: string[], since: string): Memory[] {
     if (projects.length === 0) return [];
-    const rows = this.db.prepare(`SELECT m.* FROM memories m WHERE m.kind = 'decision' AND m.deleted_at IS NULL
+    const rows = this.db.prepare(`SELECT ${MEMORY_COLUMNS} FROM memories m WHERE m.kind = 'decision' AND m.deleted_at IS NULL
       AND m.project IN (SELECT value FROM json_each(?)) AND NOT ${replacedSql('m')}
       AND (m.created_at > ? OR EXISTS (SELECT 1 FROM memory_history h WHERE h.memory_id = m.id AND h.changed_at > ?))
       ORDER BY m.created_at, m.rowid`).all(JSON.stringify(projects), since, since) as MemoryRow[];
@@ -560,7 +588,7 @@ export class MemoryStore {
   /** These memories, deleted ones included, by id (one query). */
   getMany(ids: readonly string[]): Map<string, Memory> {
     if (ids.length === 0) return new Map();
-    const rows = this.db.prepare('SELECT * FROM memories WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)) as MemoryRow[];
+    const rows = this.db.prepare(`SELECT ${MEMORY_COLUMNS} FROM memories WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as MemoryRow[];
     return new Map(rows.map((r) => [r.id, toMemory(r)]));
   }
 
@@ -607,7 +635,7 @@ export class MemoryStore {
       const chunk = ids.slice(i, i + 500);
       const rows = this.db.prepare(`SELECT id, embedding FROM memories WHERE deleted_at IS NULL AND id IN (${chunk.map(() => '?').join(', ')})`)
         .all(...chunk) as { id: string; embedding: Buffer }[];
-      for (const r of rows) out.set(r.id, fromBlob(r.embedding));
+      for (const r of rows) out.set(r.id, embeddingFromBlob(r.embedding));
     }
     return out;
   }
@@ -618,7 +646,7 @@ export class MemoryStore {
     const flag = (f.replaced ?? 'hide') === 'hide' ? '0' : replacedSql('m');
     const rows = this.db.prepare(`SELECT m.id AS id, m.embedding AS embedding, ${flag} AS replaced FROM memories m WHERE m.deleted_at IS NULL${fs.sql}`)
       .all(...fs.params) as { id: string; embedding: Buffer; replaced: number }[];
-    return rows.map((r) => ({ id: r.id, embedding: fromBlob(r.embedding), replaced: r.replaced === 1 }));
+    return rows.map((r) => ({ id: r.id, embedding: embeddingFromBlob(r.embedding), replaced: r.replaced === 1 }));
   }
 
   /**
@@ -629,7 +657,7 @@ export class MemoryStore {
     const rows = this.db.prepare(`SELECT m.id AS id, m.embedding AS embedding FROM memories m WHERE m.deleted_at IS NOT NULL
       AND (m.deleted_by = ? OR EXISTS (SELECT 1 FROM profile_suggestions s WHERE s.memory_id = m.id AND s.action = 'delete' AND s.status = 'approved'))`)
       .all(OWNER_LABEL) as { id: string; embedding: Buffer }[];
-    return rows.map((r) => ({ id: r.id, embedding: fromBlob(r.embedding) }));
+    return rows.map((r) => ({ id: r.id, embedding: embeddingFromBlob(r.embedding) }));
   }
 
   ftsSearch(ftsQuery: string, f: Filter, limit: number): string[] {

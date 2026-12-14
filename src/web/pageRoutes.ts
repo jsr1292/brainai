@@ -49,7 +49,7 @@ export function pageRoutes(d: AppDeps): Router {
       recent: all.slice(0, RECENT).map((p) => ({ page: p, area: d.pages.areaOf(p), summary: summary(p), stale: Boolean(flags.get(p.id)) })),
       stale: flagged.map((p) => ({ page: p, flag: flags.get(p.id)!, noteOpen: asked.has(p.id) })),
       start: all.filter((p) => p.project === null && p.area === 'start').sort((a, b) => a.title.localeCompare(b.title)),
-      withoutPage: d.pages.withoutPage(),
+      withoutPage: d.pages.withoutPage(all),
       moved: moved > 0 ? { moved } : null,
     }));
   });

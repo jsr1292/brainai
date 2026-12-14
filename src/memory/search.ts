@@ -59,7 +59,13 @@ export function hybridSearch(
   const ftsQuery = toFtsQuery(q.text);
   const strict = q.time?.strict ? q.time.ids : undefined;
   const fts = (query: string) => { const hits = store.ftsSearch(query, filter, CANDIDATES); return strict ? hits.filter((id) => strict.has(id)) : hits; };
-  const stored = strict ? store.activeEmbeddings(filter).filter((e) => strict.has(e.id)) : store.activeEmbeddings(filter);
+  // A joint search needs the original order of all rows for ties. Its current ranking still sees only
+  // unreplaced facts, and a strict date range only applies to that current ranking.
+  const all = { ...filter, replaced: 'include' as const };
+  const embeddings = isZeroVector(q.vector) ? [] : store.activeEmbeddings(q.replaced === 'include' ? all : filter);
+  const stored = strict || q.replaced === 'include'
+    ? embeddings.filter((e) => !e.replaced && (!strict || strict.has(e.id)))
+    : embeddings;
   // Keywords only while no search model is ready (a zero question vector, src/models/switchable.ts), or when the
   // question's vector is not the stored vectors' model: meaning off, and a keyword rank counts fully.
   const meaning = byMeaning(q.vector, stored);
@@ -97,26 +103,28 @@ export function hybridSearch(
       }
     }
   }
+  // One joint ranking of current and replaced candidates; the floor is the best current candidate's.
+  const older: [string, number][] = [];
+  if (q.replaced === 'include') {
+    const joint = rank(meaning ? embeddings : [], ftsQuery ? store.ftsSearch(ftsQuery, all, CANDIDATES) : [], q, current.best);
+    const pool = q.replacedCut === 'joint-top' ? joint.ranked.slice(0, q.limit) : joint.ranked;
+    // Only the ranked ids need a replacement check, even when keyword-only search read no vectors.
+    const replaced = store.supersessions.liveForMany(pool.map(([id]) => id));
+    for (const hit of pool) {
+      if (older.length >= (q.replacedLimit ?? DEFAULT_REPLACED)) break;
+      if (replaced.has(hit[0])) older.push(hit);
+    }
+  }
+
+  const memories = store.getMany([...selected, ...older].map(([id]) => id));
   const results: SearchHit[] = [];
   for (const [id, score] of selected) {
-    const memory = store.get(id);
+    const memory = memories.get(id);
     if (memory) results.push({ memory, score, sure: current.ftsIds.has(id) || (current.sims.get(id) ?? 0) >= q.confidentSimilarity });
   }
   if (q.touch !== false) store.markRecalled(results.filter((r) => r.sure).map((r) => r.memory.id));
-  if (q.replaced !== 'include') return results;
-
-  // One joint ranking of current and replaced candidates; the floor is the best current candidate's.
-  const all = { ...filter, replaced: 'include' as const };
-  const embeddings = store.activeEmbeddings(all);
-  const replacedIds = new Set(embeddings.filter((e) => e.replaced).map((e) => e.id));
-  const joint = rank(meaning ? embeddings : [], ftsQuery ? store.ftsSearch(ftsQuery, all, CANDIDATES) : [], q, current.best);
-  const pool = q.replacedCut === 'joint-top' ? joint.ranked.slice(0, q.limit) : joint.ranked;
-  const max = q.replacedLimit ?? DEFAULT_REPLACED;
-  const currentCount = results.length;
-  for (const [id, score] of pool) {
-    if (results.length - currentCount >= max) break;
-    if (!replacedIds.has(id)) continue;
-    const memory = store.get(id);
+  for (const [id, score] of older) {
+    const memory = memories.get(id);
     if (memory) results.push({ memory, score, sure: false, replaced: true });
   }
   return results;

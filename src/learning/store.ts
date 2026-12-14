@@ -7,10 +7,18 @@ export interface CheckRow { project: string; area: CheckArea; status: CheckStatu
 export class LearningStore {
   constructor(private db: DB) {}
 
-  checks(project: string): CheckRow[] {
-    return (this.db.prepare('SELECT project, area, status, note, automatic, set_by, set_at, report_at_set FROM project_checks WHERE project = ?').all(project) as
+  checks(project?: string): CheckRow[] {
+    const sql = 'SELECT project, area, status, note, automatic, set_by, set_at, report_at_set FROM project_checks';
+    return ((project === undefined ? this.db.prepare(sql).all() : this.db.prepare(sql + ' WHERE project = ?').all(project)) as
       { project: string; area: CheckArea; status: CheckStatus; note: string | null; automatic: number; set_by: string; set_at: string; report_at_set: CheckStatus | null }[])
       .map((r) => ({ project: r.project, area: r.area, status: r.status, note: r.note, automatic: r.automatic === 1, setBy: r.set_by, setAt: r.set_at, reportAtSet: r.report_at_set }));
+  }
+
+  /** Home needs only the hand-set safety status and the report it acknowledged. */
+  safetyChecks(): Map<string, Pick<CheckRow, 'status' | 'reportAtSet'>> {
+    const rows = this.db.prepare("SELECT project, status, report_at_set AS reportAtSet FROM project_checks WHERE area = 'safe'")
+      .all() as Pick<CheckRow, 'project' | 'status' | 'reportAtSet'>[];
+    return new Map(rows.map((r) => [r.project, r]));
   }
 
   put(r: CheckRow): void {
@@ -25,6 +33,16 @@ export class LearningStore {
 
   snoozes(project: string): Map<CheckArea, string> {
     return new Map((this.db.prepare('SELECT area, until FROM check_snoozes WHERE project = ?').all(project) as { area: CheckArea; until: string }[]).map((r) => [r.area, r.until]));
+  }
+
+  allSnoozes(): Map<string, Map<CheckArea, string>> {
+    const out = new Map<string, Map<CheckArea, string>>();
+    for (const r of this.db.prepare('SELECT project, area, until FROM check_snoozes').all() as { project: string; area: CheckArea; until: string }[]) {
+      const byArea = out.get(r.project) ?? new Map<CheckArea, string>();
+      byArea.set(r.area, r.until);
+      out.set(r.project, byArea);
+    }
+    return out;
   }
 
   snooze(project: string, area: CheckArea, until: string, by: string): void {

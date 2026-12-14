@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createServer as createTcp } from 'node:net';
 import { brainaiUrl, downNote, probeBrainai, projectNameFor, repoRoot, startContext } from './memoryStart.js';
-import { readToolUses, saveNudge, WORK_THRESHOLD, NUDGE, compactNote, COMPACT_NOTE, isReadOnlyBash, type ToolUse } from './memorySave.js';
+import { readToolUses, saveNudge, workThreshold, WORK_THRESHOLD, NUDGE, compactNote, COMPACT_NOTE, isReadOnlyBash, type ToolUse } from './memorySave.js';
 import * as codexCursor from './memoryNudge.js';
 
 test('the project name comes from the git repository folder, else the current folder', () => {
@@ -250,7 +250,7 @@ test('the PreCompact hook script prints the note for the summary and nothing whe
     const transcript = join(dir, 't.jsonl');
     writeFileSync(transcript, tools.map((n) => entry(n)).join('\n'));
     return execFileSync('node', ['--import', 'tsx', join(import.meta.dirname, 'memorySave.ts')], {
-      input: JSON.stringify({ hook_event_name: 'PreCompact', transcript_path: transcript, trigger: 'auto' }), encoding: 'utf8', env: { ...process.env, HOME: dir },
+      input: JSON.stringify({ hook_event_name: 'PreCompact', transcript_path: transcript, trigger: 'auto' }), encoding: 'utf8', env: { ...process.env, HOME: dir, BRAINAI_SAVE_THRESHOLD: '' },
     });
   };
   assert.equal(run(['Edit', 'Write', 'Bash']), COMPACT_NOTE);
@@ -280,7 +280,7 @@ test('Codex and Cursor: work is counted from tool events, a save resets it, and 
 test('the Codex/Cursor script keeps its count between events', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'memnudge-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const send = (payload: object) => execFileSync('node', ['--import', 'tsx', join(import.meta.dirname, 'memoryNudge.ts'), 'cursor'], { input: JSON.stringify(payload), encoding: 'utf8', env: { ...process.env, HOME: home } });
+  const send = (payload: object) => execFileSync('node', ['--import', 'tsx', join(import.meta.dirname, 'memoryNudge.ts'), 'cursor'], { input: JSON.stringify(payload), encoding: 'utf8', env: { ...process.env, HOME: home, BRAINAI_SAVE_THRESHOLD: '' } });
   for (let i = 0; i < codexCursor.WORK_THRESHOLD; i++) send({ hook_event_name: 'postToolUse', conversation_id: 'c1', tool_name: 'Shell' });
   assert.deepEqual(JSON.parse(send({ hook_event_name: 'stop', conversation_id: 'c1', status: 'completed' })), { followup_message: NUDGE });
   assert.equal(send({ hook_event_name: 'stop', conversation_id: 'c1' }), '');
@@ -452,4 +452,46 @@ test('probeBrainai reaches localhost without a name lookup or a proxy from the e
     answering.close(); proxy.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('BRAINAI_SAVE_THRESHOLD: a whole number of 1 or more overrides the default, anything else falls back to it', () => {
+  const key = 'BRAINAI_SAVE_THRESHOLD';
+  for (const parse of [workThreshold, codexCursor.workThreshold]) {
+    assert.equal(parse({}), 12);
+    assert.equal(parse({ [key]: '40' }), 40);
+    assert.equal(parse({ [key]: ' 7 ' }), 7);
+    assert.equal(parse({ [key]: '1' }), 1);
+    for (const bad of ['', '  ', '0', '-3', 'abc', '2.5', '1e2', '+5', '12abc', '0x10', '99999999999999999999']) assert.equal(parse({ [key]: bad }), 12, `"${bad}"`);
+  }
+});
+
+test('saveNudge with a threshold of 40 does not block at 39 work items and blocks at 40', () => {
+  const work = (n: number) => Array.from({ length: n }, () => tool('Edit'));
+  assert.equal(saveNudge({ tools: work(39), stopHookActive: false, nudgedAt: 0 }, 40).block, false);
+  assert.equal(saveNudge({ tools: work(40), stopHookActive: false, nudgedAt: 0 }, 40).block, true);
+  assert.equal(saveNudge({ tools: work(12), stopHookActive: false, nudgedAt: 0 }).block, true);
+});
+
+test('Codex and Cursor with a threshold of 40 stop quietly at 39 and ask at 40', () => {
+  for (const t of ['codex', 'cursor'] as const) {
+    assert.equal(codexCursor.handle(t, { hook_event_name: 'Stop' }, 39, 40).out, null);
+    assert.notEqual(codexCursor.handle(t, { hook_event_name: 'Stop' }, 40, 40).out, null);
+    assert.notEqual(codexCursor.handle(t, { hook_event_name: 'Stop' }, 12).out, null);
+  }
+});
+
+test('the hook scripts read BRAINAI_SAVE_THRESHOLD from their environment', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'memthr-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const transcript = join(home, 't.jsonl');
+  writeFileSync(transcript, Array.from({ length: 20 }, () => entry('Edit')).join('\n'));
+  const save = (thr: string, sid: string) => execFileSync('node', ['--import', 'tsx', join(import.meta.dirname, 'memorySave.ts')], {
+    input: JSON.stringify({ hook_event_name: 'Stop', session_id: sid, transcript_path: transcript }), encoding: 'utf8', env: { ...process.env, HOME: home, BRAINAI_SAVE_THRESHOLD: thr },
+  });
+  assert.equal(save('40', 'a'), '');
+  assert.match(save('15', 'b'), /block/);
+  const send = (thr: string, payload: object) => execFileSync('node', ['--import', 'tsx', join(import.meta.dirname, 'memoryNudge.ts'), 'cursor'], { input: JSON.stringify(payload), encoding: 'utf8', env: { ...process.env, HOME: home, BRAINAI_SAVE_THRESHOLD: thr } });
+  for (let i = 0; i < 15; i++) send('40', { hook_event_name: 'postToolUse', conversation_id: 'c', tool_name: 'Shell' });
+  assert.equal(send('40', { hook_event_name: 'stop', conversation_id: 'c' }), '');
+  assert.match(send('15', { hook_event_name: 'stop', conversation_id: 'c' }), /followup_message/);
 });

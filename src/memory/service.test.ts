@@ -18,6 +18,41 @@ function make(clock: () => Date = () => new Date()) {
   return { service, store, db };
 }
 
+test('project existence checks the exact registry name or a live fact without loading the fact list', (t) => {
+  const { db, store, service } = make();
+  const registry = new ProjectStore(db, () => new Date());
+  registry.create('idea', { state: 'idea' }, 'owner');
+  const fact = store.insert({ project: 'garden', kind: 'decision', content: 'Use clay pots', tags: [], embedding: new Float32Array(2), by: 'owner' });
+  db.prepare("DELETE FROM projects WHERE name = 'garden'").run();
+  const list = t.mock.method(store, 'list');
+  assert.equal(service.projectExists('idea'), true);
+  assert.equal(service.projectExists('garden'), true);
+  assert.equal(service.projectExists('garden/tools'), false);
+  assert.equal(service.projectExists(''), false);
+  store.softDelete(fact.id, 'owner');
+  assert.equal(service.projectExists('garden'), false);
+  assert.equal(list.mock.callCount(), 0);
+});
+
+test('status lookup returns the latest three current statuses in tie order without loading unrelated facts', (t) => {
+  const { service, store } = make(() => new Date('2026-12-01T10:00:00Z'));
+  const add = (kind: 'decision' | 'summary' | 'profile', content: string, tags: string[] = []) =>
+    store.insert({ project: 'garden', kind, content, tags, embedding: Float32Array.of(1), by: 'owner' });
+  const old = add('summary', 'old');
+  add('summary', 'one');
+  add('decision', 'tagged', ['status']);
+  const replaced = add('summary', 'replaced');
+  const newest = add('summary', 'newest');
+  store.supersessions.add(replaced.id, newest.id, 'owner');
+  store.softDelete(add('summary', 'deleted').id, 'owner');
+  add('decision', 'ordinary');
+  add('profile', 'private', ['status']);
+  const list = t.mock.method(store, 'list');
+  assert.deepEqual(service.statusesOf('garden').map((m) => m.content), ['newest', 'tagged', 'one']);
+  assert.equal(service.newerStatus(old)?.id, newest.id);
+  assert.equal(list.mock.callCount(), 0);
+});
+
 test('AI profile writes become suggestions; loadProfile and recall do not see them', async () => {
   const { service } = make();
   const r = await service.remember({ kind: 'profile', content: 'Has a Synology NAS' }, ai);

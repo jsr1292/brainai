@@ -13,12 +13,11 @@ import { connStatuses } from './connStatus.js';
 /** What brain health reads (B1), gathered from what the dashboard already knows. */
 export function healthInput(d: AppDeps, now: Date): HealthInput {
   // Open projects, as the home lists them: a personal area of life is not work that needs a status.
-  const statusAt = d.store.statusTimes();
-  const projects = d.registry.list().filter((p) => parentOf(p.name) === null && p.state === 'open' && !isLifeArea(p, d.registry.areaOf(p.name))).map((p) => {
-    const status = statusAt.get(p.name);
-    const roadmap = d.service.roadmapOf(p.name);
-    const times = [...(status ? [status] : []), ...(roadmap ? [roadmap.updatedAt] : [])].sort();
-    return { name: p.name, lastUpdate: times.at(-1) ?? null, hasStatus: status !== undefined, hasRoadmap: roadmap !== undefined };
+  const facts = d.store.projectFacts();
+  const projects = d.registry.list().filter((p) => parentOf(p.name) === null && p.state === 'open' && !isLifeArea(p)).map((p) => {
+    const { statusAt, roadmapAt } = facts.get(p.name) ?? {};
+    const lastUpdate = statusAt && roadmapAt ? (statusAt > roadmapAt ? statusAt : roadmapAt) : statusAt ?? roadmapAt ?? null;
+    return { name: p.name, lastUpdate, hasStatus: !!statusAt, hasRoadmap: !!roadmapAt };
   });
   const headers = d.pages.headers();
   const flagged = d.pages.flaggedIds(headers);
