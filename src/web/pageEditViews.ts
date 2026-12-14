@@ -33,13 +33,17 @@ function fields(v: EditForm): SafeHtml {
   if (v.mode === 'section') return html``;
   const placeholder = v.project ? t('pages.ed.titlePlaceholder', { project: v.project }) : t('pages.ed.titleLabel');
   // The title field is the editor's heading: it reads like the page's own h1. Project and Area are Details, folded away
-  // once the page has them (only a new page opens them). Area exists only for a page without a project: it is not
-  // rendered for a project page, and Task 3's script hides it (data-area-for-no-project) when a project is chosen.
-  const open = v.mode === 'new' ? html` open` : '';
+  // once the page has them (only a new page opens them, or a page whose save was refused for a missing area). The Area
+  // field is always in the form: for a page with a project it is hidden and disabled (so nothing is posted), and the
+  // script (data-area-for-no-project) shows and enables it when "No project" is chosen. Without the script it stays as
+  // rendered, so a project cannot be cleared and given an area in one save; the refusal comes back with Details open.
+  const noArea = v.project === '' && !(PAGE_AREAS as readonly string[]).includes(v.area);
+  const open = v.mode === 'new' || (v.error !== undefined && noArea) ? html` open` : '';
+  const away = v.project !== '';
   return html`<textarea name="title" class="ptitle-input" rows="1" enterkeyhint="done" aria-label="${t('pages.ed.titleLabel')}" maxlength="140" required placeholder="${placeholder}">${v.title}</textarea>
 <details class="pdetails"${open}><summary>${t('pages.ed.details')}<span class="chev"></span></summary><div class="pdetails-body">
 <label>${t('pages.ed.project')} <select name="project"><option value=""${v.project === '' ? html` selected` : ''}>${t('pages.ed.noProject')}</option>${v.projects.map((p) => html`<option value="${p}"${p === v.project ? html` selected` : ''}>${p}</option>`)}</select></label>
-${v.project === '' ? html`<label>${t('pages.ed.area')} <select name="area" data-area-for-no-project>${PAGE_AREAS.map((a) => html`<option value="${a}"${a === v.area ? html` selected` : ''}>${pageAreaLabel(a)}</option>`)}</select></label>` : ''}
+<label${away ? html` hidden` : ''}>${t('pages.ed.area')} <select name="area" data-area-for-no-project${away ? html` disabled` : ''}>${PAGE_AREAS.map((a) => html`<option value="${a}"${a === v.area ? html` selected` : ''}>${pageAreaLabel(a)}</option>`)}</select></label>
 </div></details>`;
 }
 

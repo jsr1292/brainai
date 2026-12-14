@@ -904,7 +904,7 @@ if (document.body && document.body.dataset && document.body.dataset.consentsWait
 // aria-busy, every other submit button is held (data-held + aria-disabled: held, not disabled, so nothing can be left
 // dead by a browser that restores disabled), and a second submit is dropped. A form has one owner: forms desk.js takes by
 // fetch call preventDefault first and are skipped; the page editor's form (data-own-submit) is owned by editor-cm.js once
-// its guard has set data-guarded, and only then (without CodeMirror the editor has no guard and is covered here). The
+// its guard has set data-guarded, and only then (when the guard does not run, this global guard covers the editor too). The
 // sender is never disabled: a disabled submitter would drop its name and value from the post.
 // Released on pageshow (Back from the bfcache shows the page as it was left). An ordinary post has no timer: it may run
 // for minutes (Backup now, Connect) and a second send would start it again. Only a download form (data-download), which

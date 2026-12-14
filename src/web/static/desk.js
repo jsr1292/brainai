@@ -231,6 +231,33 @@ export function historyMode(from, to) {
   return strip(from) === strip(to) ? 'replace' : 'push';
 }
 
+/**
+ * The browser tab's title: the sheet's own while a sheet is open (a fetched document's title, or the one a history entry
+ * remembers), else the list screen's, else the place's name (how its list screen is titled; a page loaded straight on a
+ * sheet URL never saw the list), else what is there stays.
+ */
+export function tabTitle({ sheet, list, place, current }) {
+  if (sheet) return sheet;
+  return list || place || current;
+}
+
+/** What a /search reply means for the palette: its results, a redirect to the sign-in page, or a failure. */
+export function searchOutcome({ ok, redirected, url }) {
+  if (redirected) {
+    let path = '';
+    try { path = new URL(url, 'https://desk.invalid/').pathname; } catch { /* no URL */ }
+    return ok && path === '/login' ? 'signin' : 'failed';
+  }
+  return ok ? 'results' : 'failed';
+}
+
+/** The tab title of the list screen, known once the panes are mounted from it (null when the load was a sheet URL). */
+let listTitle = null;
+/** Takes the list's title while the address is still the list's: before any sheet opens, whether or not it then loads. */
+// /#notyet is the list's own document (the sheet is drawn from it), so its title is the list's.
+const noteListTitle = () => { if (listTitle === null && [null, 'notyet'].includes(sheetKind(location.href, location.href))) listTitle = document.title; };
+const setTitle = (sheet, place = framePlace()) => { document.title = tabTitle({ sheet, list: listTitle, place: placeNameOf(place), current: document.title }); };
+
 // ---- Forms in the sheet (design §4.2, §7): pure helpers ----
 
 /** Where a submit goes: the pressed button's own formaction/formmethod when it has one (Reject), else the form's. */
@@ -319,16 +346,30 @@ export function paletteDo(q, extra = []) {
 /** A row's text in parts, each word of the query (two characters or more) marked wherever it occurs. */
 export function markParts(text, q) {
   const s = String(text);
-  const words = String(q ?? '').trim().split(/\s+/).filter((w) => w.length >= 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const words = String(q ?? '').trim().split(/\s+/).map(fold).filter((w) => w.length >= 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (words.length === 0) return [{ text: s, hit: false }];
-  const re = new RegExp(words.join('|'), 'gi');
+  // Matched on the text without accents and case; `from` maps each folded character back to the original one it came from.
+  let folded = '';
+  const from = [], end = [];
+  for (let i = 0; i < s.length;) {
+    const ch = String.fromCodePoint(s.codePointAt(i));
+    const f = fold(ch);
+    for (let k = 0; k < f.length; k++) { from.push(i); end.push(i + ch.length); }
+    folded += f;
+    i += ch.length;
+  }
+  const re = new RegExp(words.join('|'), 'g');
   const out = [];
   let at = 0;
-  for (const m of s.matchAll(re)) {
+  for (const m of folded.matchAll(re)) {
     if (m[0].length === 0) continue;
-    if (m.index > at) out.push({ text: s.slice(at, m.index), hit: false });
-    out.push({ text: m[0], hit: true });
-    at = m.index + m[0].length;
+    const a = from[m.index];
+    let b = end[m.index + m[0].length - 1];
+    while (b < s.length && /[\u0300-\u036f]/.test(s[b])) b++; // a decomposed accent stays with its letter
+    if (a < at) continue;
+    if (a > at) out.push({ text: s.slice(at, a), hit: false });
+    out.push({ text: s.slice(a, b), hit: true });
+    at = b;
   }
   if (at < s.length) out.push({ text: s.slice(at), hit: false });
   return out.length ? out : [{ text: s, hit: false }];
@@ -743,6 +784,9 @@ function sheetTitle(kind, root) {
  */
 function fillSheet(kind, root, sideText, crumb) {
   const s = sheet();
+  noteListTitle();
+  // A fetched document's title belongs to the sheet now shown (a node already in this page keeps the title it has).
+  if (root.ownerDocument !== document && root.ownerDocument.title) setTitle(root.ownerDocument.title);
   const main = s.querySelector('.desk-main'), aside = s.querySelector('.desk-aside'), head = s.querySelector('.desk-head');
   for (const old of s.querySelectorAll('.desk-acts > details.manage')) old.remove();
   main.replaceChildren();
@@ -781,6 +825,8 @@ function linkCrumb(s, panel) {
 function failLine(href) {
   const s = sheet();
   if (!s) return;
+  noteListTitle();
+  setTitle(null); // a sheet that did not load has no title of its own: never the previous sheet's
   s.querySelector('.desk-aside').replaceChildren();
   s.querySelector('.desk-head').replaceChildren();
   // Without the hash: a link to the URL already shown plus a fragment would only jump, not load the page.
@@ -971,7 +1017,7 @@ function listNode(text) {
 
 function setHistory(push, kind, href) {
   labelList();
-  const state = { desk: { kind, place: sheetPlace(kind) } };
+  const state = { desk: { kind, place: sheetPlace(kind), title: document.title } };
   if (push && historyMode(location.href, href) === 'push') history.pushState(state, '', href);
   else history.replaceState(state, '', href);
   shownKey = pathKey(href);
@@ -1015,6 +1061,7 @@ async function load(kind, url, gen, signal) {
 /** Opens a sheet URL beside the list: swapped in the panes, or the panes mounted from the overview. */
 async function openInSheet(href, opts = {}) {
   const { push = true, focus = 'heading' } = opts;
+  noteListTitle();
   const url = new URL(href, location.href).href;
   const kind = sheetKind(url, location.href);
   if (!kind) { location.assign(url); return; }
@@ -1059,6 +1106,7 @@ async function mountPanes(kind, url, opts = {}) {
 }
 async function mountPanesNow(kind, url, opts) {
   const { push = true, focus = 'heading', openFold } = opts;
+  noteListTitle();
   const home = document.querySelector('main > .phome:not(.has-panel)');
   if (!home) { location.assign(url); return; }
   const gen = ++sheetGen;
@@ -1082,7 +1130,7 @@ async function mountPanesNow(kind, url, opts) {
     plist.addEventListener('animationend', () => plist.classList.remove('desk-in'), { once: true });
   }
   const f = el('div', { class: 'phome wide has-panel desk-mounted desk-panes', 'data-place': 'projects' }, plist, buildSheet());
-  history.replaceState({ desk: { kind: 'overview', place: 'projects' } }, '');
+  history.replaceState({ desk: { kind: 'overview', place: 'projects', title: document.title } }, '');
   homeNode = home;
   home.replaceWith(f);
   applyNolist(f);
@@ -1110,7 +1158,7 @@ function adoptPanes() {
   const title = fillSheet('project', panel, null, crumbTitle('project', document, panel));
   touched = true;
   shownKey = pathKey(location.href);
-  history.replaceState({ desk: { kind: 'project', place: 'projects' } }, '');
+  history.replaceState({ desk: { kind: 'project', place: 'projects', title: document.title } }, '');
   const gen = sheetGen;
   fetchSide(sideUrl('project', location.href, location.href), undefined).then((text) => {
     if (gen !== sheetGen || !text) return;
@@ -1133,7 +1181,7 @@ async function mountFromPage() {
   if (kind !== 'discussion') return;
   const root = document.querySelector('main > .discussion');
   if (!root) return;
-  history.replaceState({ desk: { kind, place: 'projects' } }, '');
+  history.replaceState({ desk: { kind, place: 'projects', title: document.title } }, '');
   const gen = ++sheetGen;
   let list, side;
   try {
@@ -1175,7 +1223,8 @@ function restoreOverview(returnHref, opts = {}) {
     const home = homeNode;
     homeNode = null;
     f.replaceWith(home);
-    if (!opts.fromPop) history.pushState({ desk: { kind: 'overview', place } }, '', url);
+    setTitle(null, place); // the frame is gone: the place was read before it left
+    if (!opts.fromPop) history.pushState({ desk: { kind: 'overview', place, title: document.title } }, '', url);
     shownKey = pathKey(url);
     (hooks.restored[place] ?? focusReturn)(home, returnHref);
     return;
@@ -1281,7 +1330,7 @@ function onPop(e) {
   const f = framePlace();
   // A state of another place's frame: that place's page, loaded for real.
   if (kind && f && place !== f) { location.reload(); return; }
-  if (kind && kind !== 'overview') { openInSheet(location.href, { push: false, focus: 'row' }); return; }
+  if (kind && kind !== 'overview') { setTitle(st.title); openInSheet(location.href, { push: false, focus: 'row' }); return; }
   if (kind === 'overview' && homeNode) { restoreOverview(shownKey, { fromPop: true }); return; }
   if (kind === 'overview' && !f && pathKey(location.href) === pathKey(overviewOf(place))) { shownKey = pathKey(location.href); return; }
   // A reload: replacing the location with the same URL and a #fragment (#panel, #notyet) would only jump.
@@ -1478,6 +1527,8 @@ async function onSubmit(e) {
       }
     } else if (root) {
       fillSheet(kindBefore ?? sheetKind(location.href, location.href) ?? 'project', root, null, crumbTitle(kindBefore ?? 'project', doc, root));
+      // The same URL, maybe a new title (a rename): the history entry keeps up.
+      if (history.state?.desk) history.replaceState({ desk: { ...history.state.desk, title: document.title } }, '');
     } else {
       failLine(location.href);
     }
@@ -1590,6 +1641,7 @@ function showNotyet(push, focus) {
   fold.open = false;
   ++sheetGen;
   const title = fillSheet('notyet', node, null, '');
+  setTitle(null); // the sheet is drawn from this document: its title is the list's, never the previous sheet's
   setHistory(push, 'notyet', '/#notyet');
   settle('notyet', '/#notyet', title, focus);
 }
@@ -1620,7 +1672,7 @@ hooks.posted.push((form, res, doc) => {
   if (err) node.querySelector('h1').after(document.importNode(err, true));
   ++sheetGen;
   fillSheet('notyet', node, null, '');
-  history.replaceState({ desk: { kind: 'notyet' } }, '', '/#notyet');
+  history.replaceState({ desk: { kind: 'notyet', title: document.title } }, '', '/#notyet');
   focusSheet('notyet');
   return true;
 });
@@ -1730,14 +1782,17 @@ function pageCrumbOf(node) {
   return { parts: pageCrumb(area, parts[1] ?? null, title), ring };
 }
 
+/** What placePage looks for in a page's server HTML: classes only, so a change of tag in the views cannot hide them. */
+export const PAGE_PARTS = { article: ':scope > .pmain', rail: ':scope > .paside' };
+
 /**
  * The page in the sheet: its article (.pmain) in the main column, its rail (.paside) in the side column, the live box
  * moved into the rail after Ask an AI, and the contents lists replaced by copies (app.js watches the page's own, now
  * detached; the spy here is the only one).
  */
 function placePage(node, main, aside) {
-  const pmain = node.querySelector(':scope > .pmain');
-  const paside = node.querySelector(':scope > aside.paside');
+  const pmain = node.querySelector(PAGE_PARTS.article);
+  const paside = node.querySelector(PAGE_PARTS.rail);
   if (!pmain) { main.append(node); return; }
   pmain.querySelector(':scope > p.crumb')?.remove();
   const live = pmain.querySelector(':scope > section.live-full');
@@ -1858,7 +1913,7 @@ function mountPage(signal) {
   const wrap = document.querySelector('main > .pages-wrap.on-page.with-aside');
   const pn = wrap?.querySelector(':scope > nav.pnav');
   if (!wrap || !pn) return;
-  history.replaceState({ desk: { kind: 'page', place: 'pages' } }, '');
+  history.replaceState({ desk: { kind: 'page', place: 'pages', title: document.title } }, '');
   pn.classList.add('desk-list');
   pnavHeader(pn);
   const s = buildSheet('pages');
@@ -2013,6 +2068,7 @@ function asFactsList(narrow) {
 /** From /facts: the page's own list becomes the list pane (kept for Esc), the fact is fetched into the sheet. */
 async function mountFacts(kind, url, opts = {}) {
   const { push = true, focus = 'heading' } = opts;
+  noteListTitle();
   const narrow = factsOverview();
   if (!narrow) { location.assign(url); return; }
   const gen = ++sheetGen;
@@ -2023,7 +2079,7 @@ async function mountFacts(kind, url, opts = {}) {
   if (!got || gen !== sheetGen) return;
   if (!got.root) { location.assign(url); return; }
   const overview = pathKey(location.href);
-  history.replaceState({ desk: { kind: 'overview', place: 'facts' } }, '');
+  history.replaceState({ desk: { kind: 'overview', place: 'facts', title: document.title } }, '');
   const s = buildSheet('facts');
   s.querySelector('.desk-x').setAttribute('href', overview);
   const f = el('div', { class: 'desk-panes', 'data-place': 'facts', 'data-overview': overview });
@@ -2041,7 +2097,7 @@ async function mountFact() {
   if (!besideOn() || sheetKind(location.href, location.href) !== 'fact') return;
   const root = document.querySelector('main > .narrow:has(> h1.fact-text)');
   if (!root) return;
-  history.replaceState({ desk: { kind: 'fact', place: 'facts' } }, '');
+  history.replaceState({ desk: { kind: 'fact', place: 'facts', title: document.title } }, '');
   const src = listSource('facts', location.href);
   const gen = ++sheetGen;
   let text = null, side = null;
@@ -2492,7 +2548,9 @@ async function palSearch(q) {
       fetch(`/search?q=${encodeURIComponent(t)}`, { headers: { Accept: 'text/html' }, credentials: 'same-origin', signal: ctl.signal }),
       onGraph() ? fetch(`/graph/find.json?q=${encodeURIComponent(t)}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctl.signal }).then((r) => (r.ok ? r.json() : null)).catch((e) => { if (isAbort(e)) throw e; return null; }) : null,
     ]);
-    if (!page.ok || page.redirected) throw new Error('search');
+    const outcome = searchOutcome({ ok: page.ok, redirected: page.redirected, url: page.url });
+    if (outcome === 'signin') { location.assign('/login?next=' + encodeURIComponent(location.pathname + location.search)); return; }
+    if (outcome !== 'results') throw new Error('search');
     const doc = new DOMParser().parseFromString(await page.text(), 'text/html');
     groups = searchGroups(doc);
     empty = !!doc.querySelector('main p.empty');

@@ -698,3 +698,27 @@ test('projects without a page lists roots only', async (t) => {
   assert.ok(list.includes('conc'));
   assert.ok(!list.includes('conc/grupo-x'));
 });
+
+test('the page view\'s article and rail are what the desktop script looks for', async (t) => {
+  const { f, page } = await start(t);
+  const { PAGE_PARTS } = await import(new URL('./static/desk.js', import.meta.url).href) as { PAGE_PARTS: { article: string; rail: string } };
+  const html = await (await f(`/pages/${page.id}`)).text();
+  const open = html.search(/<div class="pages-wrap[^"]*\bon-page\b[^"]*">/);
+  assert.ok(open >= 0, 'the page wrapper');
+  // Walk the tags below the wrapper, keeping the open ones, and count the direct children by class.
+  const direct: string[][] = [];
+  const stack: string[] = [];
+  const voids = new Set(['input', 'br', 'img', 'hr', 'meta', 'link', 'source', 'wbr']);
+  for (const m of html.slice(open).matchAll(/<(\/?)([a-z][a-z0-9]*)\b([^>]*)>/g)) {
+    const [, close, tag, attrs] = m;
+    if (voids.has(tag!) || attrs!.endsWith('/')) continue;
+    if (close) { stack.pop(); if (stack.length === 0) break; continue; }
+    if (stack.length === 1) direct.push((/\bclass="([^"]*)"/.exec(attrs!)?.[1] ?? '').split(/\s+/));
+    stack.push(tag!);
+  }
+  for (const [name, selector] of Object.entries(PAGE_PARTS)) {
+    const m = /^:scope > (\.[\w-]+)$/.exec(selector);
+    assert.ok(m, `${name}: a class only, no tag (${selector})`);
+    assert.equal(direct.filter((c) => c.includes(m![1]!.slice(1))).length, 1, `${name}: ${selector} matches exactly one direct child`);
+  }
+});

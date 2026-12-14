@@ -232,3 +232,27 @@ test('server mode: the Claude Code and Codex setup pages name the server memory 
     assert.ok(body.includes(new URL('/mcp', app.baseUrl).href), slug);
   }
 });
+
+test('the setup page for a terminal app has a copy box with the full command', async (t) => {
+  const { app, f } = await start(t);
+  const url = new URL('/mcp', app.baseUrl).href;
+  const cc = await (await f('/settings/setup/claude-code')).text();
+  const cmd = `claude mcp add --transport http memory ${url} -s user`;
+  assert.ok(cc.includes(`data-copy="${attr(cmd)}"`), 'the command has a Copy button');
+  assert.ok(cc.includes(`<pre>${attr(cmd)}</pre>`));
+  assert.ok(cc.indexOf(`data-copy="${attr(cmd)}"`) < cc.indexOf(`data-copy="${attr(url)}"`), 'above the address box');
+  assert.ok(cc.includes(`data-copy="${attr(url)}"`), 'the address box stays');
+  assert.doesNotMatch(cc.match(/data-copy="claude mcp[^"]*"/)![0], /NAME|ADDRESS/);
+  const cx = await (await f('/settings/setup/codex')).text();
+  assert.ok(cx.includes(`data-copy="${attr(`codex mcp add memory --url ${url}`)}"`));
+  for (const slug of ['chatgpt', 'gemini-cli', 'opencode']) assert.doesNotMatch(await (await f(`/settings/setup/${slug}`)).text(), /Copy the command/, slug);
+});
+
+test('in Spanish the command in the prose is the copy box text, with the name filled in', async (t) => {
+  const { app, f } = await start(t);
+  const url = new URL('/mcp', app.baseUrl).href;
+  const es = decodeEntities(await (await f('/settings/setup/codex', { headers: { 'Accept-Language': 'es' } })).text());
+  const cmd = `codex mcp add memory --url ${url}`;
+  assert.ok(es.includes(`data-copy="${cmd}"`), 'copy box');
+  assert.ok(es.includes(`En una terminal: ${cmd}, y luego codex mcp login memory para iniciar sesión.`), 'prose');
+});

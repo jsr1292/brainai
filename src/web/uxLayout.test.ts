@@ -191,3 +191,87 @@ test('a meta line part wraps instead of being cut with an ellipsis; only the one
   assert.equal(prop('.pcard-foot .meta-line > li', 'text-overflow'), 'ellipsis');
   assert.match(desk, /\.desk-list \.cards\.list \.meta-line > li \{[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/);
 });
+
+// ---- Lost styles and clipped panes (UI bug fixes, task 2) ----
+
+test('page notes are not laid out by the Projects home rule, and note cards match the list the page renders', () => {
+  // The page renders <section class="pnotes"><h2>..</h2><ul><li>..</li></ul></section>; the home's wrapper is a <div>.
+  const display = rules.filter((r) => r.decls.display === 'contents' && r.media === '').flatMap((r) => r.selectors);
+  assert.ok(!display.includes('.pnotes'), 'a bare .pnotes would hit the page notes section');
+  assert.ok(display.includes('div.pnotes'));
+  const pageViews = readFileSync(new URL('./pageViews.ts', import.meta.url), 'utf8');
+  assert.match(pageViews, /<section class="pnotes" id="\$\{NOTES_ID\}"><h2>[^]*?<ul>/);
+  assert.equal(prop('.pnotes > ul > li', 'padding'), '0.5rem 0.625rem');
+  assert.match(prop('.pnotes > ul > li', 'border') ?? '', /1px solid/);
+  assert.equal(prop('.pnotes > ul > li.open', 'border-color')?.startsWith('color-mix'), true);
+  assert.equal(prop('.pnotes > ul > li p', 'overflow-wrap'), 'anywhere');
+  for (const r of rules) for (const s of r.selectors) assert.doesNotMatch(s, /\.pnotes > li/, 'no card rule may need li to be a direct child');
+});
+
+test('the Projects home keeps display: contents on its own notes column', () => {
+  const projects = readFileSync(new URL('./projectsViews.ts', import.meta.url), 'utf8');
+  assert.match(projects, /<div class="pnotes">/);
+  assert.equal(prop('div.pnotes', 'display'), 'contents');
+  assert.equal(prop('.pleft', 'display'), 'contents');
+});
+
+test('skill history rows carry the padding and current-row background without a link', () => {
+  const skills = readFileSync(new URL('./skillViews.ts', import.meta.url), 'utf8');
+  assert.match(skills, /<ol class="vers vers-rows">/);
+  assert.equal(prop('.vers-rows > li', 'padding'), '0.625rem 0.875rem');
+  assert.equal(prop('.vers-rows > li', 'display'), 'flex');
+  assert.equal(prop('.vers-rows > li', 'flex-direction'), 'column');
+  assert.equal(prop('.vers-rows > li.on', 'background'), 'var(--raised)');
+  assert.equal(prop('.vers-rows > li > form', 'align-self'), 'flex-start', 'the Restore form keeps its natural width');
+  assert.equal(prop('.vers-rows > li > form', 'margin-top'), '0.375rem');
+  // The page history list (links in rows) keeps its own rules.
+  assert.equal(prop('.vers > li.on a', 'background'), 'var(--raised)');
+});
+
+test('picture review rows sit in the group card with one divider and its inner padding', () => {
+  assert.equal(prop('.pr-card', 'border-bottom'), undefined, 'ul.group already draws the divider between rows');
+  assert.match(prop('.pr-card', 'padding') ?? '', /^14px 16px$/);
+});
+
+test('with a notice above them the split panes flex inside main at 1100px and wider', () => {
+  const D = '@media (min-width: 1100px)';
+  const dp = (sel: string, name: string): string | undefined => propIn(deskRules, sel, name, D);
+  const layouts: [string, string][] = [
+    ['body.app:has(main > .phome.has-panel) main', '.phome.has-panel'],
+    ['body.app:has(main > .desk-panes) main', '.desk-panes'],
+    ['body.app:has(main > .inbox) main', '.inbox'],
+  ];
+  for (const [main, panes] of layouts) {
+    assert.equal(dp(main, 'display'), 'flex', main);
+    assert.equal(dp(main, 'flex-direction'), 'column', main);
+    assert.equal(dp(main, 'height'), '100dvh', main);
+    assert.equal(dp(panes, 'flex'), '1', panes);
+    assert.equal(dp(panes, 'min-height'), '0', panes);
+    assert.equal(dp(panes, 'height'), undefined, `${panes} must not claim the whole window beside a notice`);
+    // Below 1100px (and in style.css) nothing about main changes.
+    for (const r of [...rules, ...deskRules]) if (r.selectors.includes(main) && r.media !== D) assert.notEqual(r.decls.display, 'flex', `${main} outside the wide media query`);
+  }
+  assert.match(desk, /html\[data-offline\] body\.app:has\(main > \.inbox\) main \{ height: calc\(100dvh - 2\.25rem\); \}/);
+  assert.match(desk, /html\[data-offline\] body\.app:has\(main > \.desk-panes\) main,/);
+});
+
+test('a hidden Area label in the Details fold is really hidden, because the fold sets display on its labels', () => {
+  assert.equal(prop('.pdetails-body label', 'display'), 'flex');
+  assert.equal(prop('.pdetails-body label[hidden]', 'display'), 'none', 'a rule that sets display beats the hidden attribute, so it is said again');
+  const snap = readFileSync(new URL('./phone-style.snapshot.css', import.meta.url), 'utf8');
+  assert.match(snap, /^\.pdetails-body label\[hidden\] \{ display: none; \}$/m, 'the phone snapshot carries the same rule');
+});
+
+test('the editor\'s hidden Add picture button is really hidden without JavaScript, because buttons set display', () => {
+  assert.equal(prop('.ptool[hidden]', 'display'), 'none', 'a rule that sets display beats the hidden attribute, so it is said again');
+  const snap = readFileSync(new URL('./phone-style.snapshot.css', import.meta.url), 'utf8');
+  assert.match(snap, /^\.ptool\[hidden\] \{ display: none; \}$/m, 'the phone snapshot carries the same rule');
+});
+
+test('below the desktop boundary the back link above a skill page starts where its centred column starts', () => {
+  const narrow = '@media (max-width: 1099px)';
+  assert.equal(prop('.crumb.back:has(+ .pages-wrap.solo)', 'max-width', narrow), prop('.pages-wrap.solo', 'max-width'), 'the same width as the column it sits above');
+  assert.equal(prop('.crumb.back:has(+ .pages-wrap.solo)', 'margin-inline', narrow), 'auto');
+  // From 1100px desk.css starts that column at the edge, so the back link must not be centred there.
+  assert.equal(prop('.crumb.back:has(+ .pages-wrap.solo)', 'margin-inline'), undefined);
+});

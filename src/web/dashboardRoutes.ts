@@ -432,7 +432,8 @@ export function dashboardRoutes(d: AppDeps): Router {
       duplicate.add(p.a.id);
       duplicate.add(p.b.id);
     }
-    const common = { counts, tidy: tidySentence(tidySummary(tidy)), from: req.originalUrl, signals: { disagree, duplicate } };
+    const projects = d.service.listProjects().map((p) => p.project);
+    const common = { counts, projects, tidy: tidySentence(tidySummary(tidy)), from: req.originalUrl, signals: { disagree, duplicate } };
     /** A replaced search hit as a card: the fact, the one that replaced it, and whether that one was replaced too. */
     const asItem = (m: Memory): ReplacedItem | undefined => {
       const rep = d.service.replacement(m.id);
@@ -454,7 +455,7 @@ export function dashboardRoutes(d: AppDeps): Router {
     if (grouped) {
       // The plain page: every current fact, grouped by project, each group showing its newest few.
       const groups = groupFacts(d.store.list({ limit: -1 }), 5);
-      return factsSend(listView({ items: [], groups, projects: d.service.listProjects().map((p) => p.project), filter, page: 1, hasNext: false, show, now, ...common }));
+      return factsSend(listView({ items: [], groups, filter, page: 1, hasNext: false, show, now, ...common }));
     }
     if (show === 'replaced') {
       const replaced = d.store.supersessions.replacedList({ kind, project, limit: PAGE_SIZE, offset: (pageNo - 1) * PAGE_SIZE });
@@ -503,7 +504,7 @@ export function dashboardRoutes(d: AppDeps): Router {
 
   /** A fact's page, with what section 16 adds: its replacements and, on a current fact, the owner's picker. `from` is an origin `backFrom` already accepted. */
   const detail = (res: Response, m: Memory, status = 200, values = valuesOf(m), error?: string, pickAll = false, open?: 'edit' | 'history' | 'picker', selectedBy?: string, from?: string) =>
-    send(res, status, 'fact', t('shell.back.fact'), detailView(m, d.store.history(m.id), values, error, {
+    send(res, status, 'fact', t('shell.back.fact'), detailView(m, d.store.history(m.id), { ...values, projectNames: projectNames() }, error, {
       story: factStory(d.store, m.id), picker: d.service.pickerChoices(m.id, pickAll), pickAll, now: d.now(), open, selectedBy,
       where: {
         project: m.project === null ? null : d.service.projectNamed(m.project),

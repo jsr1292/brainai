@@ -74,3 +74,31 @@ test('only fixed error lines come back, picked by code', () => {
   assert.equal(backError(undefined), undefined);
   assert.equal(withBackError('/review', 'changed'), '/review?error=changed');
 });
+
+test('a back link to a sub-project path longer than 63 characters is kept', () => {
+  const deep = `${'a'.repeat(40)}/${'b'.repeat(40)}/${'c'.repeat(40)}`;
+  const lookDeep: BackLookups = { ...look, projectName: (n) => n === deep ? deep : look.projectName(n) };
+  assert.deepEqual(backFrom('/facts?project=' + encodeURIComponent(deep), lookDeep), { href: '/facts?project=' + encodeURIComponent(deep), labelKey: 'shell.nav.facts', tab: 'facts' });
+  assert.equal(backFrom('/?project=' + encodeURIComponent(deep), lookDeep)!.label, deep);
+  assert.equal(backFrom('/facts?project=' + encodeURIComponent('a/b/c/d'), lookDeep), undefined, 'four segments is not a project path');
+  assert.equal(backFrom('/facts?project=' + 'x'.repeat(64), lookDeep), undefined, 'a segment over 63 is not one either');
+});
+
+test('an empty project in a Facts back link is kept as before; a 63-character one, an upper-case one, a 64-character segment and four segments behave', () => {
+  assert.deepEqual(backFrom('/facts?kind=decision&project=', look), { href: '/facts?kind=decision&project=', labelKey: 'shell.nav.facts', tab: 'facts' });
+  assert.deepEqual(backFrom('/facts?q=a&project=', look), { href: '/facts?q=a&project=', labelKey: 'shell.nav.facts', tab: 'facts' });
+  assert.ok(backFrom('/facts?project=' + 'a'.repeat(63), look));
+  assert.ok(backFrom('/facts?project=WildLog', look), 'upper case is accepted, as the lookup is case-insensitive');
+  assert.equal(backFrom('/facts?project=' + 'a'.repeat(64), look), undefined);
+  assert.equal(backFrom('/facts?project=a/b/c/d', look), undefined);
+  assert.equal(backFrom('/?project=', look), undefined, 'an empty project on Projects still finds no name, as before');
+});
+
+test('on Projects the lookup decides the name: a folder-style name is kept, and only a 192-character one is refused', () => {
+  const lookMine: BackLookups = { ...look, projectName: (n) => n === 'my_app' || n === 'my app.v2' ? n : look.projectName(n) };
+  assert.equal(backFrom('/?project=my_app', lookMine)!.label, 'my_app');
+  assert.equal(backFrom('/?project=' + encodeURIComponent('my app.v2'), lookMine)!.label, 'my app.v2');
+  const long = 'a'.repeat(192);
+  assert.equal(backFrom('/?project=' + long, { ...look, projectName: () => long }), undefined);
+  assert.ok(backFrom('/?project=' + 'a'.repeat(191), { ...look, projectName: (n) => n }));
+});

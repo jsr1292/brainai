@@ -17,6 +17,8 @@ export interface SetupApp {
   name: string;
   /** Where the connector goes in that app, in one line. */
   connect: string;
+  /** For an app connected by a terminal command: the command, with NAME and ADDRESS to fill in. `connect` is built from it, and the page's copy box shows the same string. */
+  command?: string;
   /** Where the setup text goes. */
   where: string;
   /** The text lives in a file the owner also writes in: it is wrapped in brain-setup lines so only that part is replaced. */
@@ -30,6 +32,9 @@ export interface SetupApp {
   /** A note shown when the cloud app has no public address yet; TOOLS stands for the link to Tools on this computer. */
   withoutReach?: string;
 }
+
+const CLAUDE_CODE_COMMAND = 'claude mcp add --transport http NAME ADDRESS -s user';
+const CODEX_COMMAND = 'codex mcp add NAME --url ADDRESS';
 
 const APPS: SetupApp[] = [
   { slug: 'claude', name: 'Claude', file: false, cloud: true,
@@ -46,10 +51,12 @@ const APPS: SetupApp[] = [
     connect: 'In Grok Build: add a remote MCP server with this address, then sign in when it asks.',
     where: 'In ~/.grok/AGENTS.md: replace the part between the two brain-setup lines, or add it at the end.' },
   { slug: 'claude-code', name: 'Claude Code', file: true,
-    connect: 'In a terminal: claude mcp add --transport http NAME ADDRESS -s user, then /mcp in Claude Code to sign in.',
+    command: CLAUDE_CODE_COMMAND,
+    connect: `In a terminal: ${CLAUDE_CODE_COMMAND}, then /mcp in Claude Code to sign in.`,
     where: 'In ~/.claude/CLAUDE.md: replace the part between the two brain-setup lines, or add it at the end.' },
   { slug: 'codex', name: 'Codex', file: true, allow: ['https://chatgpt.com/oauth/codex/'],
-    connect: 'In a terminal: codex mcp add NAME --url ADDRESS, then codex mcp login NAME to sign in.',
+    command: CODEX_COMMAND,
+    connect: `In a terminal: ${CODEX_COMMAND}, then codex mcp login NAME to sign in.`,
     where: 'In ~/.codex/AGENTS.md: replace the part between the two brain-setup lines, or add it at the end.' },
   { slug: 'opencode', name: 'OpenCode', file: true, reports: false,
     connect: 'In ~/.config/opencode/opencode.json, under "mcp": a remote server with this address; sign in when it asks, and give it Discussions only.',

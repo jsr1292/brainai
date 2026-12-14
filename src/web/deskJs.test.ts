@@ -541,3 +541,65 @@ test('the desktop Manage menu stays open when the server rendered it open or wit
   assert.doesNotMatch(fn, /manage\.open = false/);
   assert.match(fn, /alert\.focus\(\{ preventScroll: true \}\)/);
 });
+
+test('markParts marks a match whose accents differ from the query, keeping the original characters', () => {
+  assert.deepEqual(d.markParts('La sesión de hoy', 'sesion'), [{ text: 'La ', hit: false }, { text: 'sesión', hit: true }, { text: ' de hoy', hit: false }]);
+  assert.deepEqual(d.markParts('Canción', 'CANCION'), [{ text: 'Canción', hit: true }]);
+  assert.deepEqual(d.markParts('sesion', 'sesión'), [{ text: 'sesion', hit: true }]);
+});
+
+test('tabTitle: the sheet\'s title when a sheet is open, else the list\'s own, else what is there', () => {
+  // open and swap: the fetched document's title
+  assert.equal(d.tabTitle({ sheet: 'Second page · BrainAI', list: 'Pages · BrainAI', current: 'First page · BrainAI' }), 'Second page · BrainAI');
+  // close and restore the overview
+  assert.equal(d.tabTitle({ sheet: null, list: 'Pages · BrainAI', current: 'Second page · BrainAI' }), 'Pages · BrainAI');
+  // popstate to a sheet entry that remembers its title, and to one that does not
+  assert.equal(d.tabTitle({ sheet: 'First page · BrainAI', list: 'Pages · BrainAI', current: 'x' }), 'First page · BrainAI');
+  assert.equal(d.tabTitle({ sheet: '', list: 'Pages · BrainAI', current: 'x' }), 'Pages · BrainAI');
+  // a page loaded straight on a sheet URL has no list title: closing leaves the title alone
+  assert.equal(d.tabTitle({ sheet: null, list: null, current: 'Second page · BrainAI' }), 'Second page · BrainAI');
+});
+
+test('searchOutcome: results, sign-in (redirected to /login), or failed', () => {
+  assert.equal(d.searchOutcome({ ok: true, redirected: false, url: 'https://x/search?q=a' }), 'results');
+  assert.equal(d.searchOutcome({ ok: true, redirected: true, url: 'https://x/login?next=%2F' }), 'signin');
+  assert.equal(d.searchOutcome({ ok: true, redirected: true, url: 'https://x/somewhere' }), 'failed');
+  assert.equal(d.searchOutcome({ ok: false, redirected: false, url: 'https://x/search?q=a' }), 'failed');
+  assert.equal(d.searchOutcome({ ok: false, redirected: true, url: 'https://x/login' }), 'failed');
+});
+
+test('the desktop script keeps the tab title in the history state and goes to sign-in from the palette', () => {
+  const src = readFileSync(new URL('./static/desk.js', import.meta.url), 'utf8');
+  assert.match(src, /const state = \{ desk: \{ kind, place: sheetPlace\(kind\), title: document\.title \} \}/);
+  assert.match(src, /location\.assign\('\/login\?next=' \+ encodeURIComponent\(location\.pathname \+ location\.search\)\)/);
+});
+
+test('Back/Forward and closing keep the tab title: popstate sets the entry\'s title, restoring the overview sets the list\'s', () => {
+  const src = readFileSync(new URL('./static/desk.js', import.meta.url), 'utf8');
+  const fn = (name: string) => { const at = src.indexOf(`function ${name}(`); assert.ok(at >= 0, name); return src.slice(at, src.indexOf('\n}\n', at)); };
+  assert.match(fn('onPop'), /setTitle\(st\.title\);\s*openInSheet\(location\.href, \{ push: false/);
+  // The frame leaves with replaceWith, so the title call is handed the place read at the top.
+  assert.match(fn('restoreOverview'), /const place = framePlace\(\) \?\? 'projects';[\s\S]*f\.replaceWith\(home\);\s*setTitle\(null, place\);/);
+  // The call above only helps while the title is made from the place it is given.
+  assert.match(src, /const setTitle = \(sheet, place = framePlace\(\)\) =>[^\n]*placeNameOf\(place\)/);
+  assert.match(fn('showNotyet'), /fillSheet\('notyet'[^\n]*\n\s*setTitle\(null\);[^\n]*\n\s*setHistory\(push, 'notyet'/);
+  assert.match(src, /\[null, 'notyet'\]\.includes\(sheetKind\(location\.href, location\.href\)\)/);
+  assert.match(fn('failLine'), /noteListTitle\(\);\s*setTitle\(null\);/);
+  assert.match(fn('openInSheet'), /noteListTitle\(\);/);
+  assert.match(fn('mountPanesNow'), /noteListTitle\(\);/);
+});
+
+test('markParts matches regex characters literally and keeps a decomposed accent with its letter', () => {
+  assert.deepEqual(d.markParts('xa.b axb', 'a.b'), [{ text: 'x', hit: false }, { text: 'a.b', hit: true }, { text: ' axb', hit: false }]);
+  assert.deepEqual(d.markParts('f(x) = 1', '(x'), [{ text: 'f', hit: false }, { text: '(x', hit: true }, { text: ') = 1', hit: false }]);
+  const decomposed = 'La sesión de hoy';
+  assert.deepEqual(d.markParts(decomposed, 'sesion'), [{ text: 'La ', hit: false }, { text: 'sesión', hit: true }, { text: ' de hoy', hit: false }]);
+  assert.deepEqual(d.markParts('café ok', 'cafe'), [{ text: 'café', hit: true }, { text: ' ok', hit: false }]);
+});
+
+test('tabTitle falls back in order: sheet, list, the place\'s name, what is there', () => {
+  assert.equal(d.tabTitle({ sheet: 'S', list: 'L', place: 'P', current: 'C' }), 'S');
+  assert.equal(d.tabTitle({ sheet: null, list: 'L', place: 'P', current: 'C' }), 'L');
+  assert.equal(d.tabTitle({ sheet: null, list: null, place: 'P', current: 'C' }), 'P');
+  assert.equal(d.tabTitle({ sheet: null, list: null, place: undefined, current: 'C' }), 'C');
+});

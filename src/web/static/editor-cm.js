@@ -31,6 +31,38 @@ export function saveShortcut(e) {
   return String(e.key).toLowerCase() === 's';
 }
 
+/**
+ * ⌘S anywhere in the form (the title, the details): saves with the same button as the editor's own ⌘S and stops the
+ * browser's Save dialog. An event the editor already handled (CodeMirror stops it) is left alone, so it never saves twice.
+ */
+export function saveFromForm(e, save) {
+  if (!saveShortcut(e) || e.defaultPrevented) return false;
+  e.preventDefault();
+  save();
+  return true;
+}
+
+/**
+ * What a picture's line replaces and where the cursor goes after it. The spacing rule has ONE definition, in editor-pics.js
+ * (loaded through its fingerprinted address), which hands it over when it inserts; this file imports nothing from it, so an
+ * old cached copy of that file can never stop the editor loading. Without it a blank line goes before and after.
+ */
+export function planInsert(whole, from, to, text, rules) {
+  const spot = rules && typeof rules.pictureSpot === 'function' ? rules.pictureSpot(whole, from, to) : { start: from, end: to };
+  const before = whole.slice(0, spot.start), after = whole.slice(spot.end);
+  const { lead, trail } = rules && typeof rules.pictureSpacing === 'function'
+    ? rules.pictureSpacing(before, after)
+    : { lead: before === '' ? '' : '\n\n', trail: after === '' ? '' : '\n\n' };
+  return { from: spot.start, to: spot.end, insert: lead + text + trail, anchor: spot.start + lead.length + text.length };
+}
+
+/** Sends the form with its Save button, as the editor's ⌘S does. */
+function saveForm(form) {
+  const button = form?.querySelector('button[name="intent"][value="save"]');
+  if (form && button && typeof form.requestSubmit === 'function') form.requestSubmit(button);
+  else if (form) form.submit();
+}
+
 /** ⌘↵ (Ctrl-↵): save the page and go on. */
 export function submitShortcut(e) {
   if (!e || e.isComposing) return false;
@@ -201,12 +233,7 @@ export async function mountEditor(textarea) {
   const shadow = host.attachShadow({ mode: 'open' });
 
   let escaped = false;
-  const save = () => {
-    const button = form?.querySelector('button[name="intent"][value="save"]');
-    if (form && button && typeof form.requestSubmit === 'function') form.requestSubmit(button);
-    else if (form) form.submit();
-    return true;
-  };
+  const save = () => { saveForm(form); return true; };
 
   const view = new cm.EditorView({
     parent: shadow,
@@ -268,16 +295,12 @@ export async function mountEditor(textarea) {
 
   const api = {
     /** Puts text in at the cursor, as its own paragraph. */
-    insert(text) {
+    insert(text, rules) {
       const { from, to } = view.state.selection.main;
-      const doc = view.state.doc;
-      const before = doc.sliceString(doc.lineAt(from).from, from);
-      const after = doc.sliceString(to, doc.lineAt(to).to);
-      const lead = before === '' ? '' : '\n\n';
-      const trail = after === '' ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+      const plan = planInsert(view.state.doc.toString(), from, to, text, rules);
       view.dispatch({
-        changes: { from, to, insert: lead + text + trail },
-        selection: { anchor: from + lead.length + text.length },
+        changes: { from: plan.from, to: plan.to, insert: plan.insert },
+        selection: { anchor: plan.anchor },
         scrollIntoView: true,
       });
       view.focus();
@@ -295,14 +318,19 @@ export async function mountEditor(textarea) {
   return api;
 }
 
-/** The Area field belongs to a page without a project: it goes when a project is chosen. */
-function wireArea(form) {
+/**
+ * The Area field belongs to a page without a project: it goes when a project is chosen. Gone means hidden and disabled,
+ * so the browser posts nothing for it; "No project" shows and enables it again.
+ */
+export function wireArea(form) {
   const project = form.querySelector('select[name="project"]');
   const area = form.querySelector('[data-area-for-no-project]');
   if (!project || !area) return;
   const field = area.closest('label') || area;
-  const sync = () => { field.hidden = project.value !== ''; };
+  const sync = () => { const gone = project.value !== ''; field.hidden = gone; area.disabled = gone; };
   project.addEventListener('change', sync);
+  // A form state the browser restores on Back or Forward may differ from what was rendered: bring the Area field in step.
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pageshow', sync);
   sync();
 }
 
@@ -310,7 +338,7 @@ function wireArea(form) {
  * Sets the editor on a form: the live editor over the text box, ⌘S and ⌘↵ to save, and a question before leaving
  * with unsaved changes.
  */
-export async function setUpEditor(form) {
+export async function setUpEditor(form, deps = {}) {
   const textarea = form.querySelector('textarea[name="body"][data-editor]');
   if (!textarea) return;
   const title = form.querySelector('[name="title"]');
@@ -343,18 +371,24 @@ export async function setUpEditor(form) {
     }
   }
 
+  // ⌘S in the title or the details saves too. CodeMirror's own ⌘S stops its event first, so this one skips it.
+  form.addEventListener('keydown', (e) => { saveFromForm(e, () => saveForm(form)); });
+  wireArea(form);
+
   try {
-    await mountEditor(textarea);
+    await (deps.mount || mountEditor)(textarea);
   } catch {
-    return; // no CodeMirror (offline, an old browser): the plain box from task 2 stays and works.
+    // no CodeMirror (offline, an old browser): the plain box from task 2 stays and works, and keeps its guard below.
   }
 
-  editorGuard(form, textarea, title, {
-    win: window, doc: document, storage: draftStorage(), now: () => Date.now(), startText, startTitle,
+  // The guard runs either way: the draft copy and the unsaved-changes question belong to the text, not to CodeMirror.
+  // It marks the form (data-guarded), which keeps app.js's global post guard from also running on it.
+  const env = deps.env || {
+    win: window, doc: document, storage: draftStorage(), now: () => Date.now(),
     fromPost: document.body.dataset.fresh === 'off', confirm: (m) => window.confirm(m),
-  });
-
-  wireArea(form);
+  };
+  const guard = editorGuard(form, textarea, title, { fromPost: false, ...env, startText, startTitle });
+  if (deps.onGuard) deps.onGuard(guard);
 }
 
 /** "14:02", or the day and time for a copy from another day. */
@@ -379,7 +413,7 @@ function draftTime(at, doc, now) {
 export function editorGuard(form, textarea, title, env) {
   const { win, doc, storage, now, startText, startTitle, fromPost, confirm } = env;
   sweepDrafts(storage, now());
-  // A runtime mark for app.js's global post guard: this form is guarded here, so that guard leaves it alone (without CodeMirror it has no mark and is covered there).
+  // A runtime mark for app.js's global post guard: this form is guarded here, so that guard leaves it alone (when this guard does not run it has no mark and is covered there).
   if (form.dataset) form.dataset.guarded = '1';
   const action = form.getAttribute('action') || '';
   const sectionField = form.querySelector('input[name="section"]');

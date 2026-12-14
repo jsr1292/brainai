@@ -84,14 +84,16 @@ ${toolsBox()}
 </div>`;
   // A local brain is named brainai in the tools, as Tools on this Mac names it; elsewhere the assistants' own habit, memory.
   const name = ctx.local ? 'brainai' : 'memory';
-  const connect = appText('connect', app, app.connect.replaceAll('NAME', name).replace('ADDRESS', mcpUrl), { name, address: mcpUrl });
+  const fill = (s: string) => s.replaceAll('NAME', name).replace('ADDRESS', mcpUrl);
+  const command = app.command ? fill(app.command) : undefined;
+  const connect = appText('connect', app, fill(app.connect), { name, address: mcpUrl, command: command ?? '' });
   return html`<div class="narrow">
 <h1>${t('setup.title', { app: app.name })}</h1>
 ${tools ? toolsBox() : ''}
 <p class="lede">${t('setup.lede', { app: app.name })}</p>
 <ol class="setup-steps">
 <li><h2>${t('setup.step.connect')}</h2>${allowBlock(app, allow)}<p>${connect}</p>
-${copyBox(mcpUrl, 'setup.copy.address')}
+${command ? copyBox(command, 'setup.copy.command') : ''}${copyBox(mcpUrl, 'setup.copy.address')}
 <p class="meta">${ctx.signIn === 'password' ? t('setup.signIn.password') : t('setup.signIn.window')}</p></li>
 <li><h2>${t('setup.step.paste')}</h2><p>${appText('where', app, app.where, {})}</p>
 ${copyBox(text, 'setup.copy.setupText')}

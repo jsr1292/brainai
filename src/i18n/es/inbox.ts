@@ -348,6 +348,8 @@ export const inbox_es: Record<keyof typeof inbox, Entry> = {
   'inbox.tp.nothingChangesReplaced': 'No cambia nada hasta que lo apruebes. Los datos sustituidos se quedan en el historial.',
   'inbox.said.dismissed': 'Descartado.',
   'inbox.said.rejected': 'Rechazado.',
+  'inbox.said.skillAddedOn': 'Habilidad añadida y activada: {name}.',
+  'inbox.said.skillAddedOff': 'Habilidad añadida, desactivada: {name}.',
   'inbox.harvest.lede': { one: '{who} ha repasado su sesión y sugiere un dato. No se guarda nada hasta que lo apruebes.', other: '{who} ha repasado su sesión y sugiere estos {count} datos. No se guarda nada hasta que lo apruebes.' },
   'inbox.harvest.all': 'todos',
   'inbox.harvest.warnOne': 'Aprobar {approve} deja el elemento que lleva un aviso: respóndelo en su propia tarjeta.',

@@ -3,6 +3,7 @@
  * addresses. Anything else is ignored. On an error the page gets only a fixed line picked by code, never URL text.
  */
 import { KINDS } from '../memory/types.js';
+import { isProjectPath } from '../projects/tree.js';
 import { currentLanguage, tKey, type Key } from '../i18n/core.js';
 
 export type Tab = 'projects' | 'pages' | 'facts' | 'inbox' | 'week' | 'graph' | 'settings';
@@ -63,7 +64,7 @@ export function backFrom(from: unknown, look: BackLookups): Back | undefined {
     const p = u.searchParams;
     const kind = p.get('kind'), project = p.get('project'), show = p.get('show'), q = p.get('q'), page = p.get('page');
     if (kind !== null && !KINDS.includes(kind as (typeof KINDS)[number])) return undefined;
-    if (project !== null && project.length > 63) return undefined;
+    if (project !== null && project !== '' && !isProjectPath(project.toLowerCase())) return undefined;
     if (show !== null && show !== 'replaced' && show !== 'everything') return undefined;
     if (q !== null && q.length > 200) return undefined;
     if (page !== null && !/^\d{1,4}$/.test(page)) return undefined;
@@ -74,7 +75,8 @@ export function backFrom(from: unknown, look: BackLookups): Back | undefined {
   if (path === '/' && paramsAllowed(u, ['project'])) {
     const project = u.searchParams.get('project');
     if (project === null) return simple('/', 'shell.nav.projects', 'projects');
-    if (project.length > 63) return undefined;
+    // The lookup decides (it also knows a project by its folder name); only the length is capped: three 63-character segments and two slashes.
+    if (project.length > 191) return undefined;
     const name = look.projectName(project);
     return name ? named('/?project=' + encodeURIComponent(name) + '#panel', name, 'projects') : undefined;
   }

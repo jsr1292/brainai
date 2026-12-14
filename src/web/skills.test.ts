@@ -303,3 +303,58 @@ test('Inbox skill proposals explain when Shared skills is off, with a link to Se
   assert.equal(conflictOn.status, 409);
   assert.doesNotMatch(await conflictOn.text(), /Shared skills are off|\/settings#skills/);
 });
+
+test('adding a skill proposal from the Inbox returns to the Inbox, and without next it goes to the skill as before', async (t) => {
+  const { f, skills } = await start(t);
+  const a = skills.propose({ ...deploy, name: 'from-inbox' }, 'Claude');
+  skills.propose({ ...deploy, name: 'second-waiting' }, 'Claude');
+  const card = await (await f(`/approvals?proposal=${a.id}`)).text();
+  assert.equal((card.match(/<input type="hidden" name="next" value="proposal:/g) ?? []).length, 3, 'both add forms and reject carry next');
+  const r = await f(`/skill-proposals/${a.id}/add`, post([['on', '1'], ['next', 'proposal:other']]));
+  assert.equal(r.headers.get('location'), '/approvals?proposal=other');
+  assert.equal(skills.byName('from-inbox')!.enabled, true);
+  const b = skills.propose({ ...deploy, name: 'plain-add' }, 'Claude');
+  const r2 = await f(`/skill-proposals/${b.id}/add`, post([['on', '0']]));
+  assert.equal(r2.headers.get('location'), `/skills/${skills.byName('plain-add')!.id}`);
+  const c = skills.propose({ ...deploy, name: 'bad-next' }, 'Claude');
+  const r3 = await f(`/skill-proposals/${c.id}/add`, post([['on', '0'], ['next', 'https://evil.example']]));
+  assert.equal(r3.headers.get('location'), `/skills/${skills.byName('bad-next')!.id}`);
+});
+
+test('adding a skill proposal with next leaves one status line on the Inbox, and without next none', async (t) => {
+  const { f, skills } = await start(t);
+  const a = skills.propose({ ...deploy, name: 'with-next' }, 'Claude');
+  const b = skills.propose({ ...deploy, name: 'no-next' }, 'Claude');
+  const c = skills.propose({ ...deploy, name: 'off-next' }, 'Claude');
+  const line = (body: string) => body.match(/<div class="notice undo-line"[\s\S]*?<\/div>/)?.[0];
+  assert.equal((await f(`/skill-proposals/${b.id}/add`, post([['on', '1']]))).status, 303);
+  assert.equal(line(await (await f('/approvals')).text()), undefined, 'no line without next');
+  await f(`/skill-proposals/${a.id}/add`, post([['on', '1'], ['next', `proposal:${c.id}`]]));
+  const page = await (await f(`/approvals?proposal=${c.id}`)).text();
+  assert.match(line(page)!, /Skill added and turned on: with-next\./);
+  assert.doesNotMatch(line(page)!, /Undo/);
+  assert.equal(line(await (await f(`/approvals?proposal=${c.id}`)).text()), undefined, 'shown once');
+  await f(`/skill-proposals/${c.id}/add`, post([['on', '0'], ['next', 'tidy:x']]));
+  assert.match(line(await (await f('/approvals')).text())!, /Skill added, Off: off-next\./);
+});
+
+test('each skill screen carries exactly one back link, and it points where it did', async (t) => {
+  const { f, skills } = await start(t);
+  const s = skills.create({ ...deploy, files: [{ path: 'references/a.md', text: 'old line' }] }, 'owner');
+  const crumbs = (body: string) => body.match(/class="crumb back"><a href="([^"]*)"/g) ?? [];
+  const screens: [string, string][] = [
+    [`/skills/${s.id}`, '/skills'],
+    ['/skills/new', '/skills'],
+    [`/skills/${s.id}/edit`, `/skills/${s.id}`],
+    [`/skills/${s.id}/history`, `/skills/${s.id}`],
+    [`/skills/${s.id}/files?path=${encodeURIComponent('references/a.md')}`, `/skills/${s.id}`],
+  ];
+  for (const [path, href] of screens) {
+    const found = crumbs(await (await f(path)).text());
+    assert.equal(found.length, 1, `${path}: ${found.length} back links`);
+    assert.match(found[0]!, new RegExp(`href="${href}"`), path);
+  }
+  // The error re-render of the new-skill form (no name) is a screen too.
+  const bad = await f('/skills', post([['name', ''], ['description', ''], ['body', '']]));
+  assert.equal(crumbs(await bad.text()).length, 1, 'new skill with an error');
+});

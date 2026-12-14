@@ -310,6 +310,8 @@ html.pc .k-pc { display: inline; }
 .crumb.back:has(+ .narrow) { max-width: 46rem; margin-inline: auto; }
 .crumb.back:has(+ .wide-narrow) { max-width: 58rem; margin-inline: auto; }
 .crumb.back:has(+ .pages-wrap.edit) { max-width: 38rem; margin-inline: auto; }
+/* Skills' own column is centred only below the desktop boundary: from 1100px desk.css starts it at the edge. */
+@media (max-width: 1099px) { .crumb.back:has(+ .pages-wrap.solo) { max-width: 46rem; margin-inline: auto; } }
 .tidy-line { margin: 0.75rem 0 1rem; color: var(--ink2); font-size: var(--t-sub); }
 .tidy-line a { font-weight: 600; color: var(--fg); }
 .settings-nav .badge { min-width: 1.25rem; padding: 0 0.375rem; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-fg); font-size: var(--t-meta); font-weight: 700; text-align: center; }
@@ -1027,7 +1029,7 @@ details.fold.fy-more > summary { color: var(--muted); font-weight: 400; }
 /* On a phone the list's own gap spaces the blocks, so the card and the first-steps fold add no margin of their own (the first project must reach the first screen). */
 @media (max-width: 1099px) { .phome:not(.has-panel) > .plist > .monday-card, .pleft > .first-steps { margin-top: 0; margin-bottom: 0; } }
 /* The plain home's blocks are grouped for the desktop grid; on a phone the list's own gap spaces their children. */
-.pleft, .pnotes { display: contents; }
+.pleft, div.pnotes { display: contents; }
 @media (max-width: 1099px) { .phome:not(.has-panel) > .plist { gap: var(--s4); } }
 /* Phone and tablet (UI review 2026-12-04), once there are projects: they come right after For you. The week card, First
    steps, Not in the brain yet and the links follow the areas, and the dot key closes the list. The week card's Undo line
@@ -1555,7 +1557,7 @@ details.toc-fold > summary { min-height: 44px; padding: 0; color: var(--muted); 
 iframe.diagram-frame { position: absolute; left: -10000px; top: 0; width: 1200px; height: 900px; border: 0; visibility: hidden; }
 /* Review › Pictures no current page shows, and its Delete for good confirmation (round 2 section 12). */
 .pr-list { list-style: none; margin: 16px 0 0; padding: 0; }
-.pr-card { display: flex; gap: 14px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.pr-card { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; }
 .pr-thumb { width: 72px; height: 72px; object-fit: cover; border-radius: var(--r-inset); border: 1px solid var(--line); background: var(--raised); flex: none; }
 .pr-body { min-width: 0; }
 .pr-alt { margin: 0 0 4px; color: var(--fg); font-weight: 500; overflow-wrap: anywhere; }
@@ -1700,11 +1702,13 @@ summary.link { display: inline-flex; align-items: center; min-height: 44px; }
 .pdetails > summary { display: inline-flex; gap: 10px; align-items: baseline; color: var(--muted); font-size: var(--t-sub); }
 .pdetails-body { display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 0 4px; }
 .pdetails-body label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 12rem; font-size: var(--t-sub); font-weight: 600; }
+.pdetails-body label[hidden] { display: none; }
 .panel.ed { padding: 0; overflow: hidden; }
 /* The toolbar: Write, Preview, the picture button and the hint, in one quiet row above the text. */
 .ptools { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .ptool { min-height: 2rem; padding: 5px 12px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-size: var(--t-sub); font-weight: 600; }
 .ptool.on { background: var(--raised); color: var(--fg); }
+.ptool[hidden] { display: none; }
 .phint { margin-left: auto; color: var(--muted); font-size: var(--t-meta); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 /* The text is written in the page's own font and size, so the box reads like the page from the first keystroke. */
 .peditor textarea { display: block; width: 100%; min-height: 14rem; border: 0; border-radius: 0; padding: 1rem 1.125rem; background: var(--surface); color: var(--fg); font: var(--t-prose)/1.65 var(--text); resize: vertical; }
@@ -1738,6 +1742,9 @@ h2.state { margin: 1.75rem 0 0.5rem; }
 .vers a { display: flex; flex-direction: column; padding: 0.625rem 0.875rem; color: var(--fg); font-size: var(--t-sub); }
 .vers a:focus-visible { outline-offset: -2px; }
 .vers > li.on a { background: var(--raised); }
+.vers-rows > li { display: flex; flex-direction: column; padding: 0.625rem 0.875rem; font-size: var(--t-sub); }
+.vers-rows > li.on { background: var(--raised); }
+.vers-rows > li > form { align-self: flex-start; margin-top: 0.375rem; }
 .vers span { color: var(--muted); font-size: var(--t-meta); }
 .vers .what { color: var(--fg); }
 .dlist { margin: 0 0 0.75rem; border: 1px solid var(--line); border-radius: var(--r-inset); overflow: hidden; background: var(--raised); font: var(--t-meta)/1.6 ui-monospace, Menlo, monospace; }
@@ -1758,9 +1765,9 @@ h2.state { margin: 1.75rem 0 0.5rem; }
 /* ---- Notes for the AIs (plan 4) ---- */
 .pnotes { margin-top: 1.5rem; }
 .pnotes ul { list-style: none; margin: 0; padding: 0; }
-.pnotes > li { margin-bottom: 0.5rem; padding: 0.5rem 0.625rem; border-radius: var(--r-inset); border: 1px solid var(--line); background: var(--surface); }
-.pnotes > li.open { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.pnotes > li p { margin: 0.25rem 0 0; overflow-wrap: anywhere; }
+.pnotes > ul > li { margin-bottom: 0.5rem; padding: 0.5rem 0.625rem; border-radius: var(--r-inset); border: 1px solid var(--line); background: var(--surface); }
+.pnotes > ul > li.open { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.pnotes > ul > li p { margin: 0.25rem 0 0; overflow-wrap: anywhere; }
 .pnotes .note-reply { color: var(--muted); }
 .pnotes form { margin-top: 0.25rem; }
 .pnotes button.ghost.small { min-height: 1.75rem; padding: 0 0.5rem; font-size: var(--t-meta); }

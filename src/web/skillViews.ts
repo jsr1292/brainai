@@ -67,7 +67,7 @@ function deviceLine(s: Skill, d: DeviceLine): SafeHtml {
 }
 
 export function skillView(s: Skill, rendered: SafeHtml, versions: number, devices: DeviceLine[] = []): SafeHtml {
-  return html`<div class="pages-wrap solo"><div class="pmain"><p class="crumb back"><a href="/skills">‹ ${t('shell.nav.skills')}</a></p><h1>${s.name}</h1>
+  return html`<div class="pages-wrap solo"><div class="pmain"><h1>${s.name}</h1>
 <form method="post" action="/skills/${s.id}/enabled" class="skill-head"><input type="hidden" name="on" value="${s.enabled ? '0' : '1'}"><button type="submit" class="switch" role="switch" aria-checked="${s.enabled ? 'true' : 'false'}" aria-label="${t('skills.switchLabel')}"><i aria-hidden="true"></i> ${t('skills.switch', { state: s.enabled ? t('skills.on') : t('skills.off') })}</button><span class="meta">${s.enabled ? t('skills.enabledNote') : t('skills.disabledNote')}</span></form>
 <p class="lede">${s.description}</p>
 ${metaLine([origin(s), loaded(s), t('skills.versions', { count: versions })])}
@@ -89,7 +89,6 @@ export function skillEditView(v: SkillForm): SafeHtml {
 <label>${t('skills.text')} <textarea name="file_text" rows="6">${f.text}</textarea></label>
 <label class="choice"><input type="checkbox" name="file_remove" value="${f.path}"> ${t('skills.removeFile')}</label></fieldset>`;
   return html`<div class="narrow">
-<p class="crumb back"><a href="${v.id ? `/skills/${v.id}` : '/skills'}">‹ ${v.id ? v.name : t('shell.nav.skills')}</a></p>
 <h1>${v.id ? t('skills.editName', { name: v.name }) : t('skills.new')}</h1>
 ${errorBlock(v.error)}
 <form method="post" action="${action}" class="editor">
@@ -108,15 +107,15 @@ ${v.files.map(fileRow)}
 }
 
 export function skillHistoryView(s: Skill, versions: SkillVersion[]): SafeHtml {
-  return html`<div class="narrow"><p class="crumb back"><a href="/skills/${s.id}">‹ ${s.name}</a></p><h1>${t('skills.history')}</h1>
+  return html`<div class="narrow"><h1>${t('skills.history')}</h1>
 ${metaLine([s.name, t('skills.historyNote')])}
-<ol class="vers">${versions.map((v) => html`<li${v.version === s.version ? html` class="on" aria-current="true"` : ''}><b>${t('skills.version', { version: v.version })}</b><span>${writer(v.savedBy)} · ${when(v.savedAt)}</span>${v.version === s.version ? html`<span class="what">${t('skills.current')}</span>`
+<ol class="vers vers-rows">${versions.map((v) => html`<li${v.version === s.version ? html` class="on" aria-current="true"` : ''}><b>${t('skills.version', { version: v.version })}</b><span>${writer(v.savedBy)} · ${when(v.savedAt)}</span>${v.version === s.version ? html`<span class="what">${t('skills.current')}</span>`
     : html`<form method="post" action="/skills/${s.id}/restore"><input type="hidden" name="version" value="${v.version}"><button type="submit" class="secondary sm">${t('skills.restore')}</button></form>`}</li>`)}</ol>
 </div>`;
 }
 
 export function skillFileView(s: Skill, f: SkillFile): SafeHtml {
-  return html`<div class="narrow"><p class="crumb back"><a href="/skills/${s.id}">‹ ${s.name}</a></p><h1>${f.path}</h1><pre class="sk-text">${f.text}</pre></div>`;
+  return html`<div class="narrow"><h1>${f.path}</h1><pre class="sk-text">${f.text}</pre></div>`;
 }
 
 const line = (d: DiffLine) => d.kind === 'skipped'
@@ -153,8 +152,8 @@ ${p.builtin ? html`<p class="meta">${t('skills.prop.builtin')}</p>` : ''}${offLi
 <p class="label">${t('skills.prop.whenToUse')}</p><blockquote class="proposed">${p.description}</blockquote>
 <p class="label">${t('skills.prop.whatItSays')}</p><pre class="sk-text">${p.body}</pre>
 ${files}
-<div class="actions"><form method="post" action="/skill-proposals/${p.id}/add"><input type="hidden" name="on" value="1"><button type="submit" class="primary">${t('skills.prop.addOn')}</button></form>
-<form method="post" action="/skill-proposals/${p.id}/add"><input type="hidden" name="on" value="0"><button type="submit" class="secondary">${t('skills.prop.addOff')}</button></form>
+<div class="actions"><form method="post" action="/skill-proposals/${p.id}/add"><input type="hidden" name="on" value="1">${o.next ? html`<input type="hidden" name="next" value="${o.next}">` : ''}<button type="submit" class="primary">${t('skills.prop.addOn')}</button></form>
+<form method="post" action="/skill-proposals/${p.id}/add"><input type="hidden" name="on" value="0">${o.next ? html`<input type="hidden" name="next" value="${o.next}">` : ''}<button type="submit" class="secondary">${t('skills.prop.addOff')}</button></form>
 <form method="post" action="/skill-proposals/${p.id}/reject" class="push-right">${o.next ? html`<input type="hidden" name="next" value="${o.next}">` : ''}<button type="submit" class="ghost">${t('skills.prop.reject')}</button></form></div>
 <p class="meta approval-foot">${t('skills.prop.foot')}</p></article>`;
   }

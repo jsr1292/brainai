@@ -336,7 +336,7 @@ test('Project and Area sit under Details, closed for a page that has them; Area 
   assert.match(fold, /^<details class="pdetails">/, 'closed: the page has a project');
   assert.match(fold, /<summary>Details/);
   assert.match(fold, /name="project"/);
-  assert.doesNotMatch(withProject, /name="area"/, 'a project page has no Area field');
+  assert.match(withProject, /<label hidden>Area <select name="area" data-area-for-no-project disabled>/, 'a project page has its Area field hidden and disabled');
   const plain = await app.deps.pages.create({ title: 'Standalone notes', body: 'No project.', area: 'start' }, 'owner');
   const without = await (await f(`/pages/${plain.id}/edit`)).text();
   const fold2 = without.slice(without.indexOf('<details class="pdetails"'), without.indexOf('</details>', without.indexOf('<details class="pdetails"')));
@@ -393,4 +393,44 @@ test('every editor screen carries the editor\'s own script, so the live editor c
   const refused = await (await f('/pages', post({ title: 'WILDLOG — wine cellar', project: 'wildlog', body: 'Another.', intent: 'save' }))).text();
   assert.match(refused, cm);
   assert.match(refused, /<textarea name="body"[^>]*data-editor[^>]*>Another\.<\/textarea>/, 'the refusal keeps the typed text');
+});
+
+test('a page with a project renders the Area field hidden and disabled', async (t) => {
+  const { f, page } = await start(t);
+  const edit = await (await f(`/pages/${page.id}/edit`)).text();
+  const label = edit.match(/<label[^>]*>\s*Area\s*<select[^>]*name="area"[^>]*>/)?.[0] ?? '';
+  assert.ok(label, 'the Area field is always in the form');
+  assert.match(label, /<label[^>]*\bhidden\b/, 'its label is hidden');
+  assert.match(label, /<select[^>]*\bdisabled\b/, 'the select is disabled, so the browser posts nothing for it');
+  assert.match(label, /data-area-for-no-project/);
+});
+
+test('a page whose project was cleared is saved with the area chosen in the same form', async (t) => {
+  const { app, f, page } = await start(t);
+  const edit = await (await f(`/pages/${page.id}/edit`)).text();
+  assert.match(edit, /name="area"/, 'the field the clearing needs is in the form already');
+  const res = await f(`/pages/${page.id}`, post({ base: '1', title: page.title, project: '', area: 'tools', body: BODY, intent: 'save' }));
+  assert.equal(res.status, 303, 'saved (pins the server, which already accepted this)');
+  const saved = app.deps.pages.get(page.id)!;
+  assert.equal(saved.project, null);
+  assert.equal(saved.area, 'tools');
+});
+
+test('a refused save for a missing area comes back with Details open and the field shown', async (t) => {
+  const { f, page } = await start(t);
+  const res = await f(`/pages/${page.id}`, post({ base: '1', title: page.title, project: '', body: BODY, intent: 'save' }));
+  assert.equal(res.status, 400);
+  const body = await res.text();
+  assert.match(body, /<details class="pdetails" open>/, 'the fold with the missing field is open');
+  const area = body.match(/<label[^>]*>\s*Area\s*<select[^>]*name="area"[^>]*>/)?.[0] ?? '';
+  assert.doesNotMatch(area, /\bhidden\b|\bdisabled\b/, 'the Area field is shown and enabled');
+});
+
+test('a refused save for a reason other than the area comes back with Details closed', async (t) => {
+  const { f, page } = await start(t);
+  const res = await f(`/pages/${page.id}`, post({ base: '1', title: '   ', project: 'wildlog', area: '', body: BODY, intent: 'save' }));
+  assert.equal(res.status, 400);
+  const body = await res.text();
+  assert.match(body, /<details class="pdetails">/, 'the fold stays closed: the refusal is not about Project or Area');
+  assert.doesNotMatch(body, /<details class="pdetails" open>/);
 });

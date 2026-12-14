@@ -93,3 +93,13 @@ test('decoding asks for an upright picture, and falls back to a plain decode on 
   await p.decodeFile('f', async (_f: unknown, o?: unknown) => { seen = o; return bitmap; });
   assert.deepEqual(seen, { imageOrientation: 'from-image' });
 });
+
+test('a picture inserted at the start of a line after text gets a blank line before it', () => {
+  const md = '![x](/images/1.png)';
+  assert.deepEqual(p.pictureSpacing('Hello\n', 'World'), { lead: '\n', trail: '\n\n' }, 'the cursor at the start of a line that follows text');
+  assert.deepEqual(p.pictureSpacing('', ''), { lead: '', trail: '' });
+  assert.deepEqual(p.pictureSpacing('Hello', ''), { lead: '\n\n', trail: '' });
+  assert.deepEqual(p.pictureSpacing('Hello\n\n', '\n\nMore'), { lead: '', trail: '' });
+  assert.deepEqual(p.pictureSpacing('A', '\nB'), { lead: '\n\n', trail: '\n' });
+  assert.equal(p.insertPicture('Hello\nWorld', 6, 6, md).text, `Hello\n\n${md}\n\nWorld`, 'insertPicture uses the same rule');
+});

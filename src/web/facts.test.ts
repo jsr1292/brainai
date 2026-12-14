@@ -646,3 +646,24 @@ test('Facts lists mark facts in open disagreements and possible duplicates, with
   assert.doesNotMatch(rowOf(after, c1.id), /Contradicts another/);
   assert.doesNotMatch(rowOf(after, c2.id), /Contradicts another/);
 });
+
+test('the project filter lists every project while searching and while showing replaced facts', async (t) => {
+  const app = await start(t);
+  await save(app, 'wildlog shelf rule', owner, { project: 'wildlog' });
+  await save(app, 'garden quince rule', owner, { project: 'garden' });
+  const f = await loggedIn(app);
+  for (const url of ['/facts?q=quince', '/facts?show=replaced', '/facts?kind=decision', '/facts?show=everything&q=shelf']) {
+    const sel = (await (await f(url)).text()).match(/<select name="project"[\s\S]*?<\/select>/)![0];
+    assert.match(sel, /<option value="wildlog"/, url);
+    assert.match(sel, /<option value="garden"/, url);
+  }
+});
+
+test('the Edit fact form offers the project names', async (t) => {
+  const app = await start(t);
+  await save(app, 'garden quince rule', owner, { project: 'garden' });
+  const id = await save(app, 'wildlog shelf rule');
+  const body = await (await (await loggedIn(app))(`/memories/${id}`)).text();
+  assert.match(body, /<input type="text" name="project" value="wildlog" list="project-paths"/);
+  assert.match(body, /<datalist id="project-paths">[\s\S]*<option value="garden">[\s\S]*<option value="wildlog">/);
+});

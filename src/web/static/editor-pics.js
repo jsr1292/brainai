@@ -58,27 +58,35 @@ export function stripText({ name, before, after, redrawn, fromPhoto, error }) {
   return parts.join(' · ');
 }
 
+/** The blank lines around a picture so it never shares a paragraph with the text or picture before or after it. */
+export function pictureSpacing(before, after) {
+  const lead = before === '' || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+  const trail = after === '' || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+  return { lead, trail };
+}
+
+/** Where a picture goes: the selection, unless it sits inside another picture's line, then after that line. */
+export function pictureSpot(text, start, end) {
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  const nl = text.indexOf('\n', start);
+  const lineEnd = nl < 0 ? text.length : nl;
+  for (const m of text.slice(lineStart, lineEnd).matchAll(/!\[[^\]]*\]\([^)]*\)/g)) {
+    const from = lineStart + m.index, to = from + m[0].length;
+    if (start > from && start < to) return { start: lineEnd, end: lineEnd };
+  }
+  return { start, end };
+}
+
 /**
  * The text with a picture's line put in at the cursor (replacing any selection) as its own paragraph. Returns the
  * new text, the description's range (selected, so the owner just types over it) and where the line ends.
  */
 export function insertPicture(text, start, end, markdown) {
   // Never inside another picture's line (its description is selected right after it goes in): after that line.
-  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
-  const nl = text.indexOf('\n', start);
-  const lineEnd = nl < 0 ? text.length : nl;
-  for (const m of text.slice(lineStart, lineEnd).matchAll(/!\[[^\]]*\]\([^)]*\)/g)) {
-    const from = lineStart + m.index, to = from + m[0].length;
-    if (start > from && start < to) {
-      start = lineEnd;
-      end = lineEnd;
-      break;
-    }
-  }
+  ({ start, end } = pictureSpot(text, start, end));
   const before = text.slice(0, start);
   const after = text.slice(end);
-  const lead = before === '' || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-  const trail = after === '' || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+  const { lead, trail } = pictureSpacing(before, after);
   const at = before.length + lead.length;
   const alt = /^!\[([^\]]*)\]/.exec(markdown)?.[1] ?? '';
   return { text: before + lead + markdown + trail + after, selStart: at + 2, selEnd: at + 2 + alt.length, end: at + markdown.length };
@@ -202,7 +210,7 @@ export function setUpEditor(form) {
         if (r.line) {
           if (area.editorApi) {
             // The editor is up (UI round, task 3): the picture goes in at its own cursor.
-            area.editorApi.insert(r.line);
+            area.editorApi.insert(r.line, { pictureSpacing, pictureSpot });
           } else {
             // The owner may have typed meanwhile (over the last description): then their cursor is where it goes.
             cursor = nextCursor(expected, area.value, cursor, { start: area.selectionStart, end: area.selectionEnd });

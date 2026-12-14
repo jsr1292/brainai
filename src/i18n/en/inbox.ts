@@ -345,6 +345,8 @@ export const inbox = {
   'inbox.tp.nothingChangesReplaced': 'Nothing changes until you approve. Facts that are replaced stay as history.',
   'inbox.said.dismissed': 'Dismissed.',
   'inbox.said.rejected': 'Rejected.',
+  'inbox.said.skillAddedOn': 'Skill added and turned on: {name}.',
+  'inbox.said.skillAddedOff': 'Skill added, Off: {name}.',
   'inbox.harvest.lede': { one: '{who} went over its session and suggests one memory. Nothing is saved until you approve.', other: '{who} went over its session and suggests these {count} memories. Nothing is saved until you approve.' },
   'inbox.harvest.all': 'all',
   'inbox.harvest.warnOne': 'Approve {approve} leaves the 1 item that carries a warning: answer it on its own card.',

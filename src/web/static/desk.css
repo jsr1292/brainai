@@ -202,8 +202,8 @@
    own, so the desktop works with JavaScript off. desk.js (html.desk-on) adds the sheet's bar and swaps its content. ---- */
 @media (min-width: 1100px) {
   body.app:has(main > .phome.has-panel) { overflow: hidden; }
-  body.app:has(main > .phome.has-panel) main { height: 100dvh; max-width: none; margin: 0; padding: 0; box-sizing: border-box; }
-  .phome.has-panel { display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); gap: 0; align-items: stretch; height: 100%; max-width: none; margin: 0; }
+  body.app:has(main > .phome.has-panel) main { display: flex; flex-direction: column; height: 100dvh; max-width: none; margin: 0; padding: 0; box-sizing: border-box; }
+  .phome.has-panel { display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); gap: 0; align-items: stretch; flex: 1; min-height: 0; max-width: none; margin: 0; }
   .phome.has-panel.desk-nolist { grid-template-columns: minmax(0, 1fr); }
   .phome.has-panel.desk-nolist > .plist { display: none; }
   .phome.has-panel.desk-nolist > :is(.ppanel, .desk-sheet) { margin-left: 10px; }
@@ -446,8 +446,8 @@
    page: a list pane (.desk-list) and the sheet, each scrolling on its own. Projects keeps its D2 rules beside these. ---- */
 @media (min-width: 1100px) {
   body.app:has(main > .desk-panes) { overflow: hidden; }
-  body.app:has(main > .desk-panes) main { height: 100dvh; max-width: none; margin: 0; padding: 0; box-sizing: border-box; }
-  .desk-panes { display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); gap: 0; align-items: stretch; height: 100%; max-width: none; margin: 0; }
+  body.app:has(main > .desk-panes) main { display: flex; flex-direction: column; height: 100dvh; max-width: none; margin: 0; padding: 0; box-sizing: border-box; }
+  .desk-panes { display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); gap: 0; align-items: stretch; flex: 1; min-height: 0; max-width: none; margin: 0; }
   .desk-panes.desk-nolist { grid-template-columns: minmax(0, 1fr); }
   .desk-panes.desk-nolist > .desk-list { display: none; }
   .desk-panes.desk-nolist > .desk-sheet { margin-left: 10px; }
@@ -809,8 +809,8 @@
 /* ---- Inbox, grouped: the list column and the item beside it (design: Inbox option A) ---- */
 @media (min-width: 1100px) {
   body.app:has(main > .inbox) { overflow: hidden; }
-  body.app:has(main > .inbox) main { height: 100dvh; max-width: none; margin: 0; padding: 0; box-sizing: border-box; }
-  .inbox { display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); height: 100%; }
+  body.app:has(main > .inbox) main { display: flex; flex-direction: column; height: 100dvh; max-width: none; margin: 0; padding: 0; box-sizing: border-box; }
+  .inbox { display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); flex: 1; min-height: 0; }
   .inbox-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px 12px 28px; box-sizing: border-box; }
   .inbox-list h1 { margin: 0 8px 4px; font-size: var(--t-section); }
   .inbox-list .il-sub { margin: 0 8px 12px; }

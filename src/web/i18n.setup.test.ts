@@ -58,7 +58,8 @@ test('every setup page has an English and a Spanish text for each app (connect a
       const key = `setup.${kind}.${a.slug}`;
       assert.ok(en[key] !== undefined && es[key] !== undefined, key);
       // The English catalog says what the app's table says (NAME and ADDRESS are named parameters in the catalog).
-      assert.equal(en[key], a[kind].replaceAll('NAME', '{name}').replaceAll('ADDRESS', '{address}'), key);
+      const table = a.command && kind === 'connect' ? a[kind].replace(a.command, '{command}') : a[kind];
+      assert.equal(en[key], table.replaceAll('NAME', '{name}').replaceAll('ADDRESS', '{address}'), key);
     }
   }
 });

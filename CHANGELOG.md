@@ -4,6 +4,15 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.13.9 (2026-12-14)
+
+Nothing to do when updating.
+
+- **Pages opened on the desktop have their side column again.** In a wide window, a page opened next to the list had lost its Edit button, its contents and its backlinks. They are back. The tab's title now follows what you open, and Back and Forward bring the right title with them.
+- **Page notes, skill history and the picture review look right again.** Their cards and rows had lost their styles. The lists also stay inside the window when a notice shows at the top, so the last row is reachable.
+- **The page editor.** ⌘S saves from the title and the details too, not only from the text. The Area field hides when the page has a project and comes back when you clear it. A picture added at the start of a line gets its own paragraph. If the rich editor cannot load, the plain one still keeps a draft and warns you before you leave.
+- **Smaller fixes.** Back links work for projects nested three deep. The project filter in Facts lists every project while you search, and Edit fact suggests project names. The Claude Code and Codex setup pages have a Copy button for the whole command. Adding a skill from the Inbox takes you to the next item and says it was added. Skill pages show one back link, not two. ⌘K marks matches in accented words and takes you to sign in when your session has ended.
+
 ## 1.13.8 (2026-12-14)
 
 Nothing to do when updating.

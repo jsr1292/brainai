@@ -166,8 +166,15 @@ export function skillRoutes(d: AppDeps): Router {
     send(res, status(e), t('shell.nav.inbox'), html`<h1>${t('shell.nav.inbox')}</h1><p class="error" role="alert">${errorText(e)}</p><p><a href="/approvals">${t('skills.backToInbox')}</a></p>`, { href: '/approvals', labelKey: 'shell.nav.inbox' });
   router.post('/skill-proposals/:id/add', owner, (req, res) => {
     try {
-      const s = d.skills.addProposal(req.params.id as string, req.body.on === '1');
-      res.redirect(303, `/skills/${s.id}`);
+      const on = req.body.on === '1';
+      const s = d.skills.addProposal(req.params.id as string, on);
+      const next = nextHref(req.body?.next);
+      // Going on to the next Inbox item, the status line is the confirmation; the skill's own page is its own.
+      if (next) {
+        noteDecision(d.service, { id: req.params.id as string, at: d.now().getTime(), message: t(on ? 'inbox.said.skillAddedOn' : 'inbox.said.skillAddedOff', { name: s.name }) });
+        invalidateSideStatus();
+      }
+      res.redirect(303, next ?? `/skills/${s.id}`);
     } catch (e) {
       if (!(e instanceof SkillError)) throw e;
       answered(res, e);
