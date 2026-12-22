@@ -17,6 +17,7 @@ import { firstStepsView, type Step } from './firstSteps.js';
 const css = readFileSync(new URL('./static/style.css', import.meta.url), 'utf8');
 const desk = readFileSync(new URL('./static/desk.css', import.meta.url), 'utf8');
 const rules = parse(css);
+const snapRules = parse(readFileSync(new URL('./phone-style.snapshot.css', import.meta.url), 'utf8'));
 const deskRules = parse(desk);
 const palettes = readPalettes(css) as Record<'light' | 'dark', Record<string, string>>;
 const prop = (selector: string, name: string, media = ''): string | undefined => propIn(rules, selector, name, media);
@@ -274,4 +275,150 @@ test('below the desktop boundary the back link above a skill page starts where i
   assert.equal(prop('.crumb.back:has(+ .pages-wrap.solo)', 'margin-inline', narrow), 'auto');
   // From 1100px desk.css starts that column at the edge, so the back link must not be centred there.
   assert.equal(prop('.crumb.back:has(+ .pages-wrap.solo)', 'margin-inline'), undefined);
+});
+
+test('a changed word is struck through when removed and underlined when added, on a tint, in the chg text and in the line lists', () => {
+  for (const [name, r] of [['style.css', rules], ['phone snapshot', snapRules]] as const) {
+    const at = (selector: string, p: string) => propIn(r, selector, p, '');
+    for (const sel of ['.chg del', '.dlist del', '.chg ins', '.dlist ins']) assert.ok(at(sel, 'background'), `${name} ${sel}`);
+    assert.equal(at('.chg del', 'text-decoration'), 'line-through', name);
+    assert.equal(at('.chg ins', 'text-decoration'), 'underline', name);
+    assert.match(at('.chg del', 'background') ?? '', /var\(--error\)/, name);
+    assert.match(at('.chg ins', 'background') ?? '', /var\(--w-grok\)/, name);
+    assert.equal(at('.chg', 'white-space'), 'pre-wrap', name);
+  }
+});
+
+test('changed words are readable: the text colour on its tint, even over a changed line, is at least 4.5:1 in light and dark', () => {
+  const mix = (a: Rgb, b: Rgb, p: number): Rgb => a.map((x, i) => Math.round(x * p + b[i]! * (1 - p))) as Rgb;
+  for (const r of [rules, snapRules]) {
+    assert.match(propIn(r, '.chg del', 'background', '') ?? '', /var\(--error\) 30%/);
+    assert.match(propIn(r, '.chg ins', 'background', '') ?? '', /var\(--w-grok\) 30%/);
+    assert.equal(propIn(r, '.chg del', 'color', ''), 'var(--fg)');
+    assert.equal(propIn(r, '.chg ins', 'color', ''), 'var(--fg)');
+  }
+  for (const [name, p] of [['light', palettes.light], ['dark', palettes.dark]] as const) {
+    for (const ground of ['surface', 'raised']) {
+      const base = rgb(p[ground]!);
+      // On the card, and over the line tint of a changed History line (12% red, 14% green).
+      const removed = [base, mix(rgb(p['error']!), base, 0.12)], added = [base, mix(rgb(p['w-grok']!), base, 0.14)];
+      for (const under of removed) assert.ok(contrast(rgb(p['fg']!), mix(rgb(p['error']!), under, 0.30)) >= 4.5, `${name} removed on ${ground}`);
+      for (const under of added) assert.ok(contrast(rgb(p['fg']!), mix(rgb(p['w-grok']!), under, 0.30)) >= 4.5, `${name} added on ${ground}`);
+    }
+  }
+});
+
+// ---- The Facts list as a comfortable list ----
+
+test('a fact row shows its text in full size and whole: wrapped, never cut, never wider than the screen', () => {
+  assert.equal(prop('.ftext', 'font-size'), 'var(--t-prose)');
+  assert.equal(prop('.ftext', 'line-height'), '1.6');
+  assert.equal(prop('.ftext', 'white-space'), 'pre-wrap');
+  assert.equal(prop('.ftext', 'overflow-wrap'), 'anywhere');
+  assert.equal(prop('.ftext', 'display'), undefined, 'no clamp in the comfortable look');
+  assert.equal(prop('.ftext', '-webkit-line-clamp'), undefined);
+  assert.equal(prop('.frow', 'padding'), '16px 12px 12px');
+  assert.equal(prop('.frow', 'margin'), '0 -12px');
+  assert.equal(prop('.fmeta', 'font-size'), 'var(--t-meta)');
+  assert.equal(prop('.fkind', 'color'), 'var(--ink2)');
+  assert.equal(prop('.fkind', 'font-weight'), '600');
+});
+
+test('the two-line clamp is only under Compact and beside an open sheet', () => {
+  assert.equal(prop('html[data-density="compact"] .flist .ftext', '-webkit-line-clamp'), '2');
+  assert.equal(prop('html[data-density="compact"] .flist .ftext', 'font-size'), 'var(--t-sub)');
+  assert.equal(prop('html[data-density="compact"] .flist .frow', 'padding'), '8px 12px 4px');
+  assert.equal(propIn(deskRules, 'html .desk-list .flist .ftext', '-webkit-line-clamp', '@media (min-width: 1100px)'), '2');
+  const clamps = rules.filter((r) => r.decls['-webkit-line-clamp'] !== undefined && r.selectors.some((s) => /\.ftext/.test(s)));
+  assert.deepEqual(clamps.flatMap((r) => r.selectors), ['html[data-density="compact"] .flist .ftext']);
+});
+
+test('a row\'s actions show on hover and where focus is inside, and always where there is no hover', () => {
+  assert.equal(prop('.fact-acts', 'opacity'), '0');
+  assert.equal(prop('.frow:focus-within .fact-acts', 'opacity'), '1');
+  assert.equal(prop('.fact-acts', 'opacity', '@media (hover: none)'), '1');
+  assert.equal(prop('.frow:hover .fact-acts', 'opacity', '@media (hover: hover) and (pointer: fine)'), '1');
+  assert.equal(prop('.fmeta', 'display'), 'flex', 'a row says it is a row: the global form and .actions rules do not reach it');
+  assert.equal(prop('.fact-acts', 'margin-left'), 'auto');
+});
+
+test('the whole row is the link only beside an open sheet', () => {
+  assert.equal(propIn(deskRules, '.desk-list .frow .card-link::after', 'position', '@media (min-width: 1100px)'), 'absolute');
+  assert.equal(propIn(deskRules, '.desk-list .frow .card-link::after', 'inset', '@media (min-width: 1100px)'), '0');
+  assert.equal(prop('.frow', 'position'), 'relative');
+  assert.ok(!rules.some((r) => r.selectors.some((s) => /card-link::after/.test(s))), 'style.css never stretches it');
+  assert.equal(propIn(deskRules, '.desk-list .fact-acts', 'display', '@media (min-width: 1100px)'), 'none');
+});
+
+
+const HOVER = '@media (hover: hover) and (pointer: fine)';
+
+test('the actions leave the line only where there is hover, so every row is as tall at rest; without hover they stay in the flow', () => {
+  assert.equal(prop('.fact-acts', 'position'), undefined, 'in the flow by default');
+  assert.equal(prop('.fact-acts', 'position', HOVER), 'absolute');
+  assert.equal(prop('.fact-acts', 'right', HOVER), '12px');
+  assert.equal(prop('.fact-acts', 'background', HOVER), 'var(--raised)');
+  assert.equal(prop('.fact-acts', 'pointer-events', HOVER), 'none');
+  assert.equal(prop('.frow:hover .fact-acts', 'pointer-events', HOVER), 'auto');
+  assert.equal(prop('.frow:focus-within .fact-acts', 'pointer-events', HOVER), 'auto');
+  assert.equal(prop('.fact-acts', 'visibility'), undefined, 'visibility:hidden would take the links out of the tab order');
+  assert.equal(prop('.fact-acts', 'visibility', HOVER), undefined);
+  assert.equal(prop('.fact-acts', 'position', '@media (hover: none)'), undefined);
+  assert.equal(prop('.fact-acts', 'opacity', '@media (hover: none)'), '1');
+});
+
+test('a row\'s separator is a straight line the width of the text column, not a border that curls with the radius', () => {
+  assert.equal(prop('.frow', 'border-bottom'), undefined);
+  assert.equal(prop('.frow::after', 'left'), '12px');
+  assert.equal(prop('.frow::after', 'right'), '12px');
+  assert.equal(prop('.frow::after', 'height'), '1px');
+  assert.equal(prop('.frow::after', 'background'), 'var(--line)');
+  assert.equal(prop('.frow:last-child::after', 'display'), 'none');
+  assert.equal(prop('.frow:hover::after', 'display', HOVER), 'none');
+  assert.equal(prop('.frow', 'border-radius'), 'var(--r-inset)');
+});
+
+test('the dot of the details line follows each item, so a wrapped line never starts with one', () => {
+  const after = '.fmeta > span:not(.fact-acts):has(+ span:not(.fact-acts))::after';
+  assert.equal(prop(after, 'content'), '"\\00b7"');
+  assert.equal(prop('.fmeta > span:not(.fact-acts) + span:not(.fact-acts)::before', 'content'), undefined);
+});
+
+test('the density switch is a row of its own with the quick views, wrapping on a phone', () => {
+  assert.equal(prop('.fbar', 'display'), 'flex');
+  assert.equal(prop('.fbar', 'justify-content'), 'space-between');
+  assert.equal(prop('.fbar', 'flex-wrap'), 'wrap');
+  assert.equal(prop('.fbar > .seg.density', 'display'), 'none');
+  assert.equal(prop('.js .fbar > .seg.density', 'display'), 'inline-flex');
+  assert.equal(prop('form.frow-filters > .seg.density', 'display'), undefined);
+});
+
+test('the in-place editor: a surface textarea with the strong border and the focus ring (ink: orange is for what needs you), in the text\'s own size; the foot is a row, not a form', () => {
+  assert.equal(prop('.fed-text', 'background'), 'var(--surface)');
+  assert.equal(prop('.fed-text', 'border'), '1px solid var(--line-strong)');
+  assert.equal(prop('.fed-text', 'font-size'), 'var(--t-prose)');
+  assert.equal(prop('.fed-text', 'line-height'), '1.6');
+  assert.equal(prop('.fed-text', 'border-radius'), 'var(--r-inset)');
+  assert.match(prop('.fed-text', 'box-shadow') ?? '', /var\(--focus\) 14%/);
+  assert.equal(prop('.fed-text:focus', 'border-color'), 'var(--focus)');
+  assert.equal(prop('html[data-density="compact"] .fed-text', 'font-size'), 'var(--t-sub)');
+  assert.equal(prop('.fed-foot', 'display'), 'flex');
+  assert.equal(prop('.fed-btns', 'margin-left'), 'auto');
+  assert.equal(prop('.fed-count.over', 'color'), 'var(--error)');
+  assert.equal(prop('.fed-btns > button', 'flex'), 'none', 'the global .actions button rule is not used');
+});
+
+test('a row being edited hides its text and actions (also under Compact), loses its hover tint and keeps its details line', () => {
+  assert.equal(prop('html .flist .frow.editing > .ftext', 'display'), 'none');
+  assert.equal(prop('.frow.editing .fact-acts', 'display'), 'none');
+  assert.equal(prop('.frow.editing:hover', 'background', HOVER), 'transparent');
+  assert.equal(prop('.frow.editing::after', 'display'), 'none');
+  assert.equal(prop('.frow.editing .fmeta', 'display'), undefined);
+});
+
+test('the Forget question is a dialog of its own, in both widths', () => {
+  assert.equal(prop('.fdlg', 'background'), 'var(--surface)');
+  assert.equal(prop('.fdlg', 'border-radius'), 'var(--r-card)');
+  assert.equal(prop('.fdlg-btns', 'display'), 'flex');
+  assert.equal(prop('.fdlg-btns', 'justify-content'), 'flex-end');
 });

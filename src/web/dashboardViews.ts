@@ -1,3 +1,5 @@
+import { changedText } from './changeViews.js';
+import { diffWords } from '../pages/diff.js';
 import type { Say } from '../i18n/errors.js';
 import type { GrantInfo } from '../auth/provider.js';
 import type { SessionInfo } from '../auth/sessions.js';
@@ -16,16 +18,18 @@ import type { ConnStatus } from './connStatus.js';
 import { pagesSubnav } from './skillViews.js';
 import { chainList, factEvents, kindWord, pickerFold, replacedCard, replacedNote, replacesBox } from './factViews.js';
 import type { Supersession, SupersessionStore } from '../memory/supersessions.js';
-import { shortDay } from '../timezone.js';
+import { localDay, shortDay } from '../timezone.js';
+import type { SettlePlan } from '../memory/settle.js';
 import { ancestorsOf } from '../projects/tree.js';
 
 export type ReplacedItem = ReturnType<SupersessionStore['replacedList']>[number];
 import { backupProblems, reasonText, type FactField } from './errorText.js';
-import { html, type SafeHtml } from './html.js';
+import { asset, html, type SafeHtml } from './html.js';
 import { metaLine } from './metaLine.js';
+import { factRow } from './factRowViews.js';
 import { heldMetaLines, metaFields, pastChip, sourceLine, validLine } from './factMetaViews.js';
 import { subnav } from './subnav.js';
-import { timeAgo, viewNow } from './when.js';
+import { calendar, timeAgo, viewNow } from './when.js';
 import { t, tKey } from '../i18n/core.js';
 import { tHtml } from '../i18n/tHtml.js';
 
@@ -79,14 +83,19 @@ export function suggestionPhrase(s: Pick<Suggestion, 'action' | 'kind'>): string
   return tKey(`inbox.phrase.${s.action}.${s.kind === 'profile' ? 'profile' : 'memory'}`);
 }
 
+/** The change view only helps when a word changed: an edit of spaces or line ends alone would show an empty-looking box. */
+const showsWords = (before: string, after: string) => diffWords(before, after).some((p) => p.kind !== 'same' && /\S/.test(p.text));
+
 /** `replaces`: the facts a held save would replace once approved (section 16), so the owner never approves blind. */
 /** `deleted`: the fact the owner deleted that a held save is close to (§17a), quoted above what it saves. */
-export function suggestionCard(s: Suggestion, current: string | undefined, o: { back: '/' | '/approvals'; /** The Inbox item to open after this answer (its key). */ next?: string | null; replaces?: Memory[]; deleted?: Memory; /** A harvested near-duplicate: the existing fact it is close to. */ similar?: Memory; /** Shown inside its harvest's pane: the pane says where it comes from and what the buttons do. */ inBatch?: boolean; /** The fact's date and source now, for an update. */ currentMeta?: Pick<Memory, 'validUntil' | 'source' | 'sourceNote' | 'sourceBy'>; /** What approving stores (MemoryService.heldOutcome). */ heldOutcome?: FactMeta }): SafeHtml {
+export function suggestionCard(s: Suggestion, current: string | undefined, o: { back: '/' | '/approvals'; /** The Inbox item to open after this answer (its key). */ next?: string | null; replaces?: Memory[]; deleted?: Memory; /** A harvested near-duplicate: the existing fact it is close to. */ similar?: Memory; /** Shown inside its harvest's pane: the pane says where it comes from and what the buttons do. */ inBatch?: boolean; /** The fact's date and source now, for an update. */ currentMeta?: Pick<Memory, 'validUntil' | 'source' | 'sourceNote' | 'sourceBy'>; /** What approving stores (MemoryService.heldOutcome). */ heldOutcome?: FactMeta; /** What happens by itself if nobody answers, and when; absent when self-settling is off. */ settle?: SettlePlan }): SafeHtml {
   const replaces = o.replaces ?? [];
   const deleting = s.action === 'delete';
   const quote = (cls: string, text: string | undefined) => html`<blockquote class="${cls}">${text ?? t('inbox.card.gone')}</blockquote>`;
   const body =
     deleting ? html`<p class="label">${t('inbox.card.remove')}</p>${quote('removed', current)}`
+    : s.action === 'update' && current !== undefined && s.content != null && s.content !== current && showsWords(current, s.content)
+      ? html`<p class="label">${t('inbox.card.whatChanges')}</p>${changedText(current, s.content)}<details class="chg-both"><summary>${t('inbox.card.showBoth')}<span class="chev"></span></summary><p class="label">${t('inbox.card.currently')}</p>${quote('current', current)}${quote('proposed', s.content)}</details>`
     : s.action === 'update' ? html`<p class="label">${t('inbox.card.currently')}</p>${quote('current', current)}${quote('proposed', s.content ?? '')}`
     : quote('proposed', s.content ?? '');
   // B9: the search words the save carries (a keys-only change has the same text on both sides).
@@ -108,6 +117,7 @@ export function suggestionCard(s: Suggestion, current: string | undefined, o: { 
   return html`<article class="card suggestion approval-card">
   <p class="approval-head">${tHtml('inbox.card.suggests', { writer: writer(s.suggestedBy), phrase: suggestionPhrase(s) })}</p>
   ${metaLine([when(s.suggestedAt), ((l) => l.charAt(0).toUpperCase() + l.slice(1))(kindLabel(s.kind)), s.project])}
+  ${o.settle ? html`<p class="settle-when">${t(o.settle.then === 'apply' ? 'inbox.card.appliesOn' : 'inbox.card.expiresOn', { day: calendar(localDay(o.settle.at), Number(localDay(viewNow()).slice(0, 4))) })}</p>` : ''}
   ${s.harvest && !o.inBatch ? html`<p class="meta">${t('inbox.card.harvested', { label: s.harvest.label })}</p>` : ''}
   ${s.reason === HOLD_REASON ? html`<p class="held">${t('inbox.card.holdReason')}. ${ifApproved}</p>` : s.reason ? html`<p class="held">${t('inbox.card.heldBecause', { reason: reasonText(s.reason) })} ${ifApproved}</p>` : ''}
   ${o.similar && !o.similar.deletedAt ? html`<p class="meta">${tHtml('inbox.card.closeTo', { link: html`<a href="${withFrom(`/memories/${o.similar.id}`, o.back)}">${excerpt(o.similar.content)}</a>` })}</p>` : ''}
@@ -133,21 +143,13 @@ export interface FactSignals {
   duplicate?: ReadonlySet<string>;
 }
 
-function signalChips(id: string, signals?: FactSignals): SafeHtml[] {
+export function signalChips(id: string, signals?: FactSignals): SafeHtml[] {
   if (!signals) return [];
   const out: SafeHtml[] = [];
   const did = signals.disagree?.get(id);
   if (did) out.push(html`<a class="chip plain" href="/disagreements?id=${encodeURIComponent(did)}">${t('inbox.facts.contradictsChip')}</a>`);
   if (signals.duplicate?.has(id)) out.push(html`<a class="chip plain" href="/facts/tidy">${t('inbox.facts.duplicateChip')}</a>`);
   return out;
-}
-
-/** `replaced`: a replaced fact listed among current ones (All facts › Everything), shown in grey. */
-export function memoryCard(m: Memory, replaced = false, from?: string, signals?: FactSignals): SafeHtml {
-  return html`<li class="${replaced ? 'card rep' : 'card'}" data-kind="${m.kind}">
-  <a class="card-link" href="/memories/${m.id}${from ? `?from=${encodeURIComponent(from)}` : ''}">${excerpt(m.content)}</a>
-  ${metaLine([kindMark(m.kind), projectLink(m.project), writer(m.updatedBy), when(m.updatedAt), pastChip(m), ...signalChips(m.id, signals)])}
-</li>`;
 }
 
 export function activityRow(a: ActivityItem, from?: string): SafeHtml {
@@ -400,7 +402,7 @@ export function groupFacts(facts: Memory[], perGroup: number): FactGroup[] {
 export const roadmapLine = (content: string): string | null => roadmapOneLine(content, { now: t('inbox.roadmap.Now'), next: t('inbox.roadmap.Next') });
 
 /** A roadmap fact read as three short lines: Now, Next and Done; nothing when it parses to nothing. */
-function roadmapLines(content: string): SafeHtml | null {
+export function roadmapLines(content: string): SafeHtml | null {
   const r = parseRoadmap(content);
   const now = r.now === null ? null : r.progress ? `${r.now} (${r.progress.done}/${r.progress.total})` : r.now;
   const next = r.nextSteps[0] ?? r.next;
@@ -424,15 +426,6 @@ function roadmapFull(content: string): SafeHtml | null {
   return html`<dl class="rmap rmap-full">${lines.map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>`;
 }
 
-/** One fact in a group: its text (a roadmap reads as Now, Next and Done) and its meta line. */
-function groupRow(m: Memory, from?: string, signals?: FactSignals): SafeHtml {
-  const href = `/memories/${m.id}${from ? `?from=${encodeURIComponent(from)}` : ''}`;
-  const roadmap = m.kind === 'roadmap' ? roadmapLines(m.content) : null;
-  const chips = [pastChip(m), ...signalChips(m.id, signals)].filter((c) => c.value !== '');
-  return html`<li class="frow"><a class="card-link" href="${href}">${roadmap ?? excerpt(m.content)}</a>
-  <p class="fmeta"><span class="fkind">${kindLabel(m.kind)}</span> · ${writer(m.updatedBy)} · ${when(m.updatedAt)}${chips.map((c) => html` · ${c}`)}</p></li>`;
-}
-
 /** One group: its heading (the project links to the project), its facts, and a link to the ones it does not show. */
 function groupView(g: FactGroup, from?: string, signals?: FactSignals): SafeHtml {
   const heading = g.project === null
@@ -441,7 +434,7 @@ function groupView(g: FactGroup, from?: string, signals?: FactSignals): SafeHtml
   const all = g.total > g.shown.length
     ? html`<a class="fall" href="${g.project === null ? (g.group === 'profile' ? '/facts?kind=profile' : `/facts?project=${NO_PROJECT}`) : `/facts?project=${encodeURIComponent(g.project)}`}">${g.group === 'none' ? t('inbox.facts.allNone', { count: g.total }) : g.group === 'profile' ? t('inbox.facts.allProfile', { count: g.total }) : t('inbox.facts.allIn', { count: g.total, label: g.label })}</a>`
     : '';
-  return html`<section class="fgroup">${heading}<ul class="flist">${g.shown.map((m) => groupRow(m, from, signals))}</ul>${all}</section>`;
+  return html`<section class="fgroup">${heading}<ul class="flist" data-max="${MAX_CONTENT}">${g.shown.map((m) => factRow(m, { from, signals, showProject: false }))}</ul>${all}</section>`;
 }
 
 
@@ -483,7 +476,7 @@ export function listView(v: {
     ? html`<a href="${link(1, which, true)}" class="on" aria-current="true">${label}</a>`
     : html`<a href="${link(1, which, true)}">${label}</a>`);
   const replaced = v.replaced ?? [];
-  const currentList = v.items.length === 0 ? '' : html`<ul class="cards list">${v.items.map((m) => memoryCard(m, v.replacedIds?.has(m.id) ?? false, v.from, v.signals))}</ul>`;
+  const currentList = v.items.length === 0 ? '' : html`<ul class="flist" data-max="${MAX_CONTENT}">${v.items.map((m) => factRow(m, { from: v.from, signals: v.signals, showProject: !v.filter.project, replaced: v.replacedIds?.has(m.id) ?? false, now }))}</ul>`;
   const replacedList = replaced.length === 0 ? '' : html`<ul class="cards list">${replaced.map((r) => replacedCard(r, now, v.from))}</ul>`;
   const total = v.replacedTotal ?? replaced.length;
   const groups = v.groups;
@@ -513,15 +506,16 @@ ${pagesSubnav('/facts')}
 <h1>${t('shell.nav.facts')} <span class="n">${t('inbox.facts.nCurrent', { count: counts.all })}</span></h1>
 <a class="button new-fact" href="/memories/new">${t('inbox.facts.newFact')}</a>
 </div>
-<nav class="seg" aria-label="${t('inbox.facts.quickViews')}">${quick('/facts', t('inbox.facts.quickAll', { count: counts.all }), plain)}${counts.profile ? quick('/facts?kind=profile', t('inbox.facts.quickProfile', { count: counts.profile }), profile) : ''}${counts.replaced ? quick('/facts?show=replaced', t('inbox.facts.quickReplaced', { count: counts.replaced }), onlyReplaced) : ''}</nav>
-${profile ? html`<p class="lede">${t('inbox.facts.profileLede')}</p>` : ''}
+<div class="fbar"><nav class="seg" aria-label="${t('inbox.facts.quickViews')}">${quick('/facts', t('inbox.facts.quickAll', { count: counts.all }), plain)}${counts.profile ? quick('/facts?kind=profile', t('inbox.facts.quickProfile', { count: counts.profile }), profile) : ''}${counts.replaced ? quick('/facts?show=replaced', t('inbox.facts.quickReplaced', { count: counts.replaced }), onlyReplaced) : ''}</nav><span class="seg density" role="group" aria-label="${t('inbox.facts.density')}"><button type="button" data-density="comfortable" aria-pressed="true">${t('inbox.facts.comfortable')}</button><button type="button" data-density="compact" aria-pressed="false">${t('inbox.facts.compact')}</button></span></div>
+${profile ? html`<p class="lede">${t('inbox.facts.profileLede')}</p>` : groups !== undefined ? html`<p class="lede flede">${t('inbox.facts.listLede')}</p>` : ''}
 ${filters}
 ${v.tidy ? html`<p class="tidy-line">${tHtml('inbox.facts.tidyLine', { text: v.tidy, link: html`<a href="/facts/tidy">${t('inbox.facts.haveALook')}</a>` })}</p>` : ''}
 ${empty ? html`<p class="quiet">${plain && counts.all === 0 ? t('inbox.facts.noneYet') : t('inbox.facts.noneFound')}</p>` : results}
 ${v.filter.q === undefined && (v.page > 1 || v.hasNext) ? html`<p class="pager">
   ${v.page > 1 ? html`<a href="${link(v.page - 1)}">${t('inbox.facts.newer')}</a>` : ''}
   ${v.hasNext ? html`<a href="${link(v.page + 1)}">${t('inbox.facts.older')}</a>` : ''}</p>` : ''}
-</div>`;
+</div>
+<script type="module" src="${asset('facts.js')}"></script>`;
 }
 
 function memoryForm(action: string, values: MemoryFormValues, opts: { kindEditable: boolean; submit: string; from?: string; meta?: boolean; error?: string }): SafeHtml {
@@ -567,8 +561,19 @@ ${memoryForm('/memories', values, { kindEditable: true, submit: t('inbox.facts.s
  */
 export type FactPart = 'edit' | 'history' | 'picker';
 
+/** On the page of a profile entry the timer added: when, what assistants are told until the owner keeps it, and Keep and Undo. */
+function unconfirmedLine(u: { id: string; at: string }, self: string, now: Date): SafeHtml {
+  const day = calendar(localDay(new Date(u.at)), Number(localDay(now).slice(0, 4)));
+  return html`<form method="post" action="/settled/${u.id}/keep" class="notice unconfirmed-line">
+  <input type="hidden" name="back" value="${self}">
+  <p>${t('inbox.fact.unconfirmed', { day })}</p>
+  <span class="unconfirmed-acts"><button type="submit" class="primary">${t('inbox.settled.keep')}</button>
+  <button type="submit" formaction="/settled/${u.id}/undo" formnovalidate class="ghost">${t('inbox.settled.undo')}</button></span>
+</form>`;
+}
+
 export function detailView(m: Memory, history: HistoryEntry[], values: MemoryFormValues, error?: string,
-  extra: { story?: FactStory; picker?: ReturnType<MemoryService['pickerChoices']>; pickAll?: boolean; now?: Date; open?: FactPart; selectedBy?: string; where?: { project: string | null; pages: { id: string; title: string }[]; discussion?: { id: string; title: string } }; from?: string } = {}): SafeHtml {
+  extra: { story?: FactStory; picker?: ReturnType<MemoryService['pickerChoices']>; pickAll?: boolean; now?: Date; open?: FactPart; selectedBy?: string; /** A profile entry the timer added that the owner has not kept: the suggestion it came from and when it was added. */ unconfirmed?: { id: string; at: string }; where?: { project: string | null; pages: { id: string; title: string }[]; discussion?: { id: string; title: string } }; from?: string } = {}): SafeHtml {
   const now = extra.now ?? new Date();
   const story = extra.story;
   const replaced = story?.replacedBy != null && !m.deletedAt;
@@ -584,6 +589,7 @@ export function detailView(m: Memory, history: HistoryEntry[], values: MemoryFor
   return html`<div class="narrow">
 ${errorBlock(values.errorField ? undefined : error)}
 ${replaced ? replacedNote(story!, now, self) : ''}
+${extra.unconfirmed && !m.deletedAt ? unconfirmedLine(extra.unconfirmed, self, now) : ''}
 <p class="eyebrow fact-kind">${kindMark(m.kind)}${m.project ? html` · ${projectLink(m.project)}` : ''}${replaced ? html` · <span class="chip plain">${t('inbox.facts.replacedChip')}</span>` : ''}</p>
 <h1 class="fact-text${replaced ? ' rep' : ''}">${(m.kind === 'roadmap' ? roadmapLine(m.content) : null) ?? m.content}</h1>
 ${m.kind === 'roadmap' ? roadmapFull(m.content) ?? '' : ''}

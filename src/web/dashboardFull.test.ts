@@ -85,10 +85,10 @@ test('search finds a memory by keyword; browse filters by kind and project, and 
   assert.doesNotMatch(byProject, /cooking/);
   for (let i = 0; i < 52; i++) await remember(app, `Filler number ${i}`, 'summary', 'bulk');
   const p1 = await (await f('/facts?project=bulk')).text();
-  assert.equal(p1.match(/class="card"/g)!.length, 50);
+  assert.equal(p1.match(/<li class="frow" /g)!.length, 50);
   assert.match(p1, /page=2/);
   const p2 = await (await f('/facts?project=bulk&page=2')).text();
-  assert.equal(p2.match(/class="card"/g)!.length, 2);
+  assert.equal(p2.match(/<li class="frow" /g)!.length, 2);
 });
 
 test('XSS: memory content is escaped on every page', async (t) => {

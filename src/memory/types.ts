@@ -105,5 +105,15 @@ export interface Suggestion {
   /** B1: set when an assistant harvested this from a session (suggest_memories): the call's id and the session label. */
   harvest?: { batch: string; label: string } | null;
   /** B1: the existing fact a harvested near-duplicate is close to (shown on its card); null otherwise. */
-  similarId?: string | null;
+  similarId: string | null;
+  /** ISO time it started waiting (the clock of the settle rule); a reopened suggestion starts again. */
+  waitingSince: string;
+  /** ISO time it was answered; null while it waits. */
+  resolvedAt: string | null;
+  /** Who answered it: the owner, or the hourly timer (src/memory/settle.ts). */
+  resolvedBy: 'owner' | 'timer';
+  /** The fact an approval made or changed; null for a rejection, a deletion or an answer given before this was recorded. */
+  resultMemoryId: string | null;
+  /** The owner has answered, undone or brought it back at some point: it never applies by itself, it only expires. */
+  ownerTouched: boolean;
 }

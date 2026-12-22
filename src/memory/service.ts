@@ -16,6 +16,8 @@ import { words } from './words.js';
 import { distanceOf, levelOf, scopeFor, type ProjectScope, type RecallLevel } from './projectScope.js';
 import type { MemoryStore, ReplacedFilter } from './store.js';
 import type { ProjectStateName } from '../projects/types.js';
+import { SETTLE_SWITCH, selfSettleOn } from '../features/switches.js';
+import { MAX_TIMER_ADDS_PER_DAY, SETTLED_SHOWN_DAYS, settlePlan } from './settle.js';
 import { actorLabel, KINDS, OWNER_LABEL as OWNER, type Actor, type FactMeta, type Kind, type Memory, type Source, type Suggestion } from './types.js';
 import type { MeaningHook } from '../graph/threads.js';
 import { MAX_WHY, type Disagreement } from './disagreements.js';
@@ -330,6 +332,12 @@ export interface ProjectLeft { project: string; roadmap: Memory; parsed: Roadmap
  * It is no warning about the text: Approve all takes such a save like any other.
  */
 export const HOLD_REASON = "This assistant's saves wait for you";
+/** The reason of a profile addition that is close to one the owner rejected: held, and only ever dropped by the timer. */
+export const REJECTED_REASON = 'is close to a suggestion the owner rejected';
+/** How far back the owner's refused profile additions are compared with a new one. */
+const REJECTED_LOOKBACK_DAYS = 180;
+/** Rows from before the vector was kept: at most this many are embedded on demand, once each. */
+const REJECTED_EMBED_ON_DEMAND = 20;
 /** Words with a digit in them (a port, a time, a version): what a re-worded claim keeps. */
 const numberWords = (text: string): string[] => text.toLowerCase().match(/[a-z]*\d[a-z0-9:.,/-]*/g)?.map((w) => w.replace(/[.,:/-]+$/, '')) ?? [];
 const keepsNumbers = (deleted: string, next: string): boolean => {
@@ -875,8 +883,9 @@ export class MemoryService {
       this.checkHeldRoom();
       const similar = findSimilar(this.store, vector, { kind }, this.opts.duplicateThreshold);
       const deleted = this.deletedMatch(vector, { kind, tags, project: null }, undefined, content);
-      const reason = looksLikeInstructionForHold(content) ?? mixedReason(meta, content, true) ?? (deleted ? deletedReason(deleted) : null) ?? input.hold ?? null;
-      const suggestion = this.store.addSuggestion({ action: 'add', memoryId: null, content, tags, keys, reason, suggestedBy: by, deletedMatch: deleted?.id ?? null, ...heldMeta(metaR, input.meta, by) });
+      const rejected = await this.likeRejected(content, vector);
+      const reason = looksLikeInstructionForHold(content) ?? mixedReason(meta, content, true) ?? (deleted ? deletedReason(deleted) : null) ?? (rejected ? REJECTED_REASON : null) ?? input.hold ?? null;
+      const suggestion = this.store.addSuggestion({ action: 'add', memoryId: null, content, tags, keys, reason, suggestedBy: by, deletedMatch: deleted?.id ?? null, similarId: similar[0]?.memory.id ?? null, vector, ...heldMeta(metaR, input.meta, by) });
       return { status: 'suggested', suggestion, similar };
     }
     // Statuses this save replaces are not "the existing ones": they are being superseded by it.
@@ -1111,7 +1120,7 @@ export class MemoryService {
     if (reasons.length === 0 && hold) reasons.push(hold);
     const suggestion = this.store.addSuggestion({
       action: 'add', memoryId: null, content, tags: [], keys, kind, project, reason: reasons.length > 0 ? reasons.join(' and ') : null,
-      suggestedBy: by, deletedMatch: deleted?.id ?? null, similarId: similar[0]?.memory.id ?? null, ...heldMeta(metaR, { validUntil: item.validUntil, source: item.source, sourceNote: item.sourceNote }, by), harvest,
+      suggestedBy: by, deletedMatch: deleted?.id ?? null, similarId: similar[0]?.memory.id ?? null, ...(kind === 'profile' ? { vector } : {}), ...heldMeta(metaR, { validUntil: item.validUntil, source: item.source, sourceNote: item.sourceNote }, by), harvest,
     });
     pendingVectors.set(suggestion.id, vector);
     return { status: 'held', suggestion, storedSource: this.heldOutcome(suggestion).source, similar: similar.map((x) => ({ id: x.memory.id, excerpt: x.memory.content.slice(0, 160) })) };
@@ -1354,6 +1363,8 @@ export class MemoryService {
       }
       this.checkKindKept(latest, tags, actor);
       const memory = this.store.update(id, { content, project, tags, keys, embedding, by, meta });
+      // The owner's own change of the words of a profile entry the timer added is their confirmation of it, as Keep is.
+      if (actor.type === 'owner' && content !== latest.content) this.store.confirmResultOf(id);
       // Rewritten, the fact may no longer disagree with anything: its open pairs end (a new flag opens one again).
       if (content !== latest.content) this.store.disagreements.settleFor(id, 'changed', by);
       replaceIn();
@@ -1819,10 +1830,10 @@ export class MemoryService {
   }
 
   /**
-   * Approves a waiting suggestion. A held save's `supersedes` ids are checked again: those that no longer qualify (one
+   * Approves a waiting suggestion (`by`: the owner's button, or the timer's sweep). A held save's `supersedes` ids are checked again: those that no longer qualify (one
    * replaced, deleted or moved meanwhile) are skipped and named in `notReplaced`, while the fact is still saved.
    */
-  async approveSuggestionReport(id: string, editedContent?: string): Promise<{ memory: Memory | null; notReplaced: { id: string; why: string }[] }> {
+  async approveSuggestionReport(id: string, editedContent?: string, by: 'owner' | 'timer' = 'owner'): Promise<{ memory: Memory | null; notReplaced: { id: string; why: string }[] }> {
     const first = this.pendingSuggestion(id);
     let content: string | null = null;
     let embedding: Float32Array | null = null;
@@ -1878,6 +1889,8 @@ export class MemoryService {
         applied = keysOnly
           ? this.store.setKeys(target.id, keys, embedding!)
           : this.store.update(target.id, { content: content!, project, tags: s.tags, keys, embedding: embedding!, by: s.suggestedBy, meta });
+        // Approved with the owner's own words instead of the suggestion's: that is their confirmation of an entry the timer added.
+        if (!keysOnly && by === 'owner' && editedContent !== undefined && checkContent(editedContent, maxFor(first.kind)) !== checkContent(first.content ?? '', maxFor(first.kind))) this.store.confirmResultOf(target.id);
         if (keysOnly && metaChanged(metaOf(target), meta)) applied = this.store.setMeta(target.id, meta, s.suggestedBy);
       }
       if (applied) {
@@ -1891,10 +1904,10 @@ export class MemoryService {
           }
         }
       }
-      this.store.resolveSuggestion(id, 'approved');
+      this.store.resolveSuggestion(id, 'approved', by, applied?.id);
       return applied;
     });
-    if (result === 'changed') return this.approveSuggestionReport(id, editedContent);
+    if (result === 'changed') return this.approveSuggestionReport(id, editedContent, by);
     if (result) this.indexFacts([result.id]);
     return { memory: result, notReplaced };
   }
@@ -2248,6 +2261,12 @@ export class MemoryService {
     this.store.reopenSuggestion(id);
   }
 
+  /** Whether the fact an addition created is still exactly as it was made: live, never edited, replaced or replacing, no history. */
+  private untouchedAdd(memoryId: string): boolean {
+    const m = this.store.get(memoryId);
+    return !!m && !m.deletedAt && m.updatedAt === m.createdAt && !this.store.supersessions.liveFor(memoryId) && this.store.supersessions.liveBy(memoryId).length === 0 && this.store.history(memoryId).length === 0;
+  }
+
   /**
    * Undo an approval of a plain addition: the fact it created goes (deleted, as Forget does) and the suggestion waits
    * again. Refused once that fact was edited, replaced, or became the replacement of another fact since (or any history
@@ -2255,8 +2274,7 @@ export class MemoryService {
    */
   undoApprovedAdd(id: string, memoryId: string): void {
     const s = this.store.getSuggestion(id);
-    const m = this.store.get(memoryId);
-    if (!s || s.status !== 'approved' || s.action !== 'add' || !m || m.deletedAt || m.updatedAt !== m.createdAt || this.store.supersessions.liveFor(memoryId) || this.store.supersessions.liveBy(memoryId).length > 0 || this.store.history(memoryId).length > 0) {
+    if (!s || s.status !== 'approved' || s.action !== 'add' || !this.untouchedAdd(memoryId)) {
       throw new MemoryError('invalid', 'That can no longer be undone: the fact changed since.');
     }
     this.checkCanReopen(s);
@@ -2288,6 +2306,173 @@ export class MemoryService {
   rejectSuggestion(id: string): void {
     this.pendingSuggestion(id);
     this.store.resolveSuggestion(id, 'rejected');
+  }
+
+  // ---- Settling by itself (src/memory/settle.ts) ----
+
+  private settling = false;
+
+  /**
+   * The hourly sweep: a new profile entry nothing warns about, waiting 3 days, is added (at most 5 in any 24 hours);
+   * every other suggestion waiting 30 days is dropped. Both go through the paths the owner's buttons use and are stamped
+   * as the timer's. Does nothing while the owner has turned self-settling off, while saves are paused, or while another
+   * sweep runs. A suggestion answered meanwhile is skipped, and the timer's own answer only lands on one still waiting.
+   */
+  async settleWaiting(now: Date): Promise<{ applied: number; expired: number }> {
+    const done = { applied: 0, expired: 0 };
+    if (!selfSettleOn(this.store) || this.settling || this.savesPausedSince() !== null) return done;
+    this.settling = true;
+    try {
+      const due = this.store.listSuggestions('pending').filter((s) => settlePlan(s, now).due)
+        .sort((a, b) => a.waitingSince.localeCompare(b.waitingSince));
+      let room = MAX_TIMER_ADDS_PER_DAY - this.store.countTimerAdds(new Date(now.getTime() - 86_400_000).toISOString());
+      for (const first of due) {
+        // Re-read just before acting: the owner may have answered (or reopened it) since the list was read.
+        const s = this.store.getSuggestion(first.id);
+        if (!s || s.status !== 'pending') continue;
+        const plan = settlePlan(s, now);
+        if (!plan.due) continue;
+        try {
+          if (plan.then === 'apply') {
+            // More than 5 in a day keep waiting (they are not dropped): the rest go on a later day.
+            if (room <= 0) continue;
+            // Things may have changed in the 3 days: an addition that is now close to a fact, to one the owner deleted or
+            // rejected, or to one that was replaced is not added; it is dropped instead. Without the search model the
+            // checks cannot be made: it keeps waiting.
+            const warned = await this.addNowWarned(s);
+            if (warned === 'unready') continue;
+            // While the checks ran the owner may have answered, paused saving or turned self-settling off: the fresh row decides.
+            const fresh = this.store.getSuggestion(s.id);
+            if (!fresh || fresh.status !== 'pending' || !selfSettleOn(this.store) || this.savesPausedSince() !== null) continue;
+            const again = settlePlan(fresh, now);
+            if (again.then !== 'apply' || !again.due) continue;
+            if (warned === 'warned') {
+              if (this.store.resolveByTimerIfPending(s.id, 'rejected')) done.expired++;
+              continue;
+            }
+            await this.approveSuggestionReport(s.id, undefined, 'timer');
+            done.applied++;
+            room--;
+            continue;
+          }
+          if (this.store.resolveByTimerIfPending(s.id, 'rejected')) done.expired++;
+        } catch (e) {
+          if (e instanceof MemoryError) {
+            // Answered meanwhile (by the owner): nothing to do. Otherwise it can no longer be applied: it is dropped.
+            if (this.store.resolveByTimerIfPending(s.id, 'rejected')) done.expired++;
+          } else {
+            // Names no content: the error's type and the suggestion's id only.
+            console.error(`Settling waiting suggestion ${s.id} failed (${e instanceof Error ? e.name : typeof e}); it keeps waiting.`);
+          }
+        }
+      }
+    } finally {
+      this.settling = false;
+    }
+    return done;
+  }
+
+  /** The owner turns self-settling on or off. Turned back on, every waiting suggestion starts its clock again, so nothing settles at once. */
+  setSelfSettle(on: boolean): void {
+    const was = selfSettleOn(this.store);
+    this.store.setSwitch(SETTLE_SWITCH, on ? null : 'off');
+    if (on && !was) this.store.restartWaitingClocks();
+  }
+
+  /**
+   * Whether `content` is, after case, spacing and trailing punctuation, the same as any profile addition the owner said no
+   * to in the last 180 days (rejected by them, or approved, undone or brought back by them and then dropped by the timer),
+   * or as close to one as `findSimilar` counts as similar. The vector each was held with is on its row; a row with none
+   * (from before that column), with a zero one (held while the search model was loading) or with one of another length
+   * (the search model was switched) is embedded now and keeps the result: at most `embedAtMost` rows, the latest first.
+   */
+  private async likeRejected(content: string, vector: Float32Array, embedAtMost = REJECTED_EMBED_ON_DEMAND): Promise<boolean> {
+    const since = new Date(this.store.nowDate().getTime() - REJECTED_LOOKBACK_DAYS * 86_400_000).toISOString();
+    const norm = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!?;:,]+$/u, '').trim();
+    const rows = this.store.refusedAdds(since);
+    const want = norm(content);
+    if (rows.some((r) => norm(r.content) === want)) return true;
+    if (isZeroVector(vector)) return false;
+    let embedded = 0;
+    for (const r of rows) {
+      let v = r.vector;
+      // No vector, a zero one (held while the search model was loading) or one of another length (the model was switched): made again.
+      if (v === null || v.length !== vector.length || isZeroVector(v)) {
+        if (embedded >= embedAtMost) continue;
+        embedded++;
+        v = await this.embedder.embed(embedText(r.content, ''), 'passage');
+        if (isZeroVector(v)) continue;
+        this.store.setSuggestionVector(r.id, v);
+      }
+      if (v.length !== vector.length) continue;
+      if (cosine(vector, v) >= this.opts.duplicateThreshold) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether a plain addition is, now, close to a live fact, close to one the owner deleted, close to a suggestion the
+   * owner rejected, or matches a fact that was replaced. 'unready': the search model is not loaded, so nothing was checked.
+   */
+  private async addNowWarned(s: Suggestion): Promise<'ok' | 'warned' | 'unready'> {
+    if (s.content === null) return 'ok';
+    const vector = await this.embedder.embed(embedText(s.content, s.keys ?? ''), 'passage');
+    if (isZeroVector(vector)) return 'unready';
+    const project = s.project === null ? null : this.canonical(s.project);
+    if (findSimilar(this.store, vector, { kind: s.kind, project: project ?? undefined }, this.opts.duplicateThreshold).length > 0) return 'warned';
+    if (this.deletedMatch(vector, { kind: s.kind, tags: s.tags, project }, undefined, s.content)) return 'warned';
+    // The sweep is what adds, and nobody waits for it: every refused row is compared, however many must be embedded first.
+    if (await this.likeRejected(s.content, vector, Infinity)) return 'warned';
+    return this.wasReplaced(vector, { kind: s.kind, tags: s.tags, project }, new Set(s.supersedes)) !== undefined ? 'warned' : 'ok';
+  }
+
+  /** What the timer settled in the last 30 days (added or dropped), newest first. */
+  settledByTimer(now: Date): Suggestion[] {
+    return this.store.listSettledByTimer(new Date(now.getTime() - SETTLED_SHOWN_DAYS * 86_400_000).toISOString());
+  }
+
+  private settledBy(id: string, status: Suggestion['status']): Suggestion {
+    const s = this.store.getSuggestion(id);
+    if (!s || s.resolvedBy !== 'timer' || s.status !== status) throw new MemoryError('invalid', 'That suggestion was not settled by itself.');
+    return s;
+  }
+
+  /** The owner confirms what the timer settled (Keep, or Leave it dropped): it counts as their answer from now on. */
+  keepSettled(id: string): void {
+    const s = this.store.getSuggestion(id);
+    if (!s || s.resolvedBy !== 'timer' || s.status === 'pending') throw new MemoryError('invalid', 'That suggestion was not settled by itself.');
+    this.store.confirmSettled(id);
+  }
+
+  /** Takes back an addition the timer made: the fact goes, unless it changed since (then refused, nothing done). */
+  undoSettledAdd(id: string): void {
+    const s = this.settledBy(id, 'approved');
+    if (s.action !== 'add' || s.resultMemoryId === null || !this.untouchedAdd(s.resultMemoryId)) {
+      throw new MemoryError('invalid', 'That can no longer be undone: the fact changed since.');
+    }
+    const memoryId = s.resultMemoryId;
+    // Deleted as the owner's own Forget is (not as an undo): a later suggestion of the same text is then "close to a fact you deleted".
+    this.store.atomic(() => {
+      this.store.softDelete(memoryId, 'owner');
+      this.store.resolveSuggestion(id, 'rejected', 'owner');
+    });
+  }
+
+  /** A suggestion the timer dropped waits again (refused when the Inbox has no room), with a fresh settle clock. */
+  bringBack(id: string): void {
+    const s = this.settledBy(id, 'rejected');
+    this.checkCanReopen(s);
+    this.store.reopenSuggestion(id);
+  }
+
+  /** Live profile facts the timer added that the owner has not kept: assistants are told they are unconfirmed. */
+  unconfirmedProfileIds(): Set<string> {
+    return this.store.unconfirmedProfileIds();
+  }
+
+  /** Whether self-settling is on (Settings), read each time. */
+  selfSettleOn(): boolean {
+    return selfSettleOn(this.store);
   }
 
   needsALook(now: Date): { duplicates: { a: Memory; b: Memory; similarity: number }[]; stale: Memory[] } {

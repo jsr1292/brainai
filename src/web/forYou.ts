@@ -21,7 +21,7 @@ export interface ApprovalSummary {
   count: number;
   first: { by: string; kind: string; action: 'create' | 'update' | 'delete' } | null;
   /** The one waiting suggestion as a full card, set only when `count === 1`. */
-  single?: { suggestion: Suggestion; current: string | undefined; currentMeta?: Memory; heldOutcome?: FactMeta; replaces: Memory[]; deleted?: Memory };
+  single?: { suggestion: Suggestion; current: string | undefined; currentMeta?: Memory; heldOutcome?: FactMeta; replaces: Memory[]; deleted?: Memory; similar?: Memory };
 }
 
 const SHOWN = 3;
@@ -32,7 +32,7 @@ const action = (name: string, what: string): string => `/projects/${encodeURICom
 function approvalRow(a: ApprovalSummary): SafeHtml {
   if (a.count === 1 && a.single) {
     const s = a.single.suggestion;
-    return html`<details class="fy-approval"><summary class="row">${dot()}<span class="txt">${tHtml('projects.foryou.suggests', { who: html`<b>${s.suggestedBy === 'owner' ? t('projects.you') : s.suggestedBy}</b>`, phrase: suggestionPhrase(s) })}</span>${chev}</summary>${suggestionCard(s, a.single.current, { back: '/', currentMeta: a.single.currentMeta, heldOutcome: a.single.heldOutcome, replaces: a.single.replaces, deleted: a.single.deleted })}</details>`;
+    return html`<details class="fy-approval"><summary class="row">${dot()}<span class="txt">${tHtml('projects.foryou.suggests', { who: html`<b>${s.suggestedBy === 'owner' ? t('projects.you') : s.suggestedBy}</b>`, phrase: suggestionPhrase(s) })}</span>${chev}</summary>${suggestionCard(s, a.single.current, { back: '/', currentMeta: a.single.currentMeta, heldOutcome: a.single.heldOutcome, replaces: a.single.replaces, deleted: a.single.deleted, similar: a.single.similar })}</details>`;
   }
   return html`<a class="row" href="/approvals">${dot()}<span class="txt">${t('projects.foryou.changeWaits', { count: a.count })}</span>${chev}</a>`;
 }

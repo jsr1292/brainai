@@ -3,6 +3,7 @@ import { diffBodies, type DiffLine } from '../pages/diff.js';
 import type { DeviceSkill, LinkState } from '../skills/sync.js';
 import type { Skill, SkillFile, SkillProposal, SkillVersion } from '../skills/types.js';
 import { t, tHtml } from '../i18n/index.js';
+import { lineText } from './changeViews.js';
 import { errorBlock, when, writer } from './dashboardViews.js';
 import { html, type SafeHtml } from './html.js';
 import { metaLine } from './metaLine.js';
@@ -120,7 +121,7 @@ export function skillFileView(s: Skill, f: SkillFile): SafeHtml {
 
 const line = (d: DiffLine) => d.kind === 'skipped'
   ? html`<div class="dl s"><i></i><span>${t('skills.unchanged', { count: d.count })}</span></div>`
-  : html`<div class="dl ${d.kind === 'added' ? 'a' : d.kind === 'removed' ? 'd' : 'c'}"><i>${d.kind === 'added' ? '+' : d.kind === 'removed' ? '−' : ''}</i><span>${d.text}</span></div>`;
+  : html`<div class="dl ${d.kind === 'added' ? 'a' : d.kind === 'removed' ? 'd' : 'c'}"><i>${d.kind === 'added' ? '+' : d.kind === 'removed' ? '−' : ''}</i><span>${lineText(d)}</span></div>`;
 
 /** What a proposal does to the files: each changed file's diff, the new ones in full, the removed ones named. */
 function fileChanges(before: SkillFile[], after: SkillFile[]): SafeHtml {

@@ -206,4 +206,10 @@ export const settings = {
   'optSkills.status.off': 'Off',
   'optSkills.offNotice': 'Assistants in conversations do not see your skills right now. {link}',
   'optSkills.offLink': 'Turn it on in Settings',
+  'optSettle.title': 'Settle unanswered suggestions by themselves',
+  'optSettle.lede': 'Something new for your profile that nothing warns about is added after 3 days without an answer, at most 5 a day. Everything else that waits (a change, a deletion, a harvest, anything with a warning or close to something you have, removed or rejected) is dropped after 30 days. Both are listed in the Inbox, where you can undo them.',
+  'optSettle.label': 'Settle unanswered suggestions by themselves',
+  'optSettle.save': 'Save',
+  'optSettle.status.on': 'On',
+  'optSettle.status.off': 'Off',
 } as const;

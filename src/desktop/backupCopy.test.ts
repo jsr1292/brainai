@@ -99,7 +99,8 @@ test('flat copies an earlier version left in the shared folder, and another brai
   copy.run(finished, 1, NOW);
   copy.run(finished, 1, NOW);
   assert.deepEqual(readdirSync(own), ['memory-2026-10-20.db']);
-  assert.deepEqual(readdirSync(second).sort(), ['brainai-0123abcd', basename(own), 'memory-2026-10-01.db', 'memory-2026-10-02.db']);
+  // This brain's folder name comes from a random id: sorted here too, or one run in a few hundred puts it first and fails.
+  assert.deepEqual(readdirSync(second).sort(), ['brainai-0123abcd', basename(own), 'memory-2026-10-01.db', 'memory-2026-10-02.db'].sort());
   assert.equal(readdirSync(other).length, 3);
   if (process.platform !== 'win32') assert.equal(lstatSync(join(second, 'memory-2026-10-01.db')).mode & 0o777, 0o644);
 });

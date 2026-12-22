@@ -8,7 +8,7 @@ import { forYouCard, forYouRows, type ApprovalSummary } from './forYou.js';
 const sug = (p: string) => ({ project: p, kind: 'pin-late', text: `${p} has something late: put it on the go?`, state: 'open', weeks: null }) as HomeSuggestion;
 const aSuggestion = (over: Partial<Suggestion> = {}): Suggestion => ({
   id: 's1', action: 'add', memoryId: null, content: 'Prefers short answers in German when on the phone.', tags: [], kind: 'profile', project: null,
-  reason: null, suggestedAt: '2026-11-03T09:00:00Z', suggestedBy: 'ChatGPT', status: 'pending', supersedes: [], deletedMatch: null, keys: null, ...over,
+  reason: null, suggestedAt: '2026-11-03T09:00:00Z', suggestedBy: 'ChatGPT', status: 'pending', supersedes: [], deletedMatch: null, keys: null, waitingSince: '2026-11-03T09:00:00Z', resolvedAt: null, resolvedBy: 'owner', resultMemoryId: null, similarId: null, ownerTouched: false, ...over,
 });
 const oneWaiting: ApprovalSummary = {
   count: 1, first: { by: 'ChatGPT', kind: 'profile', action: 'create' },
@@ -35,6 +35,12 @@ test('one waiting approval opens as the full card in place; the row itself stays
   assert.match(h, /class="primary">Approve</);
   const row = h.slice(0, h.indexOf('</summary>'));
   assert.doesNotMatch(row, /\bprimary\b/, 'the row keeps no black button of its own');
+});
+
+test('the one waiting approval names the fact it is close to, as the Inbox card does', () => {
+  const near = { id: 'm9', kind: 'profile', content: 'Prefers brief answers in German.', project: null, deletedAt: null } as unknown as Memory;
+  const h = forYouCard(forYouRows({ approvals: { ...oneWaiting, single: { ...oneWaiting.single!, suggestion: aSuggestion({ similarId: 'm9' }), similar: near } }, discussions: [], suggestions: [] })).value;
+  assert.match(h, /Close to: <a href="[^"]*\/memories\/m9[^"]*">Prefers brief answers in German\./);
 });
 
 test('one discussion waiting on you is named and opens itself', () => {

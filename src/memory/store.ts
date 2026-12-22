@@ -30,6 +30,7 @@ interface SuggestionRow {
   suggested_at: string; suggested_by: string; status: Suggestion['status']; supersedes: string; deleted_match: string | null; keys: string | null;
   valid_until: string | null; source: Source | '' | null; source_note: string | null; source_by: string | null;
   harvest_batch: string | null; harvest_label: string | null; similar_id: string | null;
+  resolved_at: string | null; resolved_by: 'owner' | 'timer'; result_memory_id: string | null; waiting_since: string | null; owner_touched: number; vector?: Buffer | null;
 }
 
 const toBlob = (v: Float32Array) => Buffer.from(v.buffer, v.byteOffset, v.byteLength);
@@ -84,6 +85,7 @@ const toSuggestion = (r: SuggestionRow): Suggestion => ({
   sourceBy: cleanBy(r.source_by),
   harvest: r.harvest_batch ? { batch: r.harvest_batch, label: r.harvest_label ?? '' } : null,
   similarId: r.similar_id ?? null,
+  waitingSince: r.waiting_since ?? r.suggested_at, resolvedAt: r.resolved_at ?? null, resolvedBy: r.resolved_by ?? 'owner', resultMemoryId: r.result_memory_id ?? null, ownerTouched: (r.owner_touched ?? 0) === 1,
 });
 
 /**
@@ -827,14 +829,17 @@ export class MemoryStore {
   }
 
   /** Kind, project and reason default to a profile change. */
-  addSuggestion(s: Omit<Suggestion, 'tags' | 'id' | 'suggestedAt' | 'status' | 'kind' | 'project' | 'reason' | 'supersedes' | 'deletedMatch' | 'keys' | 'validUntil' | 'source' | 'sourceNote' | 'sourceBy' | 'harvest' | 'similarId'> & Partial<Pick<Suggestion, 'kind' | 'project' | 'reason' | 'supersedes' | 'deletedMatch' | 'keys' | 'validUntil' | 'source' | 'sourceNote' | 'sourceBy' | 'harvest' | 'similarId'>> & {
+  addSuggestion(s: Omit<Suggestion, 'tags' | 'id' | 'suggestedAt' | 'status' | 'kind' | 'project' | 'reason' | 'supersedes' | 'deletedMatch' | 'keys' | 'validUntil' | 'source' | 'sourceNote' | 'sourceBy' | 'harvest' | 'similarId' | 'waitingSince' | 'resolvedAt' | 'resolvedBy' | 'resultMemoryId' | 'ownerTouched'> & Partial<Pick<Suggestion, 'kind' | 'project' | 'reason' | 'supersedes' | 'deletedMatch' | 'keys' | 'validUntil' | 'source' | 'sourceNote' | 'sourceBy' | 'harvest' | 'similarId'>> & {
+    /** The embedding of the text, kept on a held profile addition (the vector the save already made). */
+    vector?: Float32Array;
     /** null (an update only): the tags were left out, so approval keeps the fact's own as they are then. */
     tags: string[] | null;
   }): Suggestion {
     const id = randomUUID();
+    const at = this.ts();
     this.db.prepare(
-      'INSERT INTO profile_suggestions(id, action, memory_id, content, tags, kind, project, reason, suggested_at, suggested_by, supersedes, deleted_match, keys, valid_until, source, source_note, source_by, harvest_batch, harvest_label, similar_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(id, s.action, s.memoryId, s.content, JSON.stringify(s.tags), s.kind ?? 'profile', s.project ?? null, s.reason ?? null, this.ts(), s.suggestedBy, JSON.stringify(s.supersedes ?? []), s.deletedMatch ?? null, s.keys ?? null, s.validUntil ?? null, s.source ?? null, s.sourceNote ?? null, s.sourceBy ?? null, s.harvest?.batch ?? null, s.harvest?.label ?? null, s.similarId ?? null);
+      'INSERT INTO profile_suggestions(id, action, memory_id, content, tags, kind, project, reason, suggested_at, waiting_since, suggested_by, supersedes, deleted_match, keys, valid_until, source, source_note, source_by, harvest_batch, harvest_label, similar_id, vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, s.action, s.memoryId, s.content, JSON.stringify(s.tags), s.kind ?? 'profile', s.project ?? null, s.reason ?? null, at, at, s.suggestedBy, JSON.stringify(s.supersedes ?? []), s.deletedMatch ?? null, s.keys ?? null, s.validUntil ?? null, s.source ?? null, s.sourceNote ?? null, s.sourceBy ?? null, s.harvest?.batch ?? null, s.harvest?.label ?? null, s.similarId ?? null, s.vector ? toBlob(s.vector) : null);
     return this.getSuggestion(id)!;
   }
 
@@ -862,12 +867,80 @@ export class MemoryStore {
     return r && this.resolveHeld(r);
   }
 
-  /** Undo: a suggestion just answered waits again. */
+  /** Undo or bring back: a suggestion just answered waits again, its settle clock starts again, and it never applies by itself (the owner touched it). */
   reopenSuggestion(id: string): void {
-    this.db.prepare("UPDATE profile_suggestions SET status = 'pending', resolved_at = NULL WHERE id = ?").run(id);
+    this.db.prepare("UPDATE profile_suggestions SET status = 'pending', resolved_at = NULL, resolved_by = 'owner', result_memory_id = NULL, waiting_since = ?, owner_touched = 1 WHERE id = ?").run(this.ts(), id);
   }
 
-  resolveSuggestion(id: string, status: 'approved' | 'rejected'): void {
-    this.db.prepare('UPDATE profile_suggestions SET status = ?, resolved_at = ? WHERE id = ?').run(status, this.ts(), id);
+  /** `resultMemoryId`: the fact an approval made or changed. */
+  resolveSuggestion(id: string, status: 'approved' | 'rejected', by: 'owner' | 'timer' = 'owner', resultMemoryId?: string): void {
+    this.db.prepare('UPDATE profile_suggestions SET status = ?, resolved_at = ?, resolved_by = ?, result_memory_id = ?, owner_touched = CASE WHEN ? = 1 THEN 1 ELSE owner_touched END WHERE id = ?').run(status, this.ts(), by, resultMemoryId ?? null, by === 'owner' ? 1 : 0, id);
+  }
+
+  /** The owner confirms what the timer settled: it then counts as the owner's own answer. */
+  confirmSettled(id: string): void {
+    this.db.prepare("UPDATE profile_suggestions SET resolved_by = 'owner', owner_touched = 1 WHERE id = ? AND resolved_by = 'timer'").run(id);
+  }
+
+  /** The timer's answers that are still unconfirmed profile entries: a live fact it added that the owner has not kept or changed the text of. */
+  private static readonly UNCONFIRMED_SQL = `s.resolved_by = 'timer' AND s.status = 'approved' AND s.action = 'add' AND s.kind = 'profile'
+    AND EXISTS (SELECT 1 FROM memories m WHERE m.id = s.result_memory_id AND m.kind = 'profile' AND m.deleted_at IS NULL)`;
+
+  /** What the timer answered since `sinceIso`, newest first; an unconfirmed profile entry it added stays listed however old. */
+  listSettledByTimer(sinceIso: string): Suggestion[] {
+    const rows = this.db.prepare(`SELECT * FROM profile_suggestions s WHERE s.resolved_by = 'timer' AND s.status != 'pending' AND (s.resolved_at >= ? OR (${MemoryStore.UNCONFIRMED_SQL})) ORDER BY s.resolved_at DESC, s.rowid DESC`)
+      .all(sinceIso) as SuggestionRow[];
+    return rows.map((r) => this.resolveHeld(r));
+  }
+
+  /** Live profile facts the timer added that the owner has not kept or edited (Keep, an owner edit, an undo or a deletion ends it). */
+  unconfirmedProfileIds(): Set<string> {
+    const rows = this.db.prepare(`SELECT s.result_memory_id id FROM profile_suggestions s WHERE ${MemoryStore.UNCONFIRMED_SQL}`).all() as { id: string }[];
+    return new Set(rows.map((r) => r.id));
+  }
+
+  /** The timer's own answer to a waiting suggestion: only when it still waits. Whether a row changed. */
+  resolveByTimerIfPending(id: string, status: 'approved' | 'rejected'): boolean {
+    return this.db.prepare("UPDATE profile_suggestions SET status = ?, resolved_at = ?, resolved_by = 'timer' WHERE id = ? AND status = 'pending'").run(status, this.ts(), id).changes > 0;
+  }
+
+  /** How many additions the timer made since `sinceIso`. */
+  countTimerAdds(sinceIso: string): number {
+    return (this.db.prepare("SELECT COUNT(*) n FROM profile_suggestions WHERE resolved_by = 'timer' AND status = 'approved' AND action = 'add' AND resolved_at > ?").get(sinceIso) as { n: number }).n;
+  }
+
+  /**
+   * Every profile addition the owner said no to since `sinceIso`, newest first: rejected by the owner, or rejected by the
+   * timer after the owner had approved and undone it or brought it back (owner_touched). With the vector it was held with, when it has one.
+   */
+  refusedAdds(sinceIso: string): { id: string; content: string; vector: Float32Array | null }[] {
+    const rows = this.db.prepare("SELECT id, content, vector FROM profile_suggestions WHERE action = 'add' AND kind = 'profile' AND status = 'rejected' AND (resolved_by = 'owner' OR owner_touched = 1) AND content IS NOT NULL AND resolved_at >= ? ORDER BY resolved_at DESC, rowid DESC")
+      .all(sinceIso) as { id: string; content: string; vector: Buffer | null }[];
+    return rows.map((r) => ({ id: r.id, content: r.content, vector: r.vector ? embeddingFromBlob(r.vector) : null }));
+  }
+
+  /** The vector a suggestion was held with, or null. */
+  suggestionVector(id: string): Float32Array | null {
+    const r = this.db.prepare('SELECT vector FROM profile_suggestions WHERE id = ?').get(id) as { vector: Buffer | null } | undefined;
+    return r?.vector ? embeddingFromBlob(r.vector) : null;
+  }
+
+  setSuggestionVector(id: string, v: Float32Array): void {
+    this.db.prepare('UPDATE profile_suggestions SET vector = ? WHERE id = ?').run(toBlob(v), id);
+  }
+
+  /** For tests: a row as it was before the vector column. */
+  clearSuggestionVector(id: string): void {
+    this.db.prepare('UPDATE profile_suggestions SET vector = NULL WHERE id = ?').run(id);
+  }
+
+  /** The owner changed the text of a profile entry the timer added: that is their confirmation (as Keep). Whether one was confirmed. */
+  confirmResultOf(memoryId: string): boolean {
+    return this.db.prepare("UPDATE profile_suggestions SET resolved_by = 'owner', owner_touched = 1 WHERE result_memory_id = ? AND resolved_by = 'timer' AND status = 'approved'").run(memoryId).changes > 0;
+  }
+
+  /** Every waiting suggestion starts its settle clock again (the owner turned self-settling back on). */
+  restartWaitingClocks(): void {
+    this.db.prepare("UPDATE profile_suggestions SET waiting_since = ? WHERE status = 'pending'").run(this.ts());
   }
 }

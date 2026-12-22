@@ -197,4 +197,10 @@ export const settings_es: Record<keyof typeof settings, Entry> = {
   'optSkills.status.off': 'Desactivado',
   'optSkills.offNotice': 'Los asistentes en las conversaciones no ven tus habilidades ahora mismo. {link}',
   'optSkills.offLink': 'Actívalo en Ajustes',
+  'optSettle.title': 'Resolver solas las sugerencias sin respuesta',
+  'optSettle.lede': 'Algo nuevo para tu perfil sobre lo que nada avisa se añade tras 3 días sin respuesta, como máximo 5 al día. Todo lo demás que espera (un cambio, un borrado, una recogida de sesión, cualquier cosa con una advertencia o parecida a algo que ya tienes, que borraste o que rechazaste) se descarta tras 30 días. Todo queda listado en la Bandeja, donde puedes deshacerlo.',
+  'optSettle.label': 'Resolver solas las sugerencias sin respuesta',
+  'optSettle.save': 'Guardar',
+  'optSettle.status.on': 'Activado',
+  'optSettle.status.off': 'Desactivado',
 };

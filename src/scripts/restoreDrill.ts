@@ -159,8 +159,14 @@ const SIGN_IN = ['owner', 'sessions', 'known_devices', 'device_tokens', 'oauth_t
 const CLIENTS = ['oauth_clients', 'oauth_grants', 'redirect_allowlist'];
 /** Columns that change by being read, not by being edited. */
 const IGNORED_COLUMNS: Record<string, string[]> = { memories: ['last_recalled_at'] };
+/**
+ * Columns left out only on path d2 (a brain taken one schema back and migrated again). Migration 48 rewrites the settle
+ * clock and the owner-touched mark of every waiting suggestion on purpose, and the old schema has no column for the
+ * vector a held profile addition was held with, so the pre-migrate copy cannot give it back. Every other path compares them.
+ */
+const LAX_COLUMNS: Record<string, string[]> = { profile_suggestions: ['waiting_since', 'owner_touched', 'vector'] };
 
-interface TableFp { count: number; hash: string; rows: string[] }
+interface TableFp { count: number; hash: string; rows: string[]; /** The hash with LAX_COLUMNS left out (only for tables that have some). */ lax?: string }
 export interface Fingerprint {
   schema: number;
   tables: Record<string, TableFp>;
@@ -172,9 +178,9 @@ export interface Fingerprint {
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 
-function tableFp(db: Database.Database, table: string): TableFp | null {
+function tableFp(db: Database.Database, table: string, also: readonly string[] = []): TableFp | null {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) return null;
-  const skip = new Set(IGNORED_COLUMNS[table] ?? []);
+  const skip = new Set([...(IGNORED_COLUMNS[table] ?? []), ...also]);
   const rows = (db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]).map((r) => {
     const o: Record<string, unknown> = {};
     for (const k of Object.keys(r).sort()) {
@@ -224,7 +230,7 @@ async function fingerprint(app: App, dataDir: string, minSimilarity: number): Pr
   const tables: Record<string, TableFp> = {};
   for (const t of [...Object.values(CONTENT).flat(), ...SIGN_IN, ...CLIENTS]) {
     const fp = tableFp(db, t);
-    if (fp) tables[t] = fp;
+    if (fp) tables[t] = LAX_COLUMNS[t] ? { ...fp, lax: tableFp(db, t, LAX_COLUMNS[t])!.hash } : fp;
   }
   return {
     schema: (db.prepare('SELECT version FROM schema_version').get() as { version: number }).version,
@@ -286,7 +292,7 @@ interface Env { embedder: Embedder; serviceOpts: ConstructorParameters<typeof Me
  * Starts the real app on `dataDir` and checks everything against the source fingerprint. `signIn` says what the path is
  * meant to do with the owner's sign-in data: a backup strips it, a full copy (the pre-migrate one) keeps it.
  */
-async function verify(r: Report, path: string, m: Machine, fp: Fingerprint, src: Source, env: Env, signIn: 'stripped' | 'kept', pictures: 'files' | 'none' = 'files'): Promise<void> {
+async function verify(r: Report, path: string, m: Machine, fp: Fingerprint, src: Source, env: Env, signIn: 'stripped' | 'kept', pictures: 'files' | 'none' = 'files', lax = false): Promise<void> {
   const integrity = new Database(join(m.dataDir, 'memory.db'), { readonly: true });
   try {
     r.add(path, 'integrity_check is ok', integrity.pragma('integrity_check', { simple: true }) === 'ok');
@@ -304,7 +310,8 @@ async function verify(r: Report, path: string, m: Machine, fp: Fingerprint, src:
     const db = app.deps.db!;
     const now = await fingerprint(app, m.dataDir, env.minPageSimilarity);
     for (const [group, tables] of Object.entries(CONTENT)) {
-      const bad = tables.filter((t) => fp.tables[t] && (now.tables[t]?.hash !== fp.tables[t]!.hash)).map((t) => `${t}: ${now.tables[t] ? diffRows(fp.tables[t]!, now.tables[t]!) : 'table missing'}`);
+      const same = (t: string) => (lax && fp.tables[t]?.lax !== undefined ? now.tables[t]?.lax === fp.tables[t]!.lax : now.tables[t]?.hash === fp.tables[t]!.hash);
+      const bad = tables.filter((t) => fp.tables[t] && !same(t)).map((t) => `${t}: ${now.tables[t] ? diffRows(fp.tables[t]!, now.tables[t]!) : 'table missing'}`);
       r.add(path, `${group} identical`, bad.length === 0, bad.length === 0 ? `${tables.map((t) => `${t} ${fp.tables[t]?.count ?? 0}`).join(', ')} rows` : bad.join(' ; '));
     }
     // Facts through the API: every field a person sees.
@@ -554,6 +561,11 @@ esac
  * and the CI test fails.
  */
 const DOWNGRADES: Record<number, { down(db: Database.Database): void; breakNext(db: Database.Database): void }> = {
+  // Migration 48 only adds five columns to profile_suggestions: dropping them is the old schema, and adding the first one back makes migration 48 throw.
+  48: {
+    down: (db) => { db.exec('ALTER TABLE profile_suggestions DROP COLUMN resolved_by; ALTER TABLE profile_suggestions DROP COLUMN result_memory_id; ALTER TABLE profile_suggestions DROP COLUMN waiting_since; ALTER TABLE profile_suggestions DROP COLUMN owner_touched; ALTER TABLE profile_suggestions DROP COLUMN vector'); },
+    breakNext: (db) => { db.exec('ALTER TABLE profile_suggestions ADD COLUMN resolved_by TEXT'); },
+  },
   // Migration 47 changes no table: undoing it is nothing, and a trigger that refuses the version update makes it throw (its one write).
   47: { down: () => {}, breakNext: (db) => { db.exec("CREATE TRIGGER block_schema_47 BEFORE UPDATE ON schema_version BEGIN SELECT RAISE(ABORT, 'blocked'); END"); } },
   // Migration 46 only may add the discussions and shared_skills switches: deleting them is the old schema; a view in place of brain_switches makes migration 46 throw.
@@ -648,7 +660,7 @@ async function pathD(r: Report, root: string, source: App, appDir: string, fp: F
     r.add(p2, 'the previous version (opened at the old schema) reads the old data', facts === fp.tables.memories!.count, `${facts} facts`);
   } finally { prev.close(); }
   // This version, started on it again, simply migrates it once more. A full copy keeps the sign-in data.
-  await verify(r, p2, m2, fp, src, env, 'kept');
+  await verify(r, p2, m2, fp, src, env, 'kept', 'files', true);
 }
 
 // ---- The drill ----

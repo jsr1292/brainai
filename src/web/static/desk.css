@@ -560,14 +560,25 @@
   .desk-list form.frow-filters { flex-wrap: wrap; margin: 0 6px 10px; }
   .desk-list form.frow-filters > input[type=search] { flex: 1 1 100%; height: 34px; font-size: var(--t-sub); }
   .desk-list form.frow-filters > select { flex: 1 1 0; max-width: none; height: 34px; font-size: var(--t-sub); }
-  .desk-list .fgroup { margin: 0 0 18px; padding: 0 8px; }
+  /* The comfortable rows of the Facts page, as the list pane has them: two lines of text, no actions, no density choice, and
+     the whole row is the link (its ::after covers the row). "html" keeps these ahead of the compact rules of style.css. */
+  html .desk-list .fgroup { margin: 0 0 18px; padding: 0 8px; }
   .desk-list .fgroup h2 { font-size: var(--t-sub); }
-  .desk-list .frow { padding: 8px 0; }
-  .desk-list .frow > a.card-link { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: var(--t-sub); line-height: 1.35; }
-  .desk-list .frow > a.card-link:has(> .rmap) { display: block; }
-  .desk-list .frow > a.is-selected { border-radius: var(--r-inset); background: var(--surface); box-shadow: 0 0 0 6px var(--surface); }
-  .desk-list .frow > a.card-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: var(--r-inset); }
-  .desk-list .rmap { font-size: var(--t-sub); grid-template-columns: 3rem 1fr; }
+  .desk-list .flede, .desk-list .fbar > .seg.density, .desk-list .fact-acts { display: none; }
+  html .desk-list .flist .frow { margin: 0; padding: 8px 0; border-radius: var(--r-inset); }
+  html .desk-list .flist .ftext { margin: 0; font-size: var(--t-sub); line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  html .desk-list .flist .fmeta { min-height: 0; margin-top: 4px; }
+  .desk-list .frow::after { left: 0; right: 0; }
+  .desk-list .frow .card-link::after { content: ""; position: absolute; inset: 0; }
+  .desk-list .frow .fmeta a:not(.card-link) { position: relative; z-index: 1; }
+  /* An editor carried into the pane (a fact opened beside the list while one was open) cannot be used under the row link. */
+  .desk-list .fed { display: none; }
+  html .desk-list .flist .frow.editing > .ftext { display: -webkit-box; }
+  .desk-list .frow:has(.card-link.is-selected) { background: var(--surface); box-shadow: 0 0 0 6px var(--surface); }
+  .desk-list .frow:has(.card-link.is-selected)::after { display: none; }
+  .desk-list .frow .card-link:focus-visible { outline: none; }
+  .desk-list .frow:has(.card-link:focus-visible) { outline: 2px solid var(--focus); outline-offset: 4px; }
+  .desk-list .rmap { margin: 0; font-size: var(--t-sub); line-height: 1.35; grid-template-columns: 3rem 1fr; }
   .desk-list .cards.list { gap: 0; }
   .desk-list .cards.list > li.card { position: relative; padding: 9px 12px; border: 1px solid; border-color: transparent; border-radius: var(--r-inset); background: transparent; box-shadow: none; font-size: var(--t-sub); }
   .desk-list .cards.list > li.card + li.card::before { content: ""; position: absolute; top: -1px; left: 12px; right: 12px; height: 1px; background: var(--line); pointer-events: none; }
@@ -581,6 +592,7 @@
 @media (min-width: 1100px) {
   @media (hover: hover) and (pointer: fine) {
     .desk-list .cards.list > li.card:not(:has(> .is-selected)):hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
+    .desk-list .frow:not(:has(.card-link.is-selected)):hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
   }
 }
 

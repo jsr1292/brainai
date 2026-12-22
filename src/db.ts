@@ -777,6 +777,24 @@ const MIGRATION_47 = `
 SELECT 1;
 `;
 
+/**
+ * Self-settling suggestions: who answered a suggestion (the owner or the timer), the fact an approval made, and when it
+ * started waiting. A suggestion already waiting at the upgrade starts its clock now, so nothing settles at once; an
+ * older row with no waiting_since reads as suggested_at. owner_touched: the owner answered, undid or brought it back at
+ * some point; such a suggestion never applies by itself. A suggestion already waiting at the upgrade was made under the
+ * old promise (nothing is saved until the owner approves), so it is marked touched: it is dropped, never added. vector:
+ * the embedding a held profile addition was held with, kept so a later addition close to one the owner refused is found
+ * without embedding the refused text again; null on older rows.
+ */
+const MIGRATION_48 = `
+ALTER TABLE profile_suggestions ADD COLUMN resolved_by TEXT NOT NULL DEFAULT 'owner' CHECK (resolved_by IN ('owner','timer'));
+ALTER TABLE profile_suggestions ADD COLUMN result_memory_id TEXT;
+ALTER TABLE profile_suggestions ADD COLUMN waiting_since TEXT;
+ALTER TABLE profile_suggestions ADD COLUMN owner_touched INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE profile_suggestions ADD COLUMN vector BLOB;
+UPDATE profile_suggestions SET waiting_since = strftime('%Y-%m-%dT%H:%M:%fZ','now'), owner_touched = 1 WHERE status = 'pending';
+`;
+
 const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] = [
   { version: 1, sql: MIGRATION_1 },
   { version: 2, sql: MIGRATION_2 },
@@ -826,6 +844,7 @@ const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] 
   { version: 45, sql: MIGRATION_45 },
   { version: 46, sql: MIGRATION_46 },
   { version: 47, sql: MIGRATION_47 },
+  { version: 48, sql: MIGRATION_48 },
 ];
 
 /**

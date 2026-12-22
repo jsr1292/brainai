@@ -369,6 +369,23 @@ test('E opens the fact\'s editor and puts the caret at the end of its text', () 
   assert.equal(d.openEditFold(undefined), false, 'no fold, nothing to open');
 });
 
+test('a link that names a fold of the sheet opens it: Replace opens the picker, Edit opens the editor with the caret in its text, a heading is left alone', () => {
+  const picker = { tagName: 'DETAILS', id: 'picker', open: false, querySelector: () => null };
+  assert.equal(d.openHashFold(picker), true);
+  assert.equal(picker.open, true, 'the picker opens');
+  const ta = { value: 'Cellar', focused: false, range: null as [number, number] | null,
+    scrollIntoView() {}, focus() { this.focused = true; }, setSelectionRange(a: number, b: number) { this.range = [a, b]; } };
+  const edit = { tagName: 'DETAILS', id: 'edit', open: false, querySelector: (s: string) => (s === 'textarea' ? ta : null) };
+  assert.equal(d.openHashFold(edit), true);
+  assert.equal(edit.open, true, 'the editor opens');
+  assert.equal(ta.focused, true, 'its text has the focus');
+  assert.deepEqual(ta.range, [6, 6], 'the caret is at the end');
+  const heading = { tagName: 'H2', id: 'storage', open: false };
+  assert.equal(d.openHashFold(heading), false);
+  assert.equal(heading.open, false, 'a heading is not a fold');
+  assert.equal(d.openHashFold(null), false, 'no target, nothing to open');
+});
+
 test('spyIndex picks the last heading at or above the line', () => {
   assert.equal(d.spyIndex([], 80), -1);
   assert.equal(d.spyIndex([120, 400, 900], 80), 0);
@@ -602,4 +619,23 @@ test('tabTitle falls back in order: sheet, list, the place\'s name, what is ther
   assert.equal(d.tabTitle({ sheet: null, list: 'L', place: 'P', current: 'C' }), 'L');
   assert.equal(d.tabTitle({ sheet: null, list: null, place: 'P', current: 'C' }), 'P');
   assert.equal(d.tabTitle({ sheet: null, list: null, place: undefined, current: 'C' }), 'C');
+});
+
+test('desk.js finds the Facts overview in the grouped page, the filtered list (ul.flist), the replaced list and the empty page', () => {
+  const m = /function factsOverview\(\) \{[\s\S]*?'\/facts' \? document\.querySelector\('([^']+)'\)/.exec(deskSrc);
+  assert.ok(m, 'factsOverview is still there');
+  assert.equal(m![1], 'main > .narrow:has(> :is(ul.cards.list, ul.flist)), main > .narrow:has(> section.fgroup), main > .narrow:has(> p.empty)');
+});
+
+test('single keys stay quiet behind every dialog, the Facts list\'s Forget question included', () => {
+  const names = d.OPEN_DIALOGS.split(', ');
+  for (const cls of ['desk-keys', 'desk-confirm', 'desk-palette', 'viewer', 'fdlg']) assert.ok(names.includes(`dialog.${cls}[open]`), cls);
+  assert.match(deskSrc, /const dialogOpen = \(\) => !!document\.querySelector\(OPEN_DIALOGS\);/);
+});
+
+test('moving through the pane scrolls the whole row into view, not just its small age link', () => {
+  const m = /function markFact\(href\) \{[\s\S]*?\n\}/.exec(deskSrc);
+  assert.ok(m);
+  assert.match(m![0], /\(row\.closest\('\.frow'\) \?\? row\)\.scrollIntoView\(\{ block: 'nearest' \}\)/);
+  assert.doesNotMatch(m![0], /\brow\.scrollIntoView/);
 });

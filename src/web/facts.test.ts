@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { loggedIn, startTestApp } from '../testing/helpers.js';
-import { groupFacts } from './dashboardViews.js';
+import { groupFacts, listView } from './dashboardViews.js';
 import type { Memory } from '../memory/types.js';
 import { decodeEntities } from '../testing/entities.js';
 
@@ -372,7 +372,7 @@ test('All facts shows Current by default and offers Replaced and Everything', as
   assert.match(rep, /replaced by <span class="writer w-code">Claude Code<\/span> 30 Oct/);
   const every = await (await f('/facts?show=everything&project=wildlog')).text();
   assert.ok(every.includes(`/memories/${a}?from=`) && every.includes(`/memories/${c}?from=`));
-  assert.match(every, new RegExp(`<li class="card rep"[^>]*>\\s*<a class="card-link" href="/memories/${a}\\\?from=`));
+  assert.match(every, new RegExp(`<li class="frow rep" id="f-${a}"[^>]*>[\\s\\S]*?<a class="card-link" href="/memories/${a}\\\?from=`));
   const hits = await (await f('/facts?show=replaced&q=' + encodeURIComponent('drinking windows'))).text();
   assert.ok(hits.includes(`/memories/${a}?from=`) && !hits.includes(`<a class="card-link" href="/memories/${c}"`));
   const curHits = await (await f('/facts?q=' + encodeURIComponent('drinking windows'))).text();
@@ -487,12 +487,12 @@ test('/facts groups the facts by project, the profile first, and every fact appe
   assert.match(body, /<a class="fall" href="\/facts\?project=homelab">All 7 homelab facts<\/a>/);
   // Every fact is in one group only: no fact is listed twice.
   for (const m of app.deps.store.list({ limit: -1 })) {
-    const hits = body.split(`/memories/${m.id}`).length - 1;
+    const hits = body.split(`<li class="frow" id="f-${m.id}"`).length - 1;
     assert.ok(hits <= 1, `${m.content} appears ${hits} times`);
   }
   // The facts a group does not show are behind the group's own link: the profile fact, five of the seven homelab
   // facts and the one garden fact.
-  const shown = app.deps.store.list({ limit: -1 }).filter((m) => body.includes(`/memories/${m.id}`)).length;
+  const shown = app.deps.store.list({ limit: -1 }).filter((m) => body.includes(`<li class="frow" id="f-${m.id}"`)).length;
   assert.equal(shown, 7);
 });
 
@@ -500,7 +500,8 @@ test('the grouped rows are the rows the desktop list steps through and marks (a.
   const app = await start(t);
   const m = await fact(app, 'The beds', 'garden');
   const body = await (await (await loggedIn(app))('/facts')).text();
-  assert.match(body, new RegExp(`<li class="frow"><a class="card-link" href="/memories/${m.id}`));
+  assert.match(body, new RegExp(`<li class="frow" id="f-${m.id}"[^>]*>[\\s\\S]*?<a class="card-link" href="/memories/${m.id}\\?from=%2Ffacts"><span class="visually-hidden">Open this fact, saved </span>`));
+  assert.equal(body.match(new RegExp(`class="card-link" href="/memories/${m.id}`, 'g'))?.length, 1, 'one a.card-link per row');
 });
 
 test('a roadmap fact reads as Now, Next and Done', async (t) => {
@@ -601,15 +602,10 @@ test('Facts lists mark facts in open disagreements and possible duplicates, with
   const f = await loggedIn(app);
 
   const rowOf = (body: string, id: string): string => {
-    const hrefAt = body.indexOf(`/memories/${id}`);
-    assert.ok(hrefAt >= 0, `link for ${id} not found`);
-    const start = body.lastIndexOf('<li ', hrefAt);
+    const start = body.indexOf(`<li class="frow" id="f-${id}"`);
     assert.ok(start >= 0, `row for ${id} not found`);
-    const isCard = body.startsWith('<li class="card', start);
-    const endTag = isCard ? '</ul>\n</li>' : '</p></li>';
-    const end = body.indexOf(endTag, hrefAt);
-    assert.ok(end >= 0, `end of row for ${id} not found`);
-    return body.slice(start, end + endTag.length);
+    const end = body.indexOf('</li>', start);
+    return body.slice(start, end + '</li>'.length);
   };
 
   // Grouped (/facts), flat (/facts?project=homelab), and search (/facts?q=...)
@@ -666,4 +662,60 @@ test('the Edit fact form offers the project names', async (t) => {
   const body = await (await (await loggedIn(app))(`/memories/${id}`)).text();
   assert.match(body, /<input type="text" name="project" value="wildlog" list="project-paths"/);
   assert.match(body, /<datalist id="project-paths">[\s\S]*<option value="garden">[\s\S]*<option value="wildlog">/);
+});
+
+test('the grouped page and every filtered page show facts as the same comfortable row, with the density control and the lede on the grouped page only', async (t) => {
+  const app = await start(t);
+  const m = await fact(app, 'The router', 'homelab');
+  const f = await loggedIn(app);
+  const row = new RegExp(`<li class="frow" id="f-${m.id}" data-fact="${m.id}" data-base="[^"]+" data-kind="decision"[^>]*>`);
+  for (const path of ['/facts', '/facts?project=homelab', '/facts?kind=decision', '/facts?q=router']) {
+    const body = await (await f(path)).text();
+    assert.match(body, row, path);
+    assert.match(body, /<ul class="flist" data-max="1000">/, path);
+    assert.match(body, /<span class="seg density" role="group" aria-label="Density"><button type="button" data-density="comfortable" aria-pressed="true">Comfortable<\/button><button type="button" data-density="compact" aria-pressed="false">Compact<\/button><\/span>/, path);
+    assert.doesNotMatch(body, /<li class="card"/, `${path}: no old card rows`);
+  }
+  assert.match(await (await f('/facts')).text(), /<p class="lede flede">What your assistants have saved\. Point at a fact to act on it, or click its words to change them\.<\/p>/);
+  assert.doesNotMatch(await (await f('/facts?project=homelab')).text(), /What your assistants have saved/);
+});
+
+test('the Facts page rows speak Spanish when the interface does', async (t) => {
+  const app = await start(t);
+  await fact(app, 'The router', 'homelab');
+  app.deps.store.setSwitch('ui_language', 'es');
+  const body = await (await (await loggedIn(app))('/facts')).text();
+  for (const w of ['Abrir este dato, guardado ', '>Editar<', '>Sustituir<', '>Olvidar<', 'aria-label="Densidad"', '>Cómoda<', '>Compacta<', 'Pasa el puntero por un dato']) assert.ok(body.includes(w), w);
+});
+
+test('the density switch sits with the quick views, not in the filter row, and the project shows only in lists that mix projects', async (t) => {
+  const app = await start(t);
+  await fact(app, 'The router', 'homelab');
+  await fact(app, 'The beds', 'garden');
+  app.deps.store.insert({ kind: 'decision', content: 'Loose fact', project: null, tags: [], embedding: new Float32Array(384), by: 'owner' });
+  const f = await loggedIn(app);
+  for (const path of ['/facts', '/facts?project=homelab', '/facts?q=router']) {
+    const body = await (await f(path)).text();
+    const form = body.slice(body.indexOf('<form method="get" action="/facts" class="frow-filters">'), body.indexOf('</form>'));
+    assert.ok(!form.includes('density'), `${path}: not in the filter form`);
+    assert.match(body, /<div class="fbar"><nav class="seg"[^>]*>[\s\S]*?<\/nav><span class="seg density"/, path);
+  }
+  const single = await (await f('/facts?project=homelab')).text();
+  assert.ok(!single.includes('<a class="project"'), 'one project: no project chip on its rows');
+  assert.ok(single.includes('data-fact') && !single.includes('data-show-project'));
+  const loose = one({ id: 'n1', content: 'Loose fact', project: null });
+  const noneList = listView({ items: [loose, one({ id: 'n2', content: 'Other', project: 'garden' })], filter: { project: 'none' }, page: 1, hasNext: false }).value;
+  assert.ok(noneList.includes('Loose fact') && !noneList.includes('data-show-project'), 'the no-project list repeats nothing');
+  const kind = await (await f('/facts?kind=decision')).text();
+  assert.ok(kind.includes('<a class="project" href="/facts?project=homelab">') && kind.includes('data-show-project="1"'));
+  const search = await (await f('/facts?q=router')).text();
+  assert.ok(search.includes('<a class="project"'));
+});
+
+test('the Facts page loads facts.js as a module, and no other page does', async (t) => {
+  const app = await start(t);
+  await fact(app, 'The router', 'homelab');
+  const f = await loggedIn(app);
+  for (const path of ['/facts', '/facts?project=homelab', '/facts?q=router']) assert.match(await (await f(path)).text(), /<script type="module" src="\/static\/facts\.js\?v=[0-9a-f]+"><\/script>/, path);
+  for (const path of ['/', '/inbox']) assert.doesNotMatch(await (await f(path)).text(), /facts\.js/, path);
 });

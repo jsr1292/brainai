@@ -4,6 +4,14 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.14.0 (2026-12-22)
+
+Nothing to do when updating. From this version, suggestions you leave unanswered settle by themselves; Settings has a switch to turn that off. Suggestions already waiting when you update are never added for you: they count 30 days from the update and are then dropped.
+
+- **Facts is a roomy list you can edit in place.** Each fact shows its whole text with one line of details under it. Click a fact's words, or Edit, to change them where they stand; Save or ⌘↵ keeps the change and Esc leaves it. If an assistant saved the same fact meanwhile, you are told what it says now and your text stays. Open, Edit, Replace and Forget appear when you point at a fact or reach it with Tab, and are always shown on a phone. Forget asks first. A Comfortable or Compact choice is kept for each browser.
+- **An edit that waits for you shows which words change.** Where an assistant suggests changing something you approved, the Inbox marks the removed and the added words in colour, in one text, so you no longer compare two whole paragraphs.
+- **Unanswered suggestions settle by themselves.** A new profile entry that nothing warns about is added after 3 days without an answer, at most 5 a day. Until you keep or edit it, its page says it was added without you, and your assistants are told it is not confirmed by you. Everything else that waits (a change, a deletion, anything with a warning, or close to something you have, removed or rejected) is dropped after 30 days. The Inbox says what will happen to each one and lists what was settled, where you can undo an addition or bring back what was dropped. What you rejected or undid is not added again when an assistant saves it later.
+
 ## 1.13.9 (2026-12-14)
 
 Nothing to do when updating.

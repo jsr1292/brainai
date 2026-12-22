@@ -43,6 +43,7 @@ import { SwitchableEmbedder, SwitchableReranker } from './models/switchable.js';
 import { LearningService } from './learning/service.js';
 import { startReranker } from './memory/reranker.js';
 import { MemoryService } from './memory/service.js';
+import { startCleanupTimer } from './memory/settleTimer.js';
 import { MemoryStore } from './memory/store.js';
 import { ProjectsService } from './projects/service.js';
 import { ReviewService } from './review/service.js';
@@ -153,7 +154,7 @@ const limiter = new LoginLimiter();
 
 // Hourly, cumulative per local model instance. No queries, keys, or caller identifiers.
 let lastRerankStats = '';
-const cleanup = () => {
+const cleanup = (settle: boolean) => {
   const stats = reranker.cacheStats();
   const totals = stats ? `${stats.hits} hits, ${stats.misses} misses` : '';
   if (stats && stats.hits + stats.misses > 0 && totals !== lastRerankStats) {
@@ -165,9 +166,11 @@ const cleanup = () => {
   } catch (e) {
     console.error('Cleanup of expired rows failed:', e);
   }
+  // Unanswered suggestions settle themselves (src/memory/settle.ts). Not awaited: embedding can take a while, and a
+  // second run while one is going does nothing. The line names no content. Not at start-up: the first sweep is the first hourly tick.
+  if (settle) service.settleWaiting(now()).catch((e) => console.error(`Settling waiting suggestions failed (${e instanceof Error ? e.name : typeof e}).`));
 };
-cleanup();
-const timer = setInterval(cleanup, CLEANUP_INTERVAL_MS).unref();
+const timer = startCleanupTimer(cleanup, CLEANUP_INTERVAL_MS);
 // A backup that was stopped (a quit, an update) leaves a temporary copy with sign-in data: gone before anything new starts.
 sweepBackupTemp();
 if (config.backupDir) scheduleBackups(db, config.backupDir, config.backupKeep, now, config.dataDir, config.localMode ? new BackupCopy(config.dataDir) : undefined);

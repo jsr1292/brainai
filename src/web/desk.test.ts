@@ -668,7 +668,7 @@ test('the facts list pane: rows, not cards; the filter open and compact', () => 
   assert.equal(propIn(deskRules, '.desk-list .cards.list > li.card:has(> .is-selected)', 'border-color', D), 'var(--line)');
   // The grouped page in the list pane: the filters wrap, the open fact's row sits on the surface.
   assert.equal(propIn(deskRules, '.desk-list form.frow-filters', 'flex-wrap', D), 'wrap');
-  assert.equal(propIn(deskRules, '.desk-list .frow > a.is-selected', 'background', D), 'var(--surface)');
+  assert.equal(propIn(deskRules, '.desk-list .frow:has(.card-link.is-selected)', 'background', D), 'var(--surface)');
 });
 test('the fact sheet: the fact at the section size; Delete only through Delete…', () => {
   assert.equal(propIn(deskRules, '.desk-sheet[data-kind="fact"] h1.fact-text', 'font-size', D), 'var(--t-section)');
@@ -874,4 +874,9 @@ test('desktop home tiles are wide enough for a two-line one-liner: two across un
 
 test('beside an open project the week card shows its sentence, not the three numbers', () => {
   assert.equal(propIn(deskRules, '.phome.has-panel > .plist .mc-stats', 'display', D), 'none');
+});
+
+test('an editor carried into the list pane is hidden there and the row\'s words show again', () => {
+  assert.equal(propIn(deskRules, '.desk-list .fed', 'display', D), 'none');
+  assert.equal(propIn(deskRules, 'html .desk-list .flist .frow.editing > .ftext', 'display', D), '-webkit-box');
 });

@@ -67,6 +67,7 @@ export function projectRoutes(d: AppDeps): Router {
         ...heldView(d.service, s),
         replaces: s.supersedes.map((id) => d.store.get(id)).filter((m): m is Memory => m !== undefined && m.deletedAt === null),
         deleted: s.deletedMatch ? d.store.get(s.deletedMatch) : undefined,
+        similar: s.similarId ? d.store.get(s.similarId) : undefined,
       } : undefined,
     };
   };

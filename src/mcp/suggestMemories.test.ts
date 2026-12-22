@@ -143,3 +143,11 @@ test('the source description on remember says to keep the owner\'s words and you
   const remember = (await client.listTools()).tools.find((x) => x.name === 'remember')!;
   assert.match((remember.inputSchema.properties as any).source.description, /your own conclusion or suggestion \(keep it in a separate fact\)/);
 });
+
+test('the suggest_memories reply says nothing is saved until the owner approves and that unanswered items are dropped after 30 days, never added', async () => {
+  const { connect } = setup();
+  const { call } = await connect();
+  const r = await call('suggest_memories', { session: 'planning', items: [{ kind: 'profile', content: 'Plays the cello on Sundays' }] });
+  assert.match(r.text, /Nothing is saved until the owner approves; tell the owner briefly\. Items the owner does not answer within 30 days are dropped; they can bring them back\./);
+  assert.doesNotMatch(r.text, /added by itself/);
+});

@@ -109,7 +109,7 @@ test('history lists every version with what changed, and shows the diff of the c
   assert.match(body, /<div class="dl a"><i>\+<\/i><span>## Run<\/span><\/div>/);
   assert.match(body, /<button type="submit" class="secondary">Restore version 2<\/button>/);
   const v2 = await (await f(`/pages/${page.id}/history?v=2`)).text();
-  assert.match(v2, /<div class="dl d"><i>−<\/i><span>SwiftUI\.<\/span><\/div>[\s\S]*<div class="dl a"><i>\+<\/i><span>SwiftUI and SQLite\.<\/span><\/div>/);
+  assert.match(v2, /<div class="dl d"><i>−<\/i><span>SwiftUI\.<\/span><\/div>[\s\S]*<div class="dl a"><i>\+<\/i><span>SwiftUI<ins><span class="visually-hidden">Added: <\/span> and SQLite<\/ins>\.<\/span><\/div>/);
   const v1 = await (await f(`/pages/${page.id}/history?v=1`)).text();
   assert.match(v1, /<h2>Version 1, created<\/h2>/);
   assert.doesNotMatch(v1, /Restore version/);

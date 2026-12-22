@@ -120,7 +120,9 @@ test('a proposal whose facts changed since says "Changed since" and offers only 
   // What the assistant saw (the text before the edit) and what the fact is now.
   assert.match(card, /What the assistant saw:/);
   assert.match(card, /Edited since\./);
-  assert.ok(card.indexOf(A) > 0 && card.indexOf(`${A} edited`) > card.indexOf('Now:'));
+  assert.ok(card.indexOf(A) > 0 && card.indexOf('Now:') > card.indexOf(A));
+  // Under Now: the fact reads as one text with the words the owner added marked, not as a second full copy.
+  assert.match(card.slice(card.indexOf('Now:')), /<div class="chg">[^]*<ins><span class="visually-hidden">Added: <\/span> edited<\/ins><\/div>/);
   const r = await f(`/tidy-proposals/${p.id}/approve`, form({}));
   assert.equal(r.status, 409);
   assert.match(await r.text(), /changed since the proposal/);

@@ -181,3 +181,30 @@ test('style.css: radio groups have no boxed border, and transitions stop during 
   assert.equal(r.find((x) => x.selectors.includes('fieldset.choices'))?.decls.border, '0');
   assert.match(r.find((x) => x.selectors.includes(':root.theme-switching *'))?.decls.transition ?? '', /^none !important$/);
 });
+
+test('theme.js puts the Facts density this browser chose on <html> before first paint, and says nothing for anything else', () => {
+  const src = readFileSync(new URL('./static/theme.js', import.meta.url), 'utf8');
+  const run = (stored: string | null | 'throws' | 'absent') => {
+    const attrs: Record<string, string> = {};
+    const document = {
+      documentElement: { getAttribute: (k: string) => attrs[k] ?? null, setAttribute: (k: string, v: string) => { attrs[k] = v; }, removeAttribute: (k: string) => { delete attrs[k]; }, classList: { add() {}, remove() {} }, offsetWidth: 0 },
+      querySelectorAll: () => [], createElement: () => ({ setAttribute() {} }), head: { appendChild() {} }, cookie: '', readyState: 'complete', querySelector: () => null,
+    };
+    const stores: Record<string, unknown> = {};
+    const writes: [string, string][] = [];
+    const context: Record<string, unknown> = { document, window: stores, setTimeout: () => 0, matchMedia: () => ({ matches: false, addEventListener() {} }) };
+    if (stored !== 'absent') context.localStorage = { getItem: (k: string) => { if (stored === 'throws') throw new Error('blocked'); return k === 'facts.density' ? stored : null; }, setItem: (k: string, v: string) => { writes.push([k, v]); }, removeItem: (k: string) => { writes.push([k, '']); } };
+    runInNewContext(src, context);
+    return { attrs, density: stores.brainDensity as { choice(): string; set(c: string): void } | undefined, writes };
+  };
+  assert.equal(run('compact').attrs['data-density'], 'compact');
+  for (const other of [null, 'comfortable', 'dense', '', 'throws', 'absent'] as const) assert.equal('data-density' in run(other).attrs, false, String(other));
+  const r = run(null);
+  r.density!.set('compact');
+  assert.equal(r.attrs['data-density'], 'compact');
+  assert.deepEqual(r.writes, [['facts.density', 'compact']]);
+  r.density!.set('comfortable');
+  assert.equal('data-density' in r.attrs, false, 'Comfortable is the default: nothing is stored or set');
+  assert.equal(r.density!.choice(), 'comfortable');
+  assert.equal(run('compact').density!.choice(), 'compact');
+});

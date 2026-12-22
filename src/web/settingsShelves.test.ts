@@ -27,9 +27,9 @@ test("the app's Settings: This computer, Assistants, Search, Backups and copies,
   const { f } = await local(t, { nightly: true });
   const body = await (await f('/settings')).text();
   // Search needs the model manager, which this app does not have: the shelf is left out (settingsSearch.test covers it).
-  assert.deepEqual(ids(body), ['this-device', 'connections', 'health', 'version', 'devices', 'login', 'language', 'appearance', 'coaching', 'discussions', 'skills', 'remove']);
+  assert.deepEqual(ids(body), ['this-device', 'connections', 'health', 'version', 'devices', 'login', 'language', 'appearance', 'coaching', 'discussions', 'skills', 'settle', 'remove']);
   const rows = index(body);
-  assert.deepEqual(rows.map((r) => r[0]), ['this-device', 'connections', 'health', 'version', 'devices', 'login', 'language', 'appearance', 'coaching', 'discussions', 'skills', 'remove']);
+  assert.deepEqual(rows.map((r) => r[0]), ['this-device', 'connections', 'health', 'version', 'devices', 'login', 'language', 'appearance', 'coaching', 'discussions', 'skills', 'settle', 'remove']);
   assert.deepEqual(rows.slice(1, 6).map((r) => r[1]), ['Assistants', 'Backups and copies', 'Version', 'Other computers', 'Your login']);
   assert.equal(rows[6]![1], 'Language');
   assert.equal(rows[7]![1], 'Appearance');
@@ -37,7 +37,9 @@ test("the app's Settings: This computer, Assistants, Search, Backups and copies,
   assert.equal(rows[8]![1], 'Developer coaching');
   assert.equal(rows[9]![1], 'Discussions');
   assert.equal(rows[10]![1], 'Shared skills in conversations');
-  assert.match(rows[11]![1]!, /^Remove BrainAI from this /);
+  assert.equal(rows[11]![1], 'Settle unanswered suggestions by themselves');
+  assert.equal(rows[11]![2], 'On');
+  assert.match(rows[12]![1]!, /^Remove BrainAI from this /);
   assert.equal(rows[2]![2], '● Backups: all fine · 14:30');
   assert.equal(rows[5]![2], '1 browser signed in');
   assert.match(body, /<section id="remove" class="panel danger-zone">[\s\S]*href="\/settings\/remove"/);

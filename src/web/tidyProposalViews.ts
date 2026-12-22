@@ -7,6 +7,7 @@ import type { Memory } from '../memory/types.js';
 import { factsOf, moveLine, type TidyBody, type TidyProposal } from '../memory/tidyService.js';
 import { replaceableKind } from '../memory/supersessions.js';
 import { when, writer } from './dashboardViews.js';
+import { changedText } from './changeViews.js';
 import { html, raw, type SafeHtml } from './html.js';
 import { renderInline } from '../pages/markdown.js';
 import { metaLine } from './metaLine.js';
@@ -30,7 +31,7 @@ export function tidyProposalTitle(p: TidyProposal): string {
 
 /** One fact in a card: its date and kind (never its id), then its text. `text` replaces the current text (a stale card shows what the assistant saw). */
 type FactLabel = 'keep' | 'replaced' | 'replacedSince' | 'editedSince' | 'unchanged';
-const factBlock = (m: Memory | undefined, label?: FactLabel, text?: string): SafeHtml => (m
+const factBlock = (m: Memory | undefined, label?: FactLabel, text?: string | SafeHtml): SafeHtml => (m
   ? html`<blockquote class="${label === 'replaced' ? 'dim' : 'current'}">${label ? html`<b>${tKey(`inbox.tp.label.${label}`)}.</b> ` : ''}<span class="meta">${day(m)} · ${replaceableKind(m) === 'status' ? t('inbox.tp.status') : t('inbox.tp.decision')}</span><br>${text ?? m.content}${m.validUntil ? html`<br><span class="meta">${t('inbox.tp.validUntil', { date: m.validUntil })}</span>` : ''}</blockquote>`
   : html`<blockquote class="dim">${t('inbox.tp.gone')}</blockquote>`);
 
@@ -108,7 +109,8 @@ ${metaLine([when(p.proposedAt), t('inbox.tp.kindLabel'), p.project])}
       const m = i.facts.get(id);
       return state === 'gone' ? html`<blockquote class="dim"><b>${t('inbox.tp.deleted')}</b></blockquote>`
         : state === 'replaced' ? factBlock(m, 'replacedSince')
-        : state === 'edited' ? factBlock(m, 'editedSince')
+        // The "saw" block above holds the text in full: here the same fact is one text with what changed since marked.
+        : state === 'edited' ? factBlock(m, 'editedSince', m && i.asProposed?.has(id) && i.asProposed.get(id) !== m.content ? changedText(i.asProposed.get(id)!, m.content) : undefined)
         : factBlock(m, 'unchanged');
     };
     return html`<article class="card suggestion approval-card tidy-proposal">${head}

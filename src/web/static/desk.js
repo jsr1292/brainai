@@ -535,7 +535,9 @@ function keysSheet() {
   return keysDialog;
 }
 /** A modal is open (desk.js's keys sheet, Delete…'s question, the palette, or the picture viewer): single keys wait. */
-const dialogOpen = () => !!document.querySelector('dialog.desk-keys[open], dialog.desk-confirm[open], dialog.desk-palette[open], dialog.viewer[open]');
+/** The dialogs that own the keyboard while open (single keys do nothing behind them). */
+export const OPEN_DIALOGS = 'dialog.desk-keys[open], dialog.desk-confirm[open], dialog.desk-palette[open], dialog.viewer[open], dialog.fdlg[open]';
+const dialogOpen = () => !!document.querySelector(OPEN_DIALOGS);
 
 // ---- Keydown ----
 
@@ -1032,9 +1034,10 @@ function settle(kind, href, title, focus) {
   fade();
   const s = sheet();
   if (s) s.scrollTop = 0;
-  scrollToHash(href);
+  const at = scrollToHash(href);
   if (focus === 'heading') focusSheet(kind);
   else if (focus === 'row') focusRow(kind);
+  openHashFold(at);
 }
 
 /** After a history step: the list row of the sheet shown, else the sheet's heading. */
@@ -1768,7 +1771,20 @@ export function sheetScrollId(href, base = 'http://localhost/') {
 function scrollToHash(href) {
   const id = sheetScrollId(href, location.href);
   const t = id ? document.getElementById(id) : null;
-  if (t && sheet()?.contains(t)) t.scrollIntoView({ block: 'start' });
+  if (!t || !sheet()?.contains(t)) return null;
+  t.scrollIntoView({ block: 'start' });
+  return t;
+}
+
+/**
+ * A link that names a fold of the sheet (a Facts row's Edit and Replace: …#edit, …#picker) opens that fold: the fragment
+ * never reaches the server, so only the page can. Edit's text also takes the caret, as E does.
+ */
+export function openHashFold(t) {
+  if (!t || String(t.tagName).toUpperCase() !== 'DETAILS') return false;
+  t.open = true;
+  if (t.id === 'edit') openEditFold(t);
+  return true;
 }
 
 /** The page's crumb (area, project, title) from its own p.crumb and h1, led by the area's ring from the list. */
@@ -1983,7 +1999,7 @@ setups.push((signal) => {
 
 /** /facts (any filter) with no panes yet: its own list becomes the list pane when a fact opens. */
 function factsOverview() {
-  return !document.querySelector('main > .desk-panes') && location.pathname === '/facts' ? document.querySelector('main > .narrow:has(> ul.cards.list), main > .narrow:has(> section.fgroup), main > .narrow:has(> p.empty)') : null;
+  return !document.querySelector('main > .desk-panes') && location.pathname === '/facts' ? document.querySelector('main > .narrow:has(> :is(ul.cards.list, ul.flist)), main > .narrow:has(> section.fgroup), main > .narrow:has(> p.empty)') : null;
 }
 
 /** A fact's side column: This decision over time, Where it shows (Near it comes from the side fragment). */
@@ -2055,7 +2071,7 @@ function markFact(href) {
   if (!row) return;
   row.classList.add('is-selected');
   row.setAttribute('aria-current', 'true');
-  row.scrollIntoView({ block: 'nearest' });
+  (row.closest('.frow') ?? row).scrollIntoView({ block: 'nearest' });
 }
 
 /** The list pane from a Facts page: its own .narrow, a list pane now. */

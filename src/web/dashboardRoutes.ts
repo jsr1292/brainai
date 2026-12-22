@@ -1,6 +1,6 @@
 import { WEEK_NOTICE_SWITCH, weekNoticeOn } from './weekNote.js';
 import { COACHING_SWITCH, coachingOn } from '../learning/coaching.js';
-import { DISCUSSIONS_SWITCH, SKILLS_SWITCH, discussionsOn, sharedSkillsOn } from '../features/switches.js';
+import { DISCUSSIONS_SWITCH, SETTLE_SWITCH, SKILLS_SWITCH, discussionsOn, selfSettleOn, sharedSkillsOn } from '../features/switches.js';
 import { t } from '../i18n/core.js';
 import { errorField, errorText, type FactField } from './errorText.js';
 import { isUiLanguage, storedChoice, UI_LANGUAGE_SWITCH, writeUiLanguageFile } from '../i18n/uiLanguage.js';
@@ -29,13 +29,14 @@ import { MemoryError } from '../memory/service.js';
 import { SkillError } from '../skills/service.js';
 import { factStory } from '../memory/factStory.js';
 import { replaceableKind } from '../memory/supersessions.js';
-import { KINDS, type Kind, type Memory } from '../memory/types.js';
+import { KINDS, type Kind, type Memory, type Suggestion } from '../memory/types.js';
 import type { AppDeps } from './app.js';
 import { pickedProjects, readCookie, requireOwner, SESSION_COOKIE, sessionCookieOptions } from './authRoutes.js';
 import {
   detailView, groupFacts, listView, newView, NO_PROJECT, PAGE_SIZE, valuesOf,
   type FactsShow, type MemoryFormValues, type ReplacedItem,
 } from './dashboardViews.js';
+import { factRow } from './factRowViews.js';
 import { deviceLabel } from './deviceLabel.js';
 import { FACT_RESULTS } from './searchRoutes.js';
 import { sortAsTree } from '../projects/tree.js';
@@ -195,6 +196,7 @@ export function dashboardRoutes(d: AppDeps): Router {
       coaching: { on: coachingOn(d.store) },
       discussions: { on: discussionsOn(d.store) },
       sharedSkills: { on: sharedSkillsOn(d.store) },
+      selfSettle: { on: selfSettleOn(d.store) },
       weekNotice: d.localMode ? { on: weekNoticeOn(d.store) } : undefined,
       said: { backupNow: takeSettingsSaid('backup-now'), copy: takeSettingsSaid('backup-copy') },
       copy: d.localMode && d.backupCopy ? { keep: d.backupKeep ?? DEFAULT_BACKUP_KEEP, folder: d.backupCopy.folder(), last: d.backupCopy.lastResult(), ask, ...(pickedFolder(req) ? { picked: pickedFolder(req)! } : {}) } : undefined,
@@ -361,6 +363,30 @@ export function dashboardRoutes(d: AppDeps): Router {
     }
   });
 
+  // What the timer settled without the owner: Keep (also "Leave it dropped"), Undo an addition, Bring back a dropped one.
+  // Same owner and same-origin protections as the approval routes; answered like them (status line, then the next item).
+  const settledAnswers = {
+    keep: { run: (id: string) => d.service.keepSettled(id), say: (s: Suggestion) => t(s.status === 'approved' ? 'inbox.said.kept' : 'inbox.said.leftDropped') },
+    undo: { run: (id: string) => d.service.undoSettledAdd(id), say: () => t('inbox.said.takenBack') },
+    'bring-back': { run: (id: string) => d.service.bringBack(id), say: () => t('inbox.said.broughtBack') },
+  } as const;
+  for (const [how, answer] of Object.entries(settledAnswers)) {
+    router.post(`/settled/:id/${how}`, owner, async (req: Request, res) => {
+      const id = req.params.id as string;
+      const held = d.store.getSuggestion(id);
+      if (!held || held.resolvedBy !== 'timer' || held.status === 'pending') return approvals(res, 400, alreadyAnswered());
+      if (await attempt(res, () => answer.run(id), (m) => approvals(res, 400, m))) {
+        invalidateSideStatus();
+        noteDecision(d.service, { id, at: d.now().getTime(), message: answer.say(held) });
+        const back = suggestionBack(str(req, 'back'));
+        // From the fact's own page, back to that page (the address must be this suggestion's own fact).
+        if (how !== 'bring-back' && held.resultMemoryId !== null && str(req, 'back') === `/memories/${held.resultMemoryId}`) return res.redirect(303, `/memories/${held.resultMemoryId}`);
+        // A suggestion brought back waits again: open it, so the owner can answer it now.
+        res.redirect(303, how === 'bring-back' ? `/approvals?id=${encodeURIComponent(id)}` : back === '/approvals' ? nextHref(str(req, 'next')) ?? back : back);
+      }
+    });
+  }
+
   // B1: Approve all / Reject all for one harvest (every item still waiting in it). Items already answered are skipped.
   for (const answer of ['approve', 'reject'] as const) {
     router.post(`/harvest/:batch/${answer}`, owner, async (req: Request, res) => {
@@ -502,10 +528,17 @@ export function dashboardRoutes(d: AppDeps): Router {
 
   // ---- One memory ----
 
+  /** The suggestion the timer added this profile entry from, while the owner has not kept it (or edited it). */
+  const unconfirmedOf = (m: Memory): { id: string; at: string } | undefined => {
+    if (m.kind !== 'profile' || !d.service.unconfirmedProfileIds().has(m.id)) return undefined;
+    const s = d.service.settledByTimer(d.now()).find((x) => x.resultMemoryId === m.id && x.status === 'approved');
+    return s ? { id: s.id, at: s.resolvedAt ?? s.suggestedAt } : undefined;
+  };
+
   /** A fact's page, with what section 16 adds: its replacements and, on a current fact, the owner's picker. `from` is an origin `backFrom` already accepted. */
   const detail = (res: Response, m: Memory, status = 200, values = valuesOf(m), error?: string, pickAll = false, open?: 'edit' | 'history' | 'picker', selectedBy?: string, from?: string) =>
     send(res, status, 'fact', t('shell.back.fact'), detailView(m, d.store.history(m.id), { ...values, projectNames: projectNames() }, error, {
-      story: factStory(d.store, m.id), picker: d.service.pickerChoices(m.id, pickAll), pickAll, now: d.now(), open, selectedBy,
+      story: factStory(d.store, m.id), picker: d.service.pickerChoices(m.id, pickAll), pickAll, now: d.now(), open, selectedBy, unconfirmed: unconfirmedOf(m),
       where: {
         project: m.project === null ? null : d.service.projectNamed(m.project),
         pages: m.project === null ? [] : d.pages.forProject(d.service.projectNamed(m.project)).map((p) => ({ id: p.id, title: p.title })),
@@ -612,6 +645,44 @@ export function dashboardRoutes(d: AppDeps): Router {
       })) {
       res.redirect(303, withFrom(`/memories/${id}`, o.raw));
     }
+  });
+
+  /**
+   * Changing a fact's words from the Facts list (facts.js). Only `content` changes; the answer is JSON: the fresh row
+   * (drawn as its list draws it: `showProject`, and `from` as the page's own address), or why not. `base` is the
+   * updatedAt the row was drawn from: a change made since is not overwritten, the text now is sent back with its base
+   * and a second Save with that base goes through.
+   */
+  router.post('/memories/:id/text', owner, async (req: Request, res) => {
+    const id = req.params.id as string;
+    const m = activeMemory(id);
+    if (!m) return void res.status(404).json({ error: t('common.notFound') });
+    if (m.kind === 'roadmap') return void res.status(400).json({ error: t('inbox.facts.roadmapOnPage') });
+    const content = str(req, 'content');
+    const base = str(req, 'base') || undefined;
+    /** Someone saved since the row was drawn: what the fact says now, and the base a second Save sends. Null when nothing changed. */
+    const changedSince = (now: Memory | undefined): { error: string; base: string; current: string } | null => {
+      if (base === undefined || !now || now.deletedAt || now.updatedAt === base) return null;
+      const by = now.updatedBy === 'owner' ? t('inbox.youLower') : now.updatedBy;
+      return { error: t('inbox.facts.rowChanged', { by, time: now.updatedAt.slice(0, 16).replace('T', ' '), text: now.content }), base: now.updatedAt, current: now.content };
+    };
+    const early = changedSince(m);
+    if (early) return void res.status(409).json(early);
+    try {
+      await d.service.update(id, { content }, OWNER, { base });
+    } catch (e) {
+      if (!(e instanceof MemoryError)) throw e;
+      // Another save landed while this one was being checked: the same answer as above, not the service's own message.
+      const late = changedSince(d.store.get(id));
+      if (late) return void res.status(409).json(late);
+      if (e.code === 'not_found') return void res.status(404).json({ error: t('common.notFound') });
+      return void res.status(400).json({ error: errorText(e) });
+    }
+    const fresh = d.store.get(id);
+    if (!fresh || fresh.deletedAt) return void res.status(404).json({ error: t('common.notFound') });
+    const disagree = new Map<string, string>();
+    for (const x of d.service.openDisagreements()) if (x.factA.id === id || x.factB.id === id) disagree.set(id, x.id);
+    res.json({ row: factRow(fresh, { from: origin(req).raw, showProject: str(req, 'showProject') === '1', signals: { disagree }, now: d.now() }).value });
   });
 
   router.post('/memories/:id/delete', owner, async (req: Request, res) => {
@@ -824,6 +895,12 @@ export function dashboardRoutes(d: AppDeps): Router {
   router.post('/settings/skills', owner, (req: Request, res) => {
     d.store.setSwitch(SKILLS_SWITCH, str(req, 'sharedSkills') === 'on' ? 'on' : null);
     res.redirect(303, '/settings#skills');
+  });
+
+  // Settings › Settle unanswered suggestions by themselves: a brain-wide switch (brain_switches), on unless stored as 'off'.
+  router.post('/settings/self-settle', owner, (req: Request, res) => {
+    d.service.setSelfSettle(str(req, 'selfSettle') === 'on');
+    res.redirect(303, '/settings#settle');
   });
 
   // Settings › Appearance (desktop app only): the Monday notification switch. Stored as 'off'; no row means on.

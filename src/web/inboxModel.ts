@@ -11,8 +11,11 @@ import { makeTidyItems } from './tidyItems.js';
 import { timeAgo } from './when.js';
 import type { Memory, Suggestion } from '../memory/types.js';
 import { tidyProposalTitle } from './tidyProposalViews.js';
+import { settlePlan } from '../memory/settle.js';
+import { localDay } from '../timezone.js';
+import { tHtml } from '../i18n/tHtml.js';
 
-export type InboxKind = 'suggestion' | 'proposal' | 'tidyProposal' | 'disagree' | 'tidy' | 'discussion';
+export type InboxKind = 'suggestion' | 'proposal' | 'tidyProposal' | 'disagree' | 'tidy' | 'discussion' | 'settled';
 export interface InboxItem {
   /** `kind:id`, unique in the Inbox. */
   key: string;
@@ -23,14 +26,30 @@ export interface InboxItem {
   title: string;
   sub: SafeHtml | string;
 }
-export interface InboxGroup { kind: 'approvals' | 'harvest' | 'tidyProposals' | 'disagree' | 'tidy' | 'discussions'; title: string; /** The group's whole page. */ href: string; items: InboxItem[] }
-/** `total` is what needs the owner (the badge, the header); the tidy-ups are listed after it, counted apart in `tidyCount`. */
-export interface InboxModel { groups: InboxGroup[]; items: InboxItem[]; total: number; tidyCount: number }
+export interface InboxGroup { kind: 'approvals' | 'harvest' | 'tidyProposals' | 'disagree' | 'tidy' | 'discussions' | 'settled'; title: string; /** The group's whole page. */ href: string; items: InboxItem[] }
+/** `total` is what needs the owner (the badge, the header); the tidy-ups and what settled without the owner are listed after it, counted apart in `tidyCount` and `settledCount`. */
+export interface InboxModel { groups: InboxGroup[]; items: InboxItem[]; total: number; tidyCount: number; settledCount: number }
 
 type Deps = Pick<AppDeps, 'service' | 'discussions' | 'store' | 'now' | 'sameProjectFloor'> & Partial<Pick<AppDeps, 'skills' | 'tidy'>>;
 
 const projectOf = (m: Memory): string => m.project ?? t('inbox.noProject');
 const q = encodeURIComponent;
+
+const DAY_MS = 86_400_000;
+
+/** What a waiting suggestion will do by itself, as the short end of its row ("adds itself in 3 days"); '' when self-settling is off. */
+export function settleHint(s: Pick<Suggestion, 'kind' | 'action' | 'reason' | 'deletedMatch' | 'similarId' | 'ownerTouched' | 'harvest' | 'waitingSince'>, now: Date, on: boolean): string {
+  if (!on) return '';
+  const plan = settlePlan(s, now);
+  // Calendar days on the owner's clock, like the day the card names.
+  const days = Math.max(0, Math.round((Date.parse(`${localDay(plan.at)}T00:00:00Z`) - Date.parse(`${localDay(now)}T00:00:00Z`)) / DAY_MS));
+  if (plan.then === 'apply') return days === 0 ? t('inbox.row.appliesToday') : t('inbox.row.appliesIn', { count: days });
+  return days === 0 ? t('inbox.row.expiresToday') : t('inbox.row.expiresIn', { count: days });
+}
+const withHint = (sub: SafeHtml, hint: string): SafeHtml => (hint === '' ? sub : html`${sub} · ${hint}`);
+
+/** The text a settled suggestion is about: what it said, or for a removal the fact it would have removed. */
+const settledText = (s: Suggestion, d: Pick<AppDeps, 'store'>): string => s.content ?? (s.memoryId ? d.store.get(s.memoryId)?.content : undefined) ?? '';
 
 /** The tidy-ups as rows: one per pair, per pair of project names, per project with several statuses, per lost replacement; the stale facts as one. */
 export function tidyRows(v: TidyItems): InboxItem[] {
@@ -70,7 +89,7 @@ export function tidyOnly(v: TidyItems, id: string): TidyItems | null {
  * Each harvest (one suggest_memories call) is a group of its own under Approvals: "Harvested from <app> · <label>", with
  * its waiting items as ordinary approval rows. They count in the needs-you badge like any other approval.
  */
-export function harvestGroups(pending: Suggestion[], now: Date): InboxGroup[] {
+export function harvestGroups(pending: Suggestion[], now: Date, settleOn = false): InboxGroup[] {
   const batches = new Map<string, Suggestion[]>();
   for (const s of pending) if (s.harvest) batches.set(s.harvest.batch, [...(batches.get(s.harvest.batch) ?? []), s]);
   return [...batches].map(([batch, list]) => ({
@@ -80,17 +99,18 @@ export function harvestGroups(pending: Suggestion[], now: Date): InboxGroup[] {
     items: list.map((s): InboxItem => ({
       key: `suggestion:${s.id}`, kind: 'suggestion', id: s.id, href: `/approvals?id=${q(s.id)}`,
       title: t(s.kind === 'profile' ? 'inbox.row.sg.profile' : s.kind === 'summary' ? 'inbox.row.sg.summary' : 'inbox.row.sg.decision', { text: excerpt(s.content ?? '') }),
-      sub: html`${s.project ?? t('inbox.disagree.aboutYou')} · ${timeAgo(s.suggestedAt, now)}`,
+      sub: withHint(html`${s.project ?? t('inbox.disagree.aboutYou')} · ${timeAgo(s.suggestedAt, now)}`, settleHint(s, now, settleOn)),
     })),
   }));
 }
 
 export function inboxModel(d: Deps): InboxModel {
   const now = d.now();
+  const settleOn = d.service.selfSettleOn();
   const suggestions: InboxItem[] = d.service.pendingSuggestions().filter((s) => !s.harvest).map((s) => ({
     key: `suggestion:${s.id}`, kind: 'suggestion', id: s.id, href: `/approvals?id=${q(s.id)}`,
     title: tKey(`inbox.row.${s.action}.${s.kind === 'profile' ? 'profile' : 'memory'}`),
-    sub: html`${writerName(s.suggestedBy)} · ${timeAgo(s.suggestedAt, now)}`,
+    sub: withHint(html`${writerName(s.suggestedBy)} · ${timeAgo(s.suggestedAt, now)}`, settleHint(s, now, settleOn)),
   }));
   const proposals: InboxItem[] = (d.skills?.pendingProposals() ?? []).map((p) => ({
     key: `proposal:${p.id}`, kind: 'proposal', id: p.id, href: `/approvals?proposal=${q(p.id)}`,
@@ -107,17 +127,24 @@ export function inboxModel(d: Deps): InboxModel {
   const discussions: InboxItem[] = d.discussions.waitingOnOwner().map((w) => ({
     key: `discussion:${w.id}`, kind: 'discussion', id: w.id, href: `/discussions/${w.id}`, title: w.title, sub: t('inbox.row.waitingReply'),
   }));
+  // What the timer settled in the last 30 days: listed quietly, never counted as waiting.
+  const settled: InboxItem[] = d.service.settledByTimer(now).map((s) => ({
+    key: `settled:${s.id}`, kind: 'settled', id: s.id, href: `/approvals?settled=${q(s.id)}`,
+    title: t(s.status === 'approved' ? 'inbox.row.settledAdded' : 'inbox.row.settledDropped', { text: excerpt(settledText(s, d)) }),
+    sub: tHtml('inbox.row.settledSub', { who: writerName(s.suggestedBy), when: timeAgo(s.resolvedAt ?? s.suggestedAt, now) }),
+  }));
   // Tidy-ups come last, under their own quiet heading: they do not need the owner, so they are not counted in `total`.
   const groups: InboxGroup[] = [
     { kind: 'approvals', title: t('inbox.group.approvals'), href: '/approvals', items: [...suggestions, ...proposals] },
-    ...harvestGroups(d.service.pendingSuggestions(), now),
+    ...harvestGroups(d.service.pendingSuggestions(), now, settleOn),
     { kind: 'tidyProposals', title: t('inbox.group.tidyProposals'), href: '/approvals', items: tidyProposals },
     { kind: 'disagree', title: t('inbox.group.disagree'), href: '/disagreements', items: disagree },
     { kind: 'discussions', title: t('inbox.group.discussions'), href: '/discussions', items: discussions },
+    { kind: 'settled', title: t('inbox.group.settled'), href: '/approvals', items: settled },
     { kind: 'tidy', title: t('inbox.group.tidy'), href: '/facts/tidy', items: tidy },
   ].filter((g) => g.items.length > 0) as InboxGroup[];
   const items = groups.flatMap((g) => g.items);
-  return { groups, items, total: items.length - tidy.length, tidyCount: tidy.length };
+  return { groups, items, total: items.length - tidy.length - settled.length, tidyCount: tidy.length, settledCount: settled.length };
 }
 
 /** What needs the owner, counted without the tidy scans: the one source for the badge, Home's "For you" and Settings. */

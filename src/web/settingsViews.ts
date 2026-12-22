@@ -103,6 +103,8 @@ export function settingsView(v: {
   discussions?: { on: boolean };
   /** Settings › Shared skills in conversations: whether the brain-wide switch is on. */
   sharedSkills?: { on: boolean };
+  /** Settings › Settle unanswered suggestions: on unless the owner turned it off. */
+  selfSettle?: { on: boolean };
   /** Desktop app only: whether the Monday notification is on. */
   weekNotice?: { on: boolean };
 }): SafeHtml {
@@ -112,8 +114,8 @@ export function settingsView(v: {
   // "this device", Search or Remove: Assistants, Backups and copies, Other computers, Your login. The ids stay as
   // other pages link them (#connections, #health, #setup, #devices, #search, #login).
   const sections: [string, string][] = v.localMode
-    ? [['this-device', device], ['connections', t('settings.sec.assistants')], ...(v.search ? [['search', t('settings.sec.search')] as [string, string]] : []), ['health', t('settings.sec.backups')], ...(v.versionPanel ? [['version', t('settings.sec.version')] as [string, string]] : []), ['devices', t('settings.sec.devices')], ['login', t('settings.sec.login')], ['language', t('lang.title')], ['appearance', t('theme.title')], ['coaching', t('coaching.title')], ['discussions', t('optDisc.title')], ['skills', t('optSkills.title')], ['remove', t('settings.sec.remove', { here })]]
-    : [['connections', t('settings.sec.assistants')], ['health', t('settings.sec.backups')], ...(v.versionPanel ? [['version', t('settings.sec.version')] as [string, string]] : []), ['devices', t('settings.sec.devices')], ['login', t('settings.sec.login')], ['language', t('lang.title')], ['appearance', t('theme.title')], ['coaching', t('coaching.title')], ['discussions', t('optDisc.title')], ['skills', t('optSkills.title')], ['this-device', t('settings.thisBrowser')]];
+    ? [['this-device', device], ['connections', t('settings.sec.assistants')], ...(v.search ? [['search', t('settings.sec.search')] as [string, string]] : []), ['health', t('settings.sec.backups')], ...(v.versionPanel ? [['version', t('settings.sec.version')] as [string, string]] : []), ['devices', t('settings.sec.devices')], ['login', t('settings.sec.login')], ['language', t('lang.title')], ['appearance', t('theme.title')], ['coaching', t('coaching.title')], ['discussions', t('optDisc.title')], ['skills', t('optSkills.title')], ['settle', t('optSettle.title')], ['remove', t('settings.sec.remove', { here })]]
+    : [['connections', t('settings.sec.assistants')], ['health', t('settings.sec.backups')], ...(v.versionPanel ? [['version', t('settings.sec.version')] as [string, string]] : []), ['devices', t('settings.sec.devices')], ['login', t('settings.sec.login')], ['language', t('lang.title')], ['appearance', t('theme.title')], ['coaching', t('coaching.title')], ['discussions', t('optDisc.title')], ['skills', t('optSkills.title')], ['settle', t('optSettle.title')], ['this-device', t('settings.thisBrowser')]];
   const assistants = v.grants.filter((g) => !g.revokedAt).length;
   const liveDevices = v.devices.filter((x) => x.revokedAt === null).length;
   // Backups only: a dot and the nightly's time when all is well; a dot that needs a look otherwise; nothing set up yet.
@@ -139,6 +141,7 @@ export function settingsView(v: {
     coaching: html`${v.coaching?.on ? t('coaching.status.on') : t('coaching.status.off')}`,
     discussions: html`${v.discussions?.on ? t('optDisc.status.on') : t('optDisc.status.off')}`,
     skills: html`${v.sharedSkills?.on ? t('optSkills.status.on') : t('optSkills.status.off')}`,
+    settle: html`${v.selfSettle?.on !== false ? t('optSettle.status.on') : t('optSettle.status.off')}`,
     remove: html``,
   };
    const indexRow = ([id, label]: [string, string]) =>
@@ -282,6 +285,7 @@ ${appearancePanel(v.appearance?.choice ?? 'auto', v.localMode === true, v.weekNo
 ${coachingPanel(v.coaching?.on ?? false)}
 ${discussionsPanel(v.discussions?.on ?? false)}
 ${sharedSkillsPanel(v.sharedSkills?.on ?? false)}
+${selfSettlePanel(v.selfSettle?.on ?? true)}
 ${v.localMode ? '' : thisDeviceSection}
 ${removeSection}
 </div>
@@ -385,6 +389,18 @@ function discussionsPanel(on: boolean): SafeHtml {
 }
 
 /** Settings › Shared skills in conversations: one brain-wide switch, owner-only POST /settings/skills. Off leaves the data alone. */
+/** Settings › Settle unanswered suggestions by themselves: on unless the owner turned it off (nothing stored means on). */
+function selfSettlePanel(on: boolean): SafeHtml {
+  return html`<section id="settle" class="panel">
+  <div class="panel-head"><h2>${t('optSettle.title')}</h2></div>
+  <p class="meta">${t('optSettle.lede')}</p>
+  <form method="post" action="/settings/self-settle" class="stack">
+    <p><label class="choice"><input type="checkbox" name="selfSettle" value="on"${on ? raw(' checked') : ''}> ${t('optSettle.label')}</label></p>
+    <p><button type="submit" class="secondary">${t('optSettle.save')}</button></p>
+  </form>
+</section>`;
+}
+
 function sharedSkillsPanel(on: boolean): SafeHtml {
   return html`<section id="skills" class="panel">
   <div class="panel-head"><h2>${t('optSkills.title')}</h2></div>

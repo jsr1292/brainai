@@ -152,7 +152,7 @@ test('an assistant\'s profile save with a date is held and keeps it', async () =
   const { connect, service } = setup();
   const { call } = await connect();
   const r = await call('remember', { kind: 'profile', content: 'Works at Acme until spring', valid_until: '2027-04-01', source: 'inferred', source_note: 'from a chat' });
-  assert.match(r.text, /approval/);
+  assert.match(r.text, /added by itself after 3 days/);
   const pending = service.pendingSuggestions();
   assert.equal(pending.length, 1);
   assert.deepEqual([pending[0]!.validUntil, pending[0]!.source, pending[0]!.sourceNote, pending[0]!.sourceBy], ['2027-04-01', 'inferred', 'from a chat', 'Claude Code']);

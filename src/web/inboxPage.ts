@@ -18,6 +18,8 @@ import { inboxView } from './approvalsViews.js';
 import { proposalCard } from './skillViews.js';
 import { tidyProposalCard } from './tidyProposalViews.js';
 import { isFlagged } from '../memory/service.js';
+import { settlePlan } from '../memory/settle.js';
+import { settledCard } from './settledViews.js';
 import { sharedSkillsOn } from '../features/switches.js';
 import { factsOf, lineStyle, sectionTitle } from '../memory/tidyService.js';
 import { splitSections } from '../pages/markdown.js';
@@ -33,7 +35,7 @@ function treeProjects(d: AppDeps, inTree: string): string[] {
   return [...new Set(names.filter((n) => rootOf(n) === root))].sort();
 }
 
-export type InboxPick = { batch: string } | { suggestion: string } | { proposal: string } | { tidyProposal: string } | { disagree: string } | { tidy: string } | { all: 'disagree' | 'tidy' } | null;
+export type InboxPick = { batch: string } | { suggestion: string } | { proposal: string } | { tidyProposal: string } | { disagree: string } | { tidy: string } | { settled: string } | { all: 'disagree' | 'tidy' } | null;
 
 /** The item to open after this one is answered: the next one down the list that can be answered in the pane, else the one before; null when it is the only one. */
 export function nextOf(model: InboxModel, item: InboxItem): string | null {
@@ -52,14 +54,19 @@ const sectionBody = (body: string, anchor: string): string => {
 export function makeInbox(d: AppDeps) {
   const tidyItems = makeTidyItems(d);
 
-  const pendingCards = () => d.service.pendingSuggestions().map((suggestion) => ({
+  const pendingCards = () => {
+    const now = d.now();
+    const settleOn = d.service.selfSettleOn();
+    return d.service.pendingSuggestions().map((suggestion) => ({
     suggestion,
     current: suggestion.memoryId ? d.store.get(suggestion.memoryId)?.content : undefined,
     ...heldView(d.service, suggestion),
     replaces: suggestion.supersedes.map((id) => d.store.get(id)).filter((m): m is Memory => m !== undefined && m.deletedAt === null),
     deleted: suggestion.deletedMatch ? d.store.get(suggestion.deletedMatch) : undefined,
     similar: suggestion.similarId ? d.store.get(suggestion.similarId) : undefined,
-  }));
+    settle: settleOn ? settlePlan(suggestion, now) : undefined,
+    }));
+  };
 
   /** Every open pair, grouped by project as /disagreements always did. */
   const disagreeGroups = (only?: string) => {
@@ -83,7 +90,7 @@ export function makeInbox(d: AppDeps) {
 <p class="lede">${t('inbox.harvest.lede', { who: writerName(h.suggestedBy), count: items.length })}${plain < items.length ? ` ${items.length - plain === 1 ? t('inbox.harvest.warnOne', { approve: plain === 0 ? t('inbox.harvest.all') : plain }) : t('inbox.harvest.warnMany', { approve: plain === 0 ? t('inbox.harvest.all') : plain, count: items.length - plain })}` : ''}</p>
 <p class="meta">${t('inbox.harvest.hint')}</p>
 <form method="post" class="actions">${plain > 0 ? html`<button type="submit" class="primary" formaction="/harvest/${batch}/approve">${t('inbox.harvest.approve', { count: plain })}</button> ` : ''}<button type="submit" class="ghost" formaction="/harvest/${batch}/reject" formnovalidate>${t('inbox.harvest.rejectAll')}</button></form>
-${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals', next: `batch:${batch}`, currentMeta: c.currentMeta, heldOutcome: c.heldOutcome, replaces: c.replaces, deleted: c.deleted, similar: c.similar, inBatch: true }))}
+${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals', next: `batch:${batch}`, currentMeta: c.currentMeta, heldOutcome: c.heldOutcome, replaces: c.replaces, deleted: c.deleted, similar: c.similar, settle: c.settle, inBatch: true }))}
 </div>`;
   };
 
@@ -120,6 +127,7 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
     else if (pick && 'proposal' in pick) item = model.items.find((i) => i.key === `proposal:${pick.proposal}`) ?? null;
     else if (pick && 'tidyProposal' in pick) item = model.items.find((i) => i.key === `tidyProposal:${pick.tidyProposal}`) ?? null;
     else if (pick && 'disagree' in pick) item = model.items.find((i) => i.key === `disagree:${pick.disagree}`) ?? null;
+    else if (pick && 'settled' in pick) item = model.items.find((i) => i.key === `settled:${pick.settled}`) ?? null;
     else if (pick && 'tidy' in pick) item = model.items.find((i) => i.key === `tidy:${pick.tidy}`) ?? null;
     const batch = pick && 'batch' in pick ? pick.batch : null;
     const batchItems = batch === null ? [] : d.service.harvestBatch(batch);
@@ -141,17 +149,22 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
     } else if (item) {
       selectedKey = item.key;
       const tidyRow = item.kind === 'tidy';
-      const ofKind = model.items.filter((i) => (i.kind === 'tidy') === tidyRow);
+      // The quiet lists count apart: the tidy-ups, and what settled without the owner.
+      const ofKind = model.items.filter((i) => i.kind === 'settled' ? item!.kind === 'settled' : item!.kind !== 'settled' && (i.kind === 'tidy') === tidyRow);
       pos = t(tidyRow ? 'inbox.pos.tidyOf' : 'inbox.pos.of', { n: ofKind.indexOf(item) + 1, total: ofKind.length });
       const next = nextOf(model, item);
       if (item.kind === 'suggestion') {
         crumb = t('inbox.group.approvals');
         const p = pendingCards().find((c) => c.suggestion.id === item!.id);
-        if (p) pane = html`<div class="approvals">${suggestionCard(p.suggestion, p.current, { back: '/approvals', next, currentMeta: p.currentMeta, heldOutcome: p.heldOutcome, replaces: p.replaces, deleted: p.deleted, similar: p.similar })}</div>`;
+        if (p) pane = html`<div class="approvals">${suggestionCard(p.suggestion, p.current, { back: '/approvals', next, currentMeta: p.currentMeta, heldOutcome: p.heldOutcome, replaces: p.replaces, deleted: p.deleted, similar: p.similar, settle: p.settle })}</div>`;
       } else if (item.kind === 'proposal') {
         crumb = t('inbox.group.approvals');
         const p = d.skills.pendingProposals().find((x) => x.id === item!.id);
         if (p) pane = html`<div class="approvals">${proposalCard(p, p.skillId ? d.skills.get(p.skillId) : undefined, { back: '/approvals', next, sharedSkillsOff: !sharedSkillsOn(d.store) })}</div>`;
+      } else if (item.kind === 'settled') {
+        crumb = t('inbox.group.settled');
+        const s = d.service.settledByTimer(d.now()).find((x) => x.id === item!.id);
+        if (s) pane = html`<div class="approvals">${settledCard(s, { current: s.memoryId ? d.store.get(s.memoryId)?.content : undefined, unconfirmed: s.resultMemoryId !== null && s.kind === 'profile' && d.service.unconfirmedProfileIds().has(s.resultMemoryId), next, now: d.now() })}</div>`;
       } else if (item.kind === 'tidyProposal') {
         crumb = t('inbox.group.tidyProposals');
         pane = tidyProposalPane(item.id, next);
@@ -180,7 +193,8 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
     const proposal = one(req.query.proposal);
     const batch = one(req.query.batch);
     const tidyProposal = one(req.query.tidyproposal);
-    return batch ? { batch } : id ? { suggestion: id } : proposal ? { proposal } : tidyProposal ? { tidyProposal } : null;
+    const settled = one(req.query.settled);
+    return settled ? { settled } : batch ? { batch } : id ? { suggestion: id } : proposal ? { proposal } : tidyProposal ? { tidyProposal } : null;
   };
 
   return {

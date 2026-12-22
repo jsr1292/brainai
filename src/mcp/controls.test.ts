@@ -12,7 +12,7 @@ import { ImageStore } from '../images/store.js';
 import { UploadLinks } from '../images/uploadLinks.js';
 import { DiagramChecks } from '../pages/diagramChecks.js';
 import { makeGrowth, makePages, makeService } from '../testing/helpers.js';
-import { buildMcpServer, CHANGES_PAUSED, DELETE_HELD_FOR_REVIEW, HELD_FOR_REVIEW, PAGE_EDITS_PAUSED, SAVES_PAUSED, WRITE_TOOLS, BEING_REMOVED } from './server.js';
+import { buildMcpServer, CHANGES_PAUSED, DELETE_HELD_FOR_REVIEW, HELD_FOR_REVIEW, PAGE_EDITS_PAUSED, SAVES_PAUSED, SETTLE_DROP_NOTE, WRITE_TOOLS, BEING_REMOVED } from './server.js';
 import { setRemoving, writesInFlight } from '../desktop/removing.js';
 
 const NOW = new Date('2026-11-18T10:00:00Z');
@@ -87,7 +87,7 @@ test('Saves wait for me: update_memory is held (content kept as it was), forget 
   assert.match(u.text, /wait for the owner's review/);
   assert.equal(s.service.get(fact.memory.id)!.content, 'Original text of the fact');
   const f = await call('forget', { id: fact.memory.id });
-  assert.equal(f.text.split('\n')[0], DELETE_HELD_FOR_REVIEW);
+  assert.equal(f.text.split("\n")[0], `${DELETE_HELD_FOR_REVIEW}${SETTLE_DROP_NOTE}`);
   assert.equal(s.service.get(fact.memory.id)!.deletedAt, null, 'the fact stays until the owner approves');
   const p = await call('remember', { kind: 'profile', content: 'The owner likes tea' });
   assert.match(p.text, /wait for the owner's review/);

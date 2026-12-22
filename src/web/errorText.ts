@@ -42,6 +42,7 @@ const HELD_REASONS: Record<string, Key> = {
   "skips the owner's confirmation": 'data.reason.skips', 'runs a downloaded script': 'data.reason.script', 'sends data to a web address': 'data.reason.web',
   'sends data to an email address': 'data.reason.email', 'sets a standing rule for assistants': 'data.reason.rule',
   'is close to a memory the owner already has': 'inbox.card.reason.close', 'matches a fact that was replaced by a newer one': 'inbox.card.reason.replaced',
+  'is close to a suggestion the owner rejected': 'inbox.card.reason.rejected',
   "Marked as your words but reads like it includes an assistant's suggestion": 'err.reason.mixed',
   'private key': 'secret.reason.privateKey', 'API key': 'secret.reason.apiKey', 'GitHub token': 'secret.reason.githubToken', 'AWS access key': 'secret.reason.awsKey',
   'Slack token': 'secret.reason.slackToken', JWT: 'secret.reason.jwt', 'credential assignment': 'secret.reason.credential',

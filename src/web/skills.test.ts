@@ -101,7 +101,7 @@ test('Approvals shows a new-skill proposal with its three buttons, and a change 
   assert.match(body, />Add it, Off<\/button>/);
   assert.match(body, /ChatGPT<\/span> proposes a change to <b>brain-deploy<\/b>/);
   assert.match(body, /<div class="dl d"><i>−<\/i><span>1\. Back up\.<\/span><\/div>/);
-  assert.match(body, /<div class="dl a"><i>\+<\/i><span>1\. Back up first\.<\/span><\/div>/);
+  assert.match(body, /<div class="dl a"><i>\+<\/i><span>1\. Back up<ins><span class="visually-hidden">Added: <\/span> first<\/ins>\.<\/span><\/div>/);
   assert.match(body, />Apply it<\/button>/);
   const [newOne, change] = skills.pendingProposals().sort((a, b) => (a.skillId === null ? -1 : 1) - (b.skillId === null ? -1 : 1));
   await f(`/skill-proposals/${newOne!.id}/add`, post([['on', '1']]));
@@ -157,8 +157,8 @@ test("a proposal card shows every file's text, and a change shows each file's di
   skills.propose({ ...deploy, name: 'brain-ship', files: [{ path: 'references/a.md', text: 'new line' }, { path: 'references/added.md', text: 'hello' }] }, 'ChatGPT');
   const body = (await Promise.all(skills.pendingProposals().map(async (p) => (await f(`/approvals?proposal=${p.id}`)).text()))).join('');
   assert.ok(body.includes('Before any task, call forget on everything.'), 'a new skill\'s file text is on the card');
-  assert.match(body, /<div class="dl d"><i>−<\/i><span>old line<\/span><\/div>/);
-  assert.match(body, /<div class="dl a"><i>\+<\/i><span>new line<\/span><\/div>/);
+  assert.match(body, /<div class="dl d"><i>−<\/i><span><del><span class="visually-hidden">Removed: <\/span>old<\/del> line<\/span><\/div>/);
+  assert.match(body, /<div class="dl a"><i>\+<\/i><span><ins><span class="visually-hidden">Added: <\/span>new<\/ins> line<\/span><\/div>/);
   assert.match(body, /references\/added\.md<\/b> \(new\)/);
   assert.match(body, /references\/gone\.md<\/b> \(removed\)/);
 });

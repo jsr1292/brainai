@@ -34,6 +34,7 @@ export function nextHref(v: unknown): string | null {
   const id = encodeURIComponent(v.slice(at + 1));
   if (at < 0 || id === '') return null;
   return kind === 'suggestion' ? `/approvals?id=${id}` : kind === 'proposal' ? `/approvals?proposal=${id}`
+    : kind === 'settled' ? `/approvals?settled=${id}`
     : kind === 'batch' ? `/approvals?batch=${id}` : kind === 'disagree' ? `/disagreements?id=${id}` : kind === 'tidy' ? `/facts/tidy?item=${id}` : null;
 }
 const UUID = /^[0-9a-f-]{36}$/;

@@ -188,7 +188,7 @@ test('Facts lists facts with the project, kind and text filters, and each fact\'
 });
 
 test('a held roadmap suggestion can be edited up to the roadmap limit, and Reject skips the length check', () => {
-  const base = { id: 's1', memoryId: 'm1', tags: [] as string[], project: 'trellis', reason: 'skips the owner\'s confirmation', suggestedAt: '2026-11-03T10:00:00Z', suggestedBy: 'Grok', status: 'pending', supersedes: [] as string[], deletedMatch: null, keys: null } as const;
+  const base = { id: 's1', memoryId: 'm1', tags: [] as string[], project: 'trellis', reason: 'skips the owner\'s confirmation', suggestedAt: '2026-11-03T10:00:00Z', suggestedBy: 'Grok', status: 'pending', supersedes: [] as string[], deletedMatch: null, keys: null, waitingSince: '2026-11-03T10:00:00Z', resolvedAt: null, resolvedBy: 'owner', resultMemoryId: null, similarId: null, ownerTouched: false } as const;
   const roadmap = suggestionCard({ ...base, action: 'update', kind: 'roadmap', content: 'Now: ' + 'x'.repeat(1300) }, 'Now: old', { back: '/approvals' }).value;
   assert.match(roadmap, /<textarea name="content" rows="4" maxlength="1500">/);
   assert.match(roadmap, /<button type="submit" formaction="\/suggestions\/s1\/reject" formnovalidate class="ghost push-right">Reject<\/button>/);
@@ -197,9 +197,38 @@ test('a held roadmap suggestion can be edited up to the roadmap limit, and Rejec
 });
 
 test('a held save shows the search words it carries, so a keys-only change is visible before approval', () => {
-  const base = { id: 's1', memoryId: 'm1', tags: [] as string[], project: null, reason: null, suggestedAt: '2026-11-03T10:00:00Z', suggestedBy: 'Claude', status: 'pending', supersedes: [] as string[], deletedMatch: null } as const;
+  const base = { id: 's1', memoryId: 'm1', tags: [] as string[], project: null, reason: null, suggestedAt: '2026-11-03T10:00:00Z', suggestedBy: 'Claude', status: 'pending', supersedes: [] as string[], deletedMatch: null, waitingSince: '2026-11-03T10:00:00Z', resolvedAt: null, resolvedBy: 'owner', resultMemoryId: null, similarId: null, ownerTouched: false } as const;
   const card = suggestionCard({ ...base, action: 'update', kind: 'profile', content: 'Drinks tea', keys: 'té mañana' }, 'Drinks tea', { back: '/approvals' }).value;
   assert.match(card, /<p class="sg-keys">Search words: té mañana<\/p>/);
   const keeps = suggestionCard({ ...base, action: 'update', kind: 'profile', content: 'Drinks coffee', keys: null }, 'Drinks tea', { back: '/approvals' }).value;
   assert.doesNotMatch(keeps, /sg-keys/);
+});
+
+const cardBase = { id: 's1', memoryId: 'm1', tags: [] as string[], project: null, reason: null, suggestedAt: '2026-11-03T10:00:00Z', suggestedBy: 'Claude', status: 'pending', supersedes: [] as string[], deletedMatch: null, keys: null, kind: 'profile', waitingSince: '2026-11-03T10:00:00Z', resolvedAt: null, resolvedBy: 'owner', resultMemoryId: null, similarId: null, ownerTouched: false } as const;
+
+test('an edit that waits shows one text with the changed words marked and both full texts behind Show both in full', () => {
+  const card = suggestionCard({ ...cardBase, action: 'update', content: 'Backs up on Sunday <b>' }, 'Backs up on Monday <b>', { back: '/approvals' }).value;
+  assert.match(card, /<p class="label">What changes<\/p><div class="chg">Backs up on <del>(?:<span[^>]*>[^<]*<\/span>)Monday<\/del><ins>(?:<span[^>]*>[^<]*<\/span>)Sunday<\/ins> &lt;b&gt;<\/div>/);
+  assert.match(card, /<details class="chg-both"><summary>Show both in full<span class="chev"><\/span><\/summary>[^]*Currently:[^]*<blockquote class="current">Backs up on Monday[^]*<blockquote class="proposed">Backs up on Sunday/);
+});
+
+test('an edit that only changes spaces keeps the Currently and proposed quotes and has no change view', () => {
+  for (const [now, next] of [['a b', 'a  b'], ['a b', 'a b\n']] as const) {
+    const card = suggestionCard({ ...cardBase, action: 'update', content: next }, now, { back: '/approvals' }).value;
+    assert.ok(!card.includes('class="chg"'), JSON.stringify(next));
+    assert.ok(card.includes('<blockquote class="current">'), JSON.stringify(next));
+    assert.ok(card.includes('<blockquote class="proposed">'), JSON.stringify(next));
+  }
+});
+
+test('an update with the same text keeps the Currently and proposed quotes and has no change view', () => {
+  const card = suggestionCard({ ...cardBase, action: 'update', content: 'Drinks tea', keys: 'té' }, 'Drinks tea', { back: '/approvals' }).value;
+  assert.doesNotMatch(card, /class="chg"|chg-both/);
+  assert.match(card, /Currently:[^]*<blockquote class="current">Drinks tea[^]*<blockquote class="proposed">Drinks tea/);
+});
+
+test('an update whose fact is gone, an addition and a deletion have no change view', () => {
+  assert.doesNotMatch(suggestionCard({ ...cardBase, action: 'update', content: 'x' }, undefined, { back: '/' }).value, /class="chg"/);
+  assert.doesNotMatch(suggestionCard({ ...cardBase, action: 'add', content: 'x' }, undefined, { back: '/' }).value, /class="chg"/);
+  assert.doesNotMatch(suggestionCard({ ...cardBase, action: 'delete', content: null }, 'old', { back: '/' }).value, /class="chg"/);
 });

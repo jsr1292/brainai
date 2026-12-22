@@ -743,21 +743,75 @@ form.frow-filters > .seg a { min-height: 0; padding: 5px 12px; border-radius: va
 form.frow-filters > .seg a.on, form.frow-filters > .seg a[aria-current] { background: var(--surface); color: var(--fg); }
 form.frow-filters > .filter-show { min-height: 38px; }
 form.frow-filters > .filter-show[hidden], .js form.frow-filters > .filter-show { display: none; }
-.fgroup { margin-bottom: 28px; }
-.fgroup h2 { font-size: var(--t-section); margin: 0 0 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+/* The Facts list as a comfortable list: each fact whole, room around it, its details on one line, its actions at the right
+   end once the pointer or the keyboard is on the row. Compact (this browser's choice, html[data-density]) is two lines. */
+/* The quick views and, with scripts, the density choice share one row (it wraps on a phone). */
+.fbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.fbar > .seg.density { display: none; flex-wrap: nowrap; gap: 0; padding: 3px; border-radius: var(--r-pill); background: var(--raised); }
+.js .fbar > .seg.density { display: inline-flex; }
+.fbar > .seg.density button { flex: none; min-height: 0; padding: 5px 12px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-size: var(--t-meta); font-weight: 600; }
+.fbar > .seg.density button[aria-pressed="true"] { background: var(--surface); color: var(--fg); }
+.fgroup { margin: 32px 0 0; }
+.fgroup h2 { display: flex; align-items: center; gap: 10px; font-size: var(--t-section); font-weight: 650; letter-spacing: -0.015em; margin: 0; padding-bottom: 6px; }
 .fgroup h2 a { color: inherit; }
+.fgroup h2 .n { color: var(--muted); font-weight: 500; font-size: var(--t-sub); letter-spacing: 0; }
 .flist { list-style: none; margin: 0; padding: 0; }
-.frow { padding: 12px 0; border-bottom: 1px solid var(--line); }
-.frow > a { margin: 0; color: var(--fg); font-size: var(--t-body); line-height: 1.5; }
-.fmeta { margin: 4px 0 0; color: var(--muted); font-size: var(--t-meta); }
+.frow { position: relative; margin: 0 -12px; padding: 16px 12px 12px; border-radius: var(--r-inset); transition: background-color 140ms; }
+/* The separator is a straight line the width of the text column (a border would curl with the radius). */
+.frow::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 1px; background: var(--line); pointer-events: none; }
+.frow:last-child::after { display: none; }
+.ftext { margin: 0 0 8px; color: var(--fg); font-size: var(--t-prose); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.frow .rmap { margin: 0 0 8px; font-size: var(--t-prose); line-height: 1.6; }
+.frow.rep .ftext, .frow.rep .rmap dd { color: var(--muted); }
+/* With scripts on, a click on a fact's words changes them where they stand: the text caret says so. */
+.js .flist .frow:not([data-edit]) > .ftext { cursor: text; }
+.fmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-height: 32px; margin: 0; color: var(--muted); font-size: var(--t-meta); }
+.fmeta > span:not(.fact-acts) { min-width: 0; overflow-wrap: anywhere; }
+.fmeta > span:not(.fact-acts):has(+ span:not(.fact-acts))::after { content: "\00b7"; margin-left: 10px; }
+.fmeta .card-link { display: inline; margin: 0; color: inherit; }
 /* B9: a fact's search words, under its meta line. */
 .fact-keys, .sg-keys, .sg-meta { margin: 4px 0 0; color: var(--muted); font-size: var(--t-meta); overflow-wrap: anywhere; }
-.fkind { color: var(--muted); font-size: var(--t-label); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.fkind { color: var(--ink2); font-weight: 600; }
+.fact-acts { margin-left: auto; display: inline-flex; gap: 2px; opacity: 0; transition: opacity 140ms; }
+.frow:focus-within .fact-acts { opacity: 1; }
+.fact-acts a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); color: var(--muted); font-size: var(--t-meta); font-weight: 500; text-decoration: none; }
+.fact-acts a.danger { color: var(--error); }
+@media (hover: none) { .fact-acts { opacity: 1; } }
+/* Compact: two lines of text and tighter rows. */
+html[data-density="compact"] .fgroup { margin-top: 20px; }
+html[data-density="compact"] .flist .frow { padding: 8px 12px 4px; }
+html[data-density="compact"] .flist .ftext { margin-bottom: 2px; font-size: var(--t-sub); line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+html[data-density="compact"] .flist .fmeta { min-height: 26px; }
+html[data-density="compact"] .flist .fact-acts a { min-height: 26px; }
 .rmap { display: grid; grid-template-columns: 4rem 1fr; gap: 3px 10px; margin: 6px 0 0; font-size: var(--t-body); }
 .rmap dt { color: var(--muted); font-size: var(--t-meta); font-weight: 600; padding-top: 2px; }
 .rmap dd { margin: 0; }
 .rmap-full { grid-template-columns: 7.5rem 1fr; margin: 10px 0 14px; }
 .fall { display: inline-block; margin-top: 10px; font-size: var(--t-sub); font-weight: 600; }
+/* Changing a fact's words where they stand (facts.js): the row's text becomes a textarea of the same size, with its count and
+   Cancel and Save under it. The foot is a plain flex row (the global form and .actions rules are not used). */
+html .flist .frow.editing > .ftext, .frow.editing .fact-acts { display: none; }
+.frow.editing::after { display: none; }
+.fed { margin: 0 0 4px; }
+.fed-text { display: block; box-sizing: border-box; width: calc(100% + 22px); min-height: 5.5rem; margin: -11px -11px 0; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--r-inset); background: var(--surface); color: var(--fg); font-size: var(--t-prose); line-height: 1.6; resize: none; overflow: hidden; box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 14%, transparent); }
+.fed-text:focus { outline: none; border-color: var(--focus); }
+html[data-density="compact"] .fed-text { font-size: var(--t-sub); line-height: 1.45; }
+.fed-error { margin: 8px 0 0; overflow-wrap: anywhere; }
+.fed-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 10px 0 6px; color: var(--muted); font-size: var(--t-meta); }
+.fed-count { font-variant-numeric: tabular-nums; }
+.fed-count.over { color: var(--error); font-weight: 600; }
+.fed-btns { margin-left: auto; display: inline-flex; gap: 8px; }
+.fed-btns > button { flex: none; min-height: 32px; padding: 0 14px; font-size: var(--t-meta); }
+/* Under a finger the row's actions and the editor's buttons are a full touch target, in either density. */
+@media (hover: none) { .fact-acts a, html[data-density="compact"] .flist .fact-acts a, .fed-btns > button { min-height: 44px; } }
+/* Forget asks first. */
+.fdlg { width: 420px; max-width: calc(100vw - 2rem); box-sizing: border-box; padding: 22px 24px; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); }
+.fdlg::backdrop { background: var(--scrim); }
+.fdlg h2 { margin: 0 0 6px; font-size: var(--t-headline); font-weight: 650; line-height: 1.3; }
+.fdlg p { margin: 0 0 18px; color: var(--muted); font-size: var(--t-sub); }
+.fdlg p.error { color: var(--error); }
+.fdlg-btns { display: flex; justify-content: flex-end; gap: 8px; }
+.fdlg-btns > button { flex: none; min-height: 36px; }
 @media (min-width: 720px) { form.frow-filters { flex-wrap: nowrap; } }
 .editor .two { display: grid; gap: 1rem; }
 form.danger, section.danger { margin-top: 0.75rem; }
@@ -1076,6 +1130,12 @@ details.fold.fy-more > summary { color: var(--muted); font-weight: 400; }
 .approval-head { margin: 0; color: var(--fg); font-size: var(--t-body); line-height: 1.35; }
 .approval-head .writer { color: var(--fg); font-weight: 600; }
 .approval-head + .meta-line { margin-top: 2px; margin-bottom: 12px; }
+.settle-when { margin: 0 0 12px; color: var(--muted); font-size: var(--t-sub); }
+/* A fact's own page: the line on a profile entry the timer added, with Keep and Undo beside the words. */
+.unconfirmed-line { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; }
+.unconfirmed-line > p { flex: 1 1 16rem; margin: 0; color: var(--ink2); }
+.unconfirmed-acts { display: flex; flex: none; gap: 0.5rem; }
+.unconfirmed-acts button { flex: none; width: auto; min-height: 36px; padding: 0 16px; font-size: var(--t-sub); }
 .approval-card blockquote { border-left: 0; }
 .suggestion blockquote { margin-bottom: 0.625rem; }
 .suggestion blockquote.removed, .suggestion blockquote.removed a { color: var(--muted); }
@@ -1757,6 +1817,12 @@ h2.state { margin: 1.75rem 0 0.5rem; }
 .dl.a i, .dl.a span { color: var(--added); }
 .dl.d { background: color-mix(in srgb, var(--error) 12%, transparent); }
 .dl.d i, .dl.d span { color: var(--error); }
+/* Word-level changes: removed words struck through on a red tint, added words underlined on a green one (the History line colours). */
+.chg { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 0.75rem; }
+.chg del, .dlist del { background: color-mix(in srgb, var(--error) 30%, transparent); color: var(--fg); text-decoration: line-through; padding: 0 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.chg ins, .dlist ins { background: color-mix(in srgb, var(--w-grok) 30%, transparent); color: var(--fg); text-decoration: underline; padding: 0 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.chg-both { margin: 0 0 0.75rem; }
+.chg-both > summary { cursor: pointer; color: var(--muted); font-size: var(--t-meta); margin-bottom: 0.5rem; }
 @media (max-width: 760px) {
   .conflict .two, .hist { grid-template-columns: minmax(0, 1fr); }
   .phint { display: none; }
@@ -1943,6 +2009,14 @@ code.token { display: block; padding: 0.5rem 0.625rem; border-radius: var(--r-in
   .graph-btn:hover { color: var(--g-ink); border-color: var(--g-line-strong); text-decoration: none; filter: none; }
   .project:hover { text-decoration: none; border-color: var(--line-strong); }
   .card-link:hover { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+  .frow:hover { background: var(--raised); }
+  .frow:hover::after { display: none; }
+  .frow.editing:hover { background: transparent; }
+  /* Out of the flow, so every row is as tall at rest: at the right end of the details line, covering what it overlaps. */
+  .fact-acts { position: absolute; right: 12px; bottom: 12px; height: 32px; padding-left: 16px; background: var(--raised); pointer-events: none; }
+  html[data-density="compact"] .flist .fact-acts { bottom: 4px; height: 26px; }
+  .frow:hover .fact-acts, .frow:focus-within .fact-acts { opacity: 1; pointer-events: auto; }
+  .frow:hover .fact-acts a:hover { background: var(--surface); color: var(--fg); }
   .tally:hover { border-color: var(--line-strong); text-decoration: none; }
   .projects a:hover { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
   button:hover, .button:hover { border-color: var(--fg); }
@@ -2359,7 +2433,7 @@ section.danger-zone h2 { color: var(--error); }
 .ir.is-selected { background: var(--surface); border-color: var(--line); }
 .ir-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--accent); }
 .ir-dot.d-disagree { background: var(--accent); }
-.ir-dot.d-tidy { background: none; border: 1.5px solid var(--muted); }
+.ir-dot.d-tidy, .ir-dot.d-settled { background: none; border: 1.5px solid var(--muted); }
 .ir-dot.d-discussion { background: var(--muted); }
 .ir-txt { display: flex; flex-direction: column; min-width: 0; }
 .ir-t { font-weight: 600; overflow-wrap: anywhere; }
