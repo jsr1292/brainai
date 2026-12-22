@@ -4,7 +4,7 @@ import { openDb } from '../db.js';
 import { LearningService } from '../learning/service.js';
 import type { FolderMatch } from '../folders/match.js';
 import { createFakeEmbedder } from '../memory/fakeEmbedder.js';
-import { MAX_ROADMAP, MemoryService } from '../memory/service.js';
+import { HARD_ROADMAP, MAX_ROADMAP, MemoryService } from '../memory/service.js';
 import { MemoryStore } from '../memory/store.js';
 import { parseRoadmap } from '../memory/roadmap.js';
 import { ProjectsService, shellWord } from './service.js';
@@ -159,21 +159,31 @@ test('completeWaiting refuses when the item at that index has different text', a
   assert.equal(roadmapText(memories, 'inflow'), before);
 });
 
-test('completeWaiting drops the earliest-dated Done entries when the roadmap would pass 1,500 characters', async () => {
+test('ticking an item off a roadmap of 1,700 characters keeps every Done entry', async () => {
+  const { memories, projects, now } = make();
+  let content = 'Now: going\nWaiting on you: one last thing; another thing';
+  for (let i = 0; content.length < 1700; i++) content = content.replace(/^(?:Done: (.*)\n)?Now/, (_, d?: string) => `Done: ${d ? `${d}; ` : ''}finished step number ${i} (2026-10-01)\nNow`);
+  await memories.remember({ kind: 'roadmap', project: 'gps-tracklog', content }, ai);
+  const before = parseRoadmap(content).done.length;
+  await projects.completeWaiting('gps-tracklog', 0, 'one last thing', now());
+  assert.equal(parseRoadmap(roadmapText(memories, 'gps-tracklog')).done.length, before + 1);
+});
+
+test('completeWaiting drops the earliest-dated Done entries when the roadmap would pass 1,800 characters', async () => {
   const { memories, projects, now } = make();
   const done = Array.from({ length: 30 }, (_, i) => `finished step number ${String(i).padStart(2, '0')} of the long project (2026-10-${String((i % 28) + 1).padStart(2, '0')})`).join('; ');
   // Ticking an item with a due date, while another item stays waiting, makes the roadmap longer: start just under the limit.
   const tail = '\nNow: still going\nWaiting on you: one last thing (by 2026-11-10); another thing';
   let content = `Done: ${done}${tail}`;
-  while (content.length > MAX_ROADMAP) content = content.replace(/^Done: [^;]+; /, 'Done: ');
-  content = content.replace('Now: still going', `Now: still going${' on'.repeat(Math.floor((MAX_ROADMAP - content.length) / 3))}`);
-  assert.ok(content.length > MAX_ROADMAP - 3);
+  while (content.length > HARD_ROADMAP) content = content.replace(/^Done: [^;]+; /, 'Done: ');
+  content = content.replace('Now: still going', `Now: still going${' on'.repeat(Math.floor((HARD_ROADMAP - content.length) / 3))}`);
+  assert.ok(content.length > HARD_ROADMAP - 3);
   await memories.remember({ kind: 'roadmap', project: 'gps-tracklog', content }, ai);
   const before = parseRoadmap(content).done;
   const earliest = before.reduce((a, b) => (a.date! <= b.date! ? a : b)).text;
   await projects.completeWaiting('gps-tracklog', 0, 'one last thing', now());
   const after = roadmapText(memories, 'gps-tracklog');
-  assert.ok(after.length <= MAX_ROADMAP);
+  assert.ok(after.length <= HARD_ROADMAP);
   const r = parseRoadmap(after);
   assert.deepEqual(r.waiting.map((w) => w.text), ['another thing']);
   assert.equal(r.done.at(-1)!.text, 'one last thing (by 2026-11-10)');
@@ -261,8 +271,8 @@ test('when the roadmap is too long, the earliest-dated Done entries go first, wh
   const filler = 'x'.repeat(60);
   const done = Array.from({ length: 20 }, (_, i) => `step ${String(20 - i).padStart(2, '0')} ${filler} (2026-10-${String(20 - i).padStart(2, '0')})`);
   let content = `Done: ${done.join('; ')}\nNow: going\nWaiting on you: last one (by 2026-11-10); other`;
-  while (content.length > MAX_ROADMAP) { done.pop(); content = `Done: ${done.join('; ')}\nNow: going\nWaiting on you: last one (by 2026-11-10); other`; }
-  content = content.replace('Now: going', `Now: going${' on'.repeat(Math.floor((MAX_ROADMAP - content.length) / 3))}`);
+  while (content.length > HARD_ROADMAP) { done.pop(); content = `Done: ${done.join('; ')}\nNow: going\nWaiting on you: last one (by 2026-11-10); other`; }
+  content = content.replace('Now: going', `Now: going${' on'.repeat(Math.floor((HARD_ROADMAP - content.length) / 3))}`);
   await memories.remember({ kind: 'roadmap', project: 'dossiers', content }, ai);
   const oldest = parseRoadmap(content).done.at(-1)!.text;
   await projects.completeWaiting('dossiers', 0, 'last one', now());
@@ -319,8 +329,8 @@ test('a tick on a full roadmap with nothing left to drop says so in words meant 
   const { memories, projects, now } = make();
   const items = Array.from({ length: 40 }, (_, i) => `waiting item number ${String(i).padStart(2, '0')} to do`);
   let content = `Now: going\nWaiting on you: ${items.join('; ')}`;
-  while (content.length > MAX_ROADMAP) { items.pop(); content = `Now: going\nWaiting on you: ${items.join('; ')}`; }
-  content = content.replace('Now: going', `Now: going${' on'.repeat(Math.floor((MAX_ROADMAP - content.length) / 3))}`);
+  while (content.length > HARD_ROADMAP) { items.pop(); content = `Now: going\nWaiting on you: ${items.join('; ')}`; }
+  content = content.replace('Now: going', `Now: going${' on'.repeat(Math.floor((HARD_ROADMAP - content.length) / 3))}`);
   await memories.remember({ kind: 'roadmap', project: 'dossiers', content }, ai);
   await assert.rejects(projects.completeWaiting('dossiers', 0, items[0]!, now()), isInvalid(/This roadmap is full/));
 });

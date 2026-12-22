@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Clock } from '../clock.js';
 import type { DB } from '../db.js';
+import type { CallOutcome } from '../mcp/callLog.js';
 import { isDay } from './timeRange.js';
 import { isSource, MAX_SOURCE_BY, MAX_SOURCE_NOTE, metaOf } from './factMeta.js';
 import { SupersessionStore } from './supersessions.js';
@@ -789,8 +790,9 @@ export class MemoryStore {
     return new Map(rows.map((r) => [r.project, r.first]));
   }
 
-  logToolCall(client: string, tool: string): void {
-    this.db.prepare('INSERT INTO tool_calls(at, client, tool) VALUES (?, ?, ?)').run(this.ts(), client, tool);
+  logToolCall(client: string, tool: string, call?: CallOutcome & { at: Date }): void {
+    this.db.prepare('INSERT INTO tool_calls(at, client, tool, result, code, ms, chars) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(call?.at.toISOString() ?? this.ts(), client, tool, call?.result ?? null, call?.code ?? null, call?.ms ?? null, call?.chars ?? null);
   }
 
   /** When the first tool call was counted, or null before any. */

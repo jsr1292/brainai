@@ -28,6 +28,7 @@ import { UploadLinks } from './images/uploadLinks.js';
 import { SkillService } from './skills/service.js';
 import { offerBuiltinSkills } from './skills/builtin.js';
 import { TidyService } from './memory/tidyService.js';
+import { Upkeep } from './memory/upkeep.js';
 import { loadSetupOverlay } from './setup/texts.js';
 import { SkillSync } from './skills/sync.js';
 import { PageService } from './pages/service.js';
@@ -178,6 +179,7 @@ if (config.backupDir) scheduleBackups(db, config.backupDir, config.backupKeep, n
 const tidy = new TidyService({ db, store, service, pages, now, cuts: () => ({ related: cut().related, duplicate: cut().duplicate }) });
 const deps: AppDeps = {
   tidy,
+  upkeep: new Upkeep({ store, service, pages, registry, tidy, now }),
   statusDir: config.dataDir, backupKeep: config.backupKeep, backupDir: config.backupDir, db, space: { modelDir: config.modelDir },
   publicUrl: config.publicUrl, allowlist, store, service, registry, projects, discussions, growth, reviews, pages, images, diagramChecks, uploadLinks, setupOverlay: loadSetupOverlay(config.overlayDir), skills, skillSync: new SkillSync(db, now, skills), notes, devices, folders, imports: new ImportLog(db, now), learning, graph, provider, owner, sessions, limiter, clients, now,
   trustCfConnectingIp: config.trustCfConnectingIp, askCommands: () => config.askCommands, localMode: config.localMode, appSecret: config.appSecret,

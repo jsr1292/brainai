@@ -47,6 +47,7 @@ import { servedToolNames } from '../mcp/server.js';
 import { mcpServerFor } from './mcpFor.js';
 import type { SkillService } from '../skills/service.js';
 import type { TidyService } from '../memory/tidyService.js';
+import type { Upkeep } from '../memory/upkeep.js';
 import type { SkillSync } from '../skills/sync.js';
 import type { SetupOverlay } from '../setup/texts.js';
 import { MAX_SKILL_BYTES, MAX_SKILL_DESCRIPTION } from '../skills/types.js';
@@ -114,6 +115,8 @@ export interface AppDeps {
   skills: SkillService;
   /** B2: assistant-run tidy sessions: the proposals that wait in the Inbox. */
   tidy: TidyService;
+  /** What tidy_session returns without a project (the weekly upkeep run). */
+  upkeep: Upkeep;
   /** The skills sync with devices (round 2 §17c). */
   skillSync: SkillSync;
   /** The owner's setup lines and setup number (overlay/setup.json), when there is one. */

@@ -31,6 +31,17 @@ export interface Flag extends Reasons { pageId: string; project: string | null; 
 /** `canRead`: what the connection asking may read (reasons are filtered before the thresholds). `hints`: name sections. */
 export interface FreshScope { canRead?: (m: Memory) => boolean; hints?: boolean }
 
+/**
+ * What happened to a fact's text after `t`: saved ('new', which wins) or changed, with when and by whom; null when
+ * neither. The text as of t is what the first change after t replaced; A→B→A, a relabel, new search words or a delete
+ * undone never differ.
+ */
+export function textAfter(m: Memory, history: HistoryEntry[] | undefined, t: string): { why: 'new' | 'changed'; at: string; by: string } | null {
+  if (m.createdAt > t) return { why: 'new', at: m.createdAt, by: m.createdBy };
+  const first = history?.find((h) => h.changedAt > t);
+  return first && first.content !== m.content ? { why: 'changed', at: first.changedAt, by: first.changedBy } : null;
+}
+
 const byEvent = <T extends { at: string; id: string }>(a: T, b: T) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id);
 
 /** The flag for these reasons, or null under both thresholds. `since` is when the first threshold was reached. */
@@ -210,13 +221,8 @@ export class Freshness {
     const out: NewerDecision[] = [];
     for (const m of pf.decisions) {
       if (linked.has(m.id) || (scope.canRead && !scope.canRead(m))) continue;
-      if (m.createdAt > t) {
-        out.push({ id: m.id, why: 'new', at: m.createdAt, createdAt: m.createdAt, by: m.createdBy, text: m.content, nearSection: null });
-        continue;
-      }
-      // The text as of t is what the first change after t replaced; A→B→A, a relabel or a delete undone never differ.
-      const first = pf.history.get(m.id)?.find((h) => h.changedAt > t);
-      if (first && first.content !== m.content) out.push({ id: m.id, why: 'changed', at: first.changedAt, createdAt: m.createdAt, by: first.changedBy, text: m.content, nearSection: null });
+      const after = textAfter(m, pf.history.get(m.id), t);
+      if (after) out.push({ id: m.id, ...after, createdAt: m.createdAt, text: m.content, nearSection: null });
     }
     return out.sort(byEvent);
   }

@@ -18,6 +18,7 @@ import { ensureEmbeddings, modelOf } from './memory/reembed.js';
 import { startReranker, type Reranker } from './memory/reranker.js';
 import { exportMarkdown } from './memory/exportMarkdown.js';
 import { formatTidyStats, tidyStats } from './memory/tidyStats.js';
+import { callStats, formatCallStats } from './memory/callStats.js';
 import { comparePaired, formatReport, parseCases, runRecallTest } from './memory/recallTest.js';
 import { DEFAULT_LIMIT, MemoryService } from './memory/service.js';
 import { MemoryStore } from './memory/store.js';
@@ -321,6 +322,13 @@ async function tidyStatsCommand({ db, args = [] }: CliContext): Promise<void> {
   console.log(formatTidyStats(await tidyStats(db, project)));
 }
 
+/** `cli call-stats [days]`: how the tool calls of the last days went (default 7). Changes nothing. */
+async function callStatsCommand({ db, args = [] }: CliContext): Promise<void> {
+  const days = Number(args[0] ?? 7);
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Usage: cli call-stats [days] (1 to 365)');
+  console.log(formatCallStats(callStats(db, days)));
+}
+
 export const COMMANDS: Record<string, (ctx: CliContext) => Promise<void>> = {
   freshness,
   'export-brain': exportBrain,
@@ -332,6 +340,7 @@ export const COMMANDS: Record<string, (ctx: CliContext) => Promise<void>> = {
   clients,
   'recall-test': recallTest,
   'tidy-stats': tidyStatsCommand,
+  'call-stats': callStatsCommand,
   export: exportCommand,
 };
 

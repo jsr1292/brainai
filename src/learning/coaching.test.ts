@@ -15,6 +15,9 @@ import { loggedIn, makeGrowth, makePages, makeService, startTestApp } from '../t
 import { LearningService } from './service.js';
 import { COACHING_SWITCH, coachingOn } from './coaching.js';
 
+/** Migration 49 added these columns to the tool-call log, undone for the same reason as 48's below. */
+const UNDO_49 = ['result', 'code', 'ms', 'chars'].map((c) => `ALTER TABLE tool_calls DROP COLUMN ${c};`).join(' ');
+
 /** Migration 48 added these columns; going back to schema 43 means undoing it too, or migrating forward again adds them twice. */
 const UNDO_48 = ['resolved_by', 'result_memory_id', 'waiting_since', 'owner_touched', 'vector'].map((c) => `ALTER TABLE profile_suggestions DROP COLUMN ${c};`).join(' ');
 
@@ -36,7 +39,7 @@ for (const [label, insert] of [
     const db = openDb(path);
     db.exec(insert);
     // Back to schema 43 with the switch undone, then migrate again.
-    db.exec(`DELETE FROM brain_switches WHERE name = 'developer_coaching'; ALTER TABLE discussions DROP COLUMN opened_grant; ALTER TABLE discussion_posts DROP COLUMN grant_id; ${UNDO_48} UPDATE schema_version SET version = 43`);
+    db.exec(`DELETE FROM brain_switches WHERE name = 'developer_coaching'; ALTER TABLE discussions DROP COLUMN opened_grant; ALTER TABLE discussion_posts DROP COLUMN grant_id; ${UNDO_48} ${UNDO_49} UPDATE schema_version SET version = 43`);
     db.close();
     const again = openDb(path);
     assert.equal(switchOf(again), 'on');
@@ -50,7 +53,7 @@ test('migration 44: a brain with only growth observations stays off', (t) => {
   const path = join(dir, 'memory.db');
   const db = openDb(path);
   db.exec("INSERT INTO observations(id, kind, area, summary, embedding, created_at, created_by, last_evidence_at) VALUES ('o1','strength','testing','x', zeroblob(4), '2026-01-01', 'Claude', '2026-01-01')");
-  db.exec(`DELETE FROM brain_switches WHERE name = 'developer_coaching'; ALTER TABLE discussions DROP COLUMN opened_grant; ALTER TABLE discussion_posts DROP COLUMN grant_id; ${UNDO_48} UPDATE schema_version SET version = 43`);
+  db.exec(`DELETE FROM brain_switches WHERE name = 'developer_coaching'; ALTER TABLE discussions DROP COLUMN opened_grant; ALTER TABLE discussion_posts DROP COLUMN grant_id; ${UNDO_48} ${UNDO_49} UPDATE schema_version SET version = 43`);
   db.close();
   const again = openDb(path);
   assert.equal(switchOf(again), null);

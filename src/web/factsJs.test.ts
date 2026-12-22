@@ -38,6 +38,11 @@ test('countText writes "186 / 1,000" and is over only past the limit', () => {
   assert.equal(f.countText(0, 1000).over, false);
 });
 
+test('countText shows the told limit and is over only past the accepted one', () => {
+  assert.deepEqual(f.countText(1150, 1000, 1200), { text: '1,150 / 1,000', over: false });
+  assert.equal(f.countText(1201, 1000, 1200).over, true);
+});
+
 test('afterSave maps 200, 409, 400 and 404', () => {
   assert.deepEqual(f.afterSave(200, { row: '<li>x</li>' }), { kind: 'row', row: '<li>x</li>' });
   assert.deepEqual(f.afterSave(409, { error: 'changed', base: 'B2', current: 'now' }), { kind: 'conflict', error: 'changed', base: 'B2', current: 'now' });

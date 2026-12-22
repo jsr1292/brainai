@@ -7,14 +7,16 @@ import { NoteService } from '../pages/notes.js';
 import { makeGrowth, makePages, makeService } from '../testing/helpers.js';
 import type { Memory } from '../memory/types.js';
 import { buildMcpServer } from './server.js';
+import type { Embedder } from '../memory/embedder.js';
+import { GEMMA_PROFILE } from '../memory/embeddingProfile.js';
 
 const owner = { type: 'owner' } as const;
 
-function setup() {
-  const given = makeService();
+function setup(opts: Parameters<typeof makeService>[0] = {}) {
+  const given = makeService(opts);
   const { service, db } = given;
   const growth = makeGrowth(given);
-  const pages = makePages(given);
+  const pages = makePages(given, undefined, { embedder: opts.embedder });
   const notes = new NoteService(db, pages, () => new Date());
   const connect = async (name: string, access: 'full' | 'projects' = 'full', projects?: string[]) => {
     const [ct, st] = InMemoryTransport.createLinkedPair();
@@ -140,42 +142,43 @@ test('the close-facts nudge lists at most two facts, and only those above a floo
   assert.equal(dataOf(r.text).at(-1).close_facts.length, 2, 'three or more are above the cut-off, so exactly two are listed');
 });
 
-test('project_brief marks two close decisions with may_conflict_with and says how to settle them; far, flagged and status facts are not marked', async () => {
-  const { service, connect, save } = setup();
-  const a = await save('The media server listens on port 3000 behind the reverse proxy');
-  const b = await save('The media server listens on port 3100 behind the proxy');
-  const far = await save('Nightly backups copy everything offsite');
-  await service.remember({ kind: 'summary', content: 'homelab status: the media server listens on port 3100 behind the proxy now', project: 'homelab' }, owner);
+/** Facts whose vectors sit at a chosen similarity to the fact that begins "New" (the real profile's cut-offs). */
+function setupAt(similarities: Record<string, number>) {
+  const names = Object.keys(similarities);
+  const embedder: Embedder = {
+    async embed(text) {
+      const v = new Float32Array(names.length + 1);
+      const i = names.findIndex((n) => text.startsWith(n));
+      if (i < 0) v[0] = 1;
+      else { v[0] = similarities[names[i]!]!; v[i + 1] = Math.sqrt(1 - v[0] ** 2); }
+      return v;
+    },
+  };
+  return setup({ embedder, serviceOpts: {
+    duplicateThreshold: GEMMA_PROFILE.duplicate, minRecallSimilarity: GEMMA_PROFILE.minRecall, recallConfidentSimilarity: GEMMA_PROFILE.confident,
+    closeFacts: GEMMA_PROFILE.closeFacts, closeNudge: GEMMA_PROFILE.closeNudge,
+  } });
+}
+
+test('after a save, a fact just above the cut-off is listed as close and one just below is not', async () => {
+  const { connect, save } = setupAt({ Above: 0.705, Below: 0.695 });
+  const above = await save('Above: the media server listens on port 3000');
+  await save('Below: the media server logs to the NAS');
   const c = await connect('Claude Code');
-  const r = await c.call('project_brief', { project: 'homelab' });
-  assert.match(r.text, /Facts marked may_conflict_with are close to each other\. If a pair can't both be true, call flag_disagreement in this turn/);
-  assert.match(r.text, /if one replaces or repeats the other, update_memory with supersedes; if both are true, leave them\./);
-  const d = dataOf(r.text);
-  const row = (id: string) => d.decisions.find((x: any) => x.id === id);
-  assert.deepEqual(row(a.id).may_conflict_with, [b.id]);
-  assert.deepEqual(row(b.id).may_conflict_with, [a.id]);
-  assert.equal(row(far.id).may_conflict_with, undefined);
-  assert.ok(d.statuses.every((x: any) => x.may_conflict_with === undefined), 'statuses are never marked');
-
-  await c.call('flag_disagreement', { a: a.id, b: b.id, why: 'Two different ports' });
-  const after = await c.call('project_brief', { project: 'homelab' });
-  assert.doesNotMatch(after.text, /may_conflict_with/, 'a flagged pair carries disagrees_with instead');
-
-  const ro = await connect('Grok', 'projects', ['homelab']);
-  const third = await save('The media server listens on port 3200 behind the proxy');
-  const full = dataOf((await c.call('project_brief', { project: 'homelab' })).text);
-  assert.ok(full.decisions.find((x: any) => x.id === third.id).may_conflict_with?.length > 0, 'the full connection marks the new close fact');
-  assert.doesNotMatch((await ro.call('project_brief', { project: 'homelab' })).text, /may_conflict_with/, 'a read-only connection cannot flag, so nothing is marked');
+  const r = await c.call('remember', { kind: 'decision', project: 'homelab', content: 'New: the media server listens on port 3100' });
+  assert.match(r.text, /Close facts follow as data/);
+  assert.deepEqual(dataOf(r.text).at(-1).close_facts.map((f: any) => f.id), [above.id]);
 });
 
-test('recall marks two close facts it returns with may_conflict_with', async () => {
-  const { connect, save } = setup();
-  const a = await save('The media server listens on port 3000 behind the reverse proxy');
-  const b = await save('The media server listens on port 3100 behind the proxy');
+test('recall and project_brief never mark close facts with may_conflict_with', async () => {
+  const { connect, save } = setupAt({ Near: 0.75 });
+  await save('New: the media server listens on port 3100');
+  await save('Near: the media server listens on port 3000');
   const c = await connect('Claude Code');
-  const r = await c.call('recall', { query: 'which port does the media server listen on', project: 'homelab', kind: 'decision' });
-  assert.match(r.text, /Facts marked may_conflict_with are close to each other/);
-  const rows = dataOf(r.text);
-  assert.deepEqual(rows.find((x: any) => x.id === a.id).may_conflict_with, [b.id]);
-  assert.deepEqual(rows.find((x: any) => x.id === b.id).may_conflict_with, [a.id]);
+  for (const [tool, args] of [['recall', { query: 'media server port', project: 'homelab' }], ['project_brief', { project: 'homelab' }]] as const) {
+    const r = await c.call(tool, args);
+    assert.equal(r.isError, false);
+    assert.match(r.text, /Near: the media server/);
+    assert.doesNotMatch(r.text, /may_conflict_with/, tool);
+  }
 });

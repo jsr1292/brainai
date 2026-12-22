@@ -69,7 +69,8 @@ your own settings; the plugin contains no address. Change it later in \`/config\
 - **MCP server \`brainai\`**: \`${URL_REF}\`, over HTTP with OAuth.
 - **Hooks** (Node built-ins only, nothing leaves your computer): SessionStart tells the session to load your profile and
   the project briefing, and says so when a BrainAI app on this computer isn't answering yet; Stop and PreCompact remind
-  it to save decisions and status after real work.
+  it to save decisions and status after real work. A save that fails because the memory cannot be reached is kept in
+  \`~/.brainai/outbox\` and handed back to the assistant to send again when the memory answers.
 - **Skills**: \`brainai-memory\` (how to use the memory) and \`harvest-session\` (send a session's lasting facts to your
   Inbox for approval).
 
@@ -105,19 +106,23 @@ export function buildPlugins(root: string): void {
       },
     },
   }));
-  write(join(out, '.mcp.json'), json({ mcpServers: { brainai: { type: 'http', url: URL_REF } } }));
+  // A call gives up after 30 seconds, so an unreachable memory does not hold up the work: long enough for a first search that loads the model.
+  write(join(out, '.mcp.json'), json({ mcpServers: { brainai: { type: 'http', url: URL_REF, timeout: 30_000 } } }));
 
   const node = (script: string) => ({ type: 'command', command: 'node', args: [`\${CLAUDE_PLUGIN_ROOT}/hooks/${script}`], timeout: 10 });
   write(join(out, 'hooks', 'hooks.json'), json({
-    description: 'BrainAI save reminders: load the profile at session start, remind to save after real work.',
+    description: 'BrainAI save reminders: load the profile at session start, remind to save after real work, keep a save that could not reach the memory.',
     hooks: {
       SessionStart: [{ matcher: 'startup|clear|compact', hooks: [node('memory-start.mjs')] }],
       Stop: [{ hooks: [node('memory-save.mjs')] }],
       PreCompact: [{ hooks: [node('memory-save.mjs')] }],
+      PostToolUseFailure: [{ matcher: 'mcp__.+__(remember|update_memory)', hooks: [node('memory-outbox.mjs')] }],
+      PostToolUse: [{ matcher: 'mcp__.+__(load_profile|project_brief|recall|remember|update_memory)', hooks: [node('memory-outbox.mjs')] }],
     },
   }));
   write(join(out, 'hooks', 'memory-start.mjs'), compileHook(readFileSync(join(repo, 'src/hooks/memoryStart.ts'), 'utf8')));
   write(join(out, 'hooks', 'memory-save.mjs'), compileHook(readFileSync(join(repo, 'src/hooks/memorySave.ts'), 'utf8')));
+  write(join(out, 'hooks', 'memory-outbox.mjs'), compileHook(readFileSync(join(repo, 'src/hooks/memoryOutbox.ts'), 'utf8')));
 
   write(join(out, 'skills', 'harvest-session', 'SKILL.md'), readFileSync(join(repo, 'src/skills/builtin/harvest-session.md'), 'utf8'));
   write(join(out, 'skills', 'brainai-memory', 'SKILL.md'), memorySkill());

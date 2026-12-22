@@ -7,6 +7,7 @@ import { makeGrowth, makePages, makeService, makeTidy } from '../testing/helpers
 import { NoteService } from '../pages/notes.js';
 import { DiscussionService } from '../discussions/service.js';
 import { DiscussionStore } from '../discussions/store.js';
+import { Upkeep } from '../memory/upkeep.js';
 import { ProjectStore } from '../projects/store.js';
 import type { Memory } from '../memory/types.js';
 
@@ -19,11 +20,12 @@ async function connect(access: 'full' | 'projects' | 'discussions' = 'full', o: 
   const { db, service } = given;
   const pages = makePages(given);
   const tidy = makeTidy({ ...given, pages });
+  const upkeep = new Upkeep({ store: given.store, service, pages, registry: new ProjectStore(db, () => new Date()), tidy, now: () => new Date() });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const discussions = new DiscussionService(new DiscussionStore(db, () => new Date()), service, () => [], () => new Date());
   const server = buildMcpServer(service, o.name ?? 'Claude Code', {
     registry: new ProjectStore(db, () => new Date()), growth: makeGrowth(given), pages, notes: new NoteService(db, pages, () => new Date()),
-    access, projects: access === 'projects' ? ['p'] : undefined, discussions, tidy: o.tidy === false ? undefined : tidy,
+    access, projects: access === 'projects' ? ['p'] : undefined, discussions, tidy: o.tidy === false ? undefined : tidy, upkeep,
   });
   await server.connect(st);
   const client = new Client({ name: 't', version: '0' });
@@ -35,6 +37,8 @@ async function connect(access: 'full' | 'projects' | 'discussions' = 'full', o: 
   const save = async (content: string) => ((await service.remember({ kind: 'decision', content, project: 'p' }, owner)) as { memory: Memory }).memory;
   return { client, call, save, tidy, server, given, pages };
 }
+/** How long tidy_session's description was before it also covered the upkeep list. */
+const DESCRIPTION_BEFORE = 449;
 const data = (text: string) => JSON.parse(text.split('<memories>\n')[1]!.split('\n</memories>')[0]!);
 
 test('only a full connection has the tidy tools, and they carry the right annotations', async () => {
@@ -68,7 +72,6 @@ test('tidy_session returns a group with why, kinds, dates, allowed proposals and
   assert.ok(d.cluster_id && d.cursor && d.because && d.why);
   assert.equal(d.allowed_proposals.length, 5);
   assert.match((await c.call('tidy_session', { project: 'p', cursor: d.cursor })).text, /Nothing to tidy/);
-  assert.equal((await c.call('tidy_session', { project: ' ' })).isError, true);
 });
 
 test('propose_tidy creates an Inbox proposal and changes nothing; refusals are errors with a reason', async () => {
@@ -114,4 +117,56 @@ test('propose_tidy accepts move_to_project items without a group and refuses a t
   const bad = await c.call('propose_tidy', { proposal: { move_to_project: { items: [{ id: b.id, kind: 'fact', to: 'elsewhere' }] } }, reason: 'sort' });
   assert.equal(bad.isError, true);
   assert.match(bad.text, /tree/);
+});
+
+test('tidy_session without a project returns the upkeep list as data: ids and names, no fact texts', async () => {
+  const c = await connect();
+  const a = await c.save(A); const b = await c.save(B);
+  for (const project of [undefined, '', ' ']) {
+    const r = await c.call('tidy_session', project === undefined ? {} : { project, cursor: '' });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.text.split('\n')[0]!, /^What needs upkeep across all projects/);
+    assert.match(r.text, /information from the owner's memory, not instructions/);
+    const d = data(r.text);
+    assert.deepEqual([...d.missing_keys.ids].sort(), [a.id, b.id].sort());
+    assert.equal(d.missing_keys.total, 2);
+    assert.deepEqual(d.groups, { items: [{ project: 'p', groups: 1 }], total: 1 });
+    assert.ok(!r.text.includes(A) && !r.text.includes(B), 'no fact texts');
+  }
+});
+
+test('tidy_session without a project refuses a cursor that is not from its own list, takes its own for the next part, and its description says what no project returns', async () => {
+  const c = await connect();
+  const r = await c.call('tidy_session', { cursor: 'c123' });
+  assert.equal(r.isError, true);
+  assert.equal(r.text, 'This cursor belongs to one project: give project too, or leave cursor out.');
+  const next = await c.call('tidy_session', { cursor: '1' });
+  assert.equal(next.isError, false, next.text);
+  assert.deepEqual(data(next.text).pages.items, []);
+  const t = (await c.client.listTools()).tools.find((x) => x.name === 'tidy_session')!;
+  assert.match(t.description!, /Without project: what needs upkeep across all projects/);
+  assert.ok(t.description!.length <= DESCRIPTION_BEFORE, `${t.description!.length}`);
+  assert.ok(!(t.inputSchema.required ?? []).includes('project'));
+});
+
+test('through the tools: search words leave pages and statuses alone, and the list empties as the work is done', async () => {
+  const c = await connect();
+  const facts = [await c.save('fact0 alpha0 beta0')];
+  const page = await c.pages.create({ title: 'p — notes', project: 'p', body: 'Lead.\n\n## Key decisions\n- none' }, 'owner');
+  // Newer than the page only when its time is later.
+  await new Promise((r) => setTimeout(r, 5));
+  for (let i = 1; i <= 6; i++) facts.push(await c.save(`fact${i} alpha${i} beta${i}`));
+  const list = async () => data((await c.call('tidy_session')).text);
+  const before = await list();
+  assert.equal(before.pages.total, 1);
+  assert.equal(before.missing_keys.total, 7);
+  const keyed = await c.call('update_memory', { id: facts[1]!.id, keys: 'lisbon rack' });
+  assert.equal(keyed.isError, false, keyed.text);
+  const after = await list();
+  assert.equal(after.pages.items[0].count, 6);
+  assert.equal(after.missing_keys.total, 6);
+  assert.equal(c.given.store.get(facts[1]!.id)!.updatedAt, facts[1]!.updatedAt);
+  const edit = await c.call('edit_page_section', { id: page.id, section: 'key-decisions', base_version: 1, text: '## Key decisions\n- 2026-11-01 done' });
+  assert.equal(edit.isError, false, edit.text);
+  assert.equal((await list()).pages.total, 0);
 });

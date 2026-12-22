@@ -215,6 +215,7 @@ Anything personal lives in `overlay/`, which is never committed and never touche
   moving to a server.
 - `docs/CLOUD.md`: running BrainAI on a rented server.
 - `docs/IMPORT.md`: bringing in what you already have.
+- `docs/KEEPER.md`: a weekly scheduled run in Claude that keeps pages, statuses and search words up to date.
 - `docs/ARCHITECTURE.md`: how it is built.
 - `docs/BENCHMARK.md`: how well recall finds things, measured on LoCoMo and LongMemEval.
 - `docs/LIFECYCLE-EVAL.md`: the end-to-end memory loop with real assistants, failures included.

@@ -243,8 +243,9 @@ test('a too-long decision is refused with the number of characters to cut to', a
   const { svc } = setup();
   const d = svc.open(who('Claude Code', 'Opus'), { title: 'T', question: 'Q' });
   const prefixLen = `Decision (discussion "T", 2026-10-19): `.length;
-  await assert.rejects(svc.close('owner', d.id, { decision: 'a'.repeat(1001) }), code('invalid', new RegExp(`shorten it to ${1000 - prefixLen} characters`)));
-  await svc.close('owner', d.id, { decision: 'a'.repeat(1000 - prefixLen) });
+  // Accepted up to 1,200 characters; the refusal names the room under the told 1,000.
+  await assert.rejects(svc.close('owner', d.id, { decision: 'a'.repeat(1201 - prefixLen) }), code('invalid', new RegExp(`shorten it to ${1000 - prefixLen} characters`)));
+  await svc.close('owner', d.id, { decision: 'a'.repeat(1200 - prefixLen) });
 });
 
 test('a closed discussion takes no notes, rounds, ask changes or second close', async () => {

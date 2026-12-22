@@ -112,8 +112,6 @@ test('L1 a re-stated quote is recorded as given, even when it was a no-op at hol
 });
 
 test('the held row stores the claim: not given is null, given \'\' is \'\', a value is the value', async () => {
-  const { service } = make();
-  const m = (await service.remember(dec(B2, { source: 'owner_said', sourceNote: 'B2 it is' }), claude) as any).memory;
   const cases: [any, any, any][] = [
     [{ keys: 'a' }, null, null],
     [{ keys: 'b', meta: { source: 'inferred' } }, 'inferred', null],
@@ -123,6 +121,9 @@ test('the held row stores the claim: not given is null, given \'\' is \'\', a va
     [{ keys: 'f', meta: { source: 'owner_said', sourceNote: 'q' } }, 'owner_said', 'q'],
   ];
   for (const [input, source, note] of cases) {
+    // A fact of its own: a follow-up on the same one would keep the claim of the change still waiting.
+    const { service } = make();
+    const m = (await service.remember(dec(B2, { source: 'owner_said', sourceNote: 'B2 it is' }), claude) as any).memory;
     const r = await service.update(m.id, input, claude, HOLD) as any;
     assert.equal(r.suggestion.source, source, JSON.stringify(input));
     assert.equal(r.suggestion.sourceNote, note, JSON.stringify(input));

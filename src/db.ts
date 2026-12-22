@@ -795,6 +795,17 @@ ALTER TABLE profile_suggestions ADD COLUMN vector BLOB;
 UPDATE profile_suggestions SET waiting_since = strftime('%Y-%m-%dT%H:%M:%fZ','now'), owner_touched = 1 WHERE status = 'pending';
 `;
 
+/**
+ * The tool-call log also says how each call went: ok, refused (the assistant can fix it) or error, a short fixed code, the
+ * duration and the length of the reply's text. Never any text of a call. NULL on calls logged before this.
+ */
+const MIGRATION_49 = `
+ALTER TABLE tool_calls ADD COLUMN result TEXT CHECK (result IN ('ok','refused','error'));
+ALTER TABLE tool_calls ADD COLUMN code TEXT;
+ALTER TABLE tool_calls ADD COLUMN ms INTEGER;
+ALTER TABLE tool_calls ADD COLUMN chars INTEGER;
+`;
+
 const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] = [
   { version: 1, sql: MIGRATION_1 },
   { version: 2, sql: MIGRATION_2 },
@@ -845,6 +856,7 @@ const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] 
   { version: 46, sql: MIGRATION_46 },
   { version: 47, sql: MIGRATION_47 },
   { version: 48, sql: MIGRATION_48 },
+  { version: 49, sql: MIGRATION_49 },
 ];
 
 /**

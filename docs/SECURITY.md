@@ -101,7 +101,7 @@ Three brain-wide opt-in switches in Settings (`Developer coaching`: 3 tools; `Di
 **"Saves wait for me" deliberately does not hold `propose_skill`, `propose_tidy`, `open_discussion` and `reply_to_discussion`.** The first two are proposals the owner must approve anyway;
 the discussion tools are posts the owner reads. They are still stopped by Pause all saves.
 
-**Bookkeeping writes that happen even when paused** (they store no assistant-supplied content): the `tool_calls` usage row (`src/mcp/server.ts:391` runs before the pause check),
+**Bookkeeping writes that happen even when paused** (they store no assistant-supplied content): the `tool_calls` usage row (`src/mcp/server.ts`, written after every call, paused or not: time, app name, tool, whether it worked, a short fixed code, duration and reply size; never any text of the call),
 `last_recalled_at` on recalled facts, the setup version `load_profile` records on the grant, load records for `load_skill`, and `oauth_grants.last_used_at`.
 `weekly_review` used to store a weekly snapshot while paused; that is fixed (while paused the week is built for the call and shown, but not stored). Read-only grants may still cause the derived snapshot to be built when saving is on; accepted (derived from stored data, no assistant text).
 
@@ -264,6 +264,7 @@ hostile names in a restored database refused; export with hostile titles and a p
 - The second backup folder (`BackupCopy`) and a user-chosen backup folder (for example a synced cloud folder) are only as private as the user's choice; files are 0600 but a sync service sees them. The off-site copy's encryption is in `scripts/` and was not reviewed here.
 - Restore does not screen row content (area 3), and a hostile archive of very many entries costs time and disk before it is refused or restored (bounded by the 4 GiB upload cap); it is owner-initiated.
 - Restore on the CLI/server path assumes the server is stopped.
+- Claude Code's outbox hook keeps saves that could not reach the server as plain text in `~/.brainai/outbox` (0600 files in a 0700 folder) for up to 14 days. The server never saw them, so its secret check has not run on them; it runs when they are sent. Removing BrainAI leaves the folder.
 
 ## 9. Rendering: stored XSS
 

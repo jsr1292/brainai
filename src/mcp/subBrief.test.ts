@@ -127,9 +127,9 @@ test('a read-only grant on a parent hides children it cannot read from sub_proje
 test('with 40 decisions per level the brief stays in budget: the nearest parent is listed, the rest counted, the newest own decisions in full', async () => {
   const s = await setup();
   for (let i = 0; i < 40; i++) {
-    await s.save('decision', `OWN${i} ${'x'.repeat(40)}`, BRANCH);
-    await s.save('decision', `GRP${i} ${'y'.repeat(40)}`, GROUP);
-    await s.save('decision', `ROT${i} ${'z'.repeat(40)}`, ROOT);
+    await s.save('decision', `OWN${i} ${'x'.repeat(50)}`, BRANCH);
+    await s.save('decision', `GRP${i} ${'y'.repeat(50)}`, GROUP);
+    await s.save('decision', `ROT${i} ${'z'.repeat(50)}`, ROOT);
   }
   const text = await (await s.connect())('project_brief', { project: BRANCH });
   const d = dataOf(text);

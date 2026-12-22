@@ -19,6 +19,7 @@ import { ReviewService } from '../review/service.js';
 import { ReviewStore } from '../review/store.js';
 import { SkillService } from '../skills/service.js';
 import { makeGrowth, makePages, makeService, makeTidy } from '../testing/helpers.js';
+import { Upkeep } from '../memory/upkeep.js';
 import { mcpServerFor } from '../web/mcpFor.js';
 import {
   DISCUSSIONS_ONLY_INSTRUCTIONS,
@@ -69,6 +70,7 @@ function makeFullEnv(t: test.TestContext) {
   }, now, () => {});
   const skills = new SkillService(db, now);
   const tidy = makeTidy({ db, store, service, pages }, now);
+  const upkeep = new Upkeep({ store, service, pages, registry, tidy, now });
   const publicUrl = new URL('https://memory.example.com');
 
   const connect = async (opts: { access?: 'full' | 'discussions' | 'projects'; projects?: string[]; coaching?: boolean; discussionsEnabled?: boolean; sharedSkills?: boolean } = {}) => {
@@ -88,6 +90,7 @@ function makeFullEnv(t: test.TestContext) {
       reviews,
       skills,
       tidy,
+      upkeep,
       access: opts.access ?? 'full',
       projects: opts.projects,
       coaching: opts.coaching,
@@ -104,7 +107,7 @@ function makeFullEnv(t: test.TestContext) {
     return { client, listTools, names, call };
   };
 
-  return { service, store, skills, registry, growth, learning, pages, notes, images, diagramChecks, uploadLinks, publicUrl, discussions, reviews, tidy, connect };
+  return { service, store, skills, registry, growth, learning, pages, notes, images, diagramChecks, uploadLinks, publicUrl, discussions, reviews, tidy, upkeep, connect };
 }
 
 test('operatingRules: every combination has continuous numbering and drops the right rules and phrases', () => {
@@ -279,6 +282,7 @@ test('mcpServerFor reads the discussions and shared_skills switches per connecti
     publicUrl: env.publicUrl,
     skills: env.skills,
     tidy: env.tidy,
+    upkeep: env.upkeep,
     provider: { grantSavesWait: () => false },
     projects: { healthFor: () => null, healthAll: () => new Map() },
     now: () => NOW,

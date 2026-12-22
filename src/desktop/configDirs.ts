@@ -33,10 +33,10 @@ export const claudeJsonPath = (env: DirEnv): string => (configDir(env, 'CLAUDE_C
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * The commands in Claude Code's settings that run BrainAI's two hook scripts: those in this Claude folder's hooks folder (either
+ * The commands in Claude Code's settings that run BrainAI's hook scripts: those in this Claude folder's hooks folder (either
  * kind of slash, any letter case), and the legacy `.claude/hooks` form. A memory-save.mjs in some other folder is someone else's.
  */
 export function claudeHookCommand(env: DirEnv): RegExp {
   const dir = join(claudeDir(env), 'hooks').split(/[\\/]+/).filter(Boolean).map(escape).join('[\\\\/]');
-  return new RegExp(`(?:${dir}|\\.claude[\\\\/]hooks)[\\\\/]memory-(?:start|save)\\.mjs`, 'i');
+  return new RegExp(`(?:${dir}|\\.claude[\\\\/]hooks)[\\\\/]memory-(?:start|save|outbox)\\.mjs`, 'i');
 }

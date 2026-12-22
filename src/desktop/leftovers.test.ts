@@ -129,3 +129,21 @@ test('hooksPresent ignores team-memory-save.mjs in settings.json', () => {
   writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node ~/team/team-memory-save.mjs' }] }] } }));
   assert.deepEqual(removeHooks({ home: h }, true), { removed: [], kept: null });
 });
+
+test('removeHooks also takes out a memory-outbox.mjs hook that was added by hand, and its script', () => {
+  const h = home();
+  const settings = join(h, '.claude', 'settings.json');
+  const entry = [{ matcher: 'mcp__.+__remember', hooks: [{ type: 'command', command: 'node ~/.claude/hooks/memory-outbox.mjs' }] }];
+  writeFileSync(join(h, '.claude', 'hooks', 'memory-outbox.mjs'), '// outbox');
+  writeFileSync(settings, JSON.stringify({ theme: 'dark', hooks: { PostToolUse: entry, PostToolUseFailure: entry } }));
+  assert.equal(removeHooks({ home: h }, false).kept, null);
+  assert.equal(existsSync(join(h, '.claude', 'hooks', 'memory-outbox.mjs')), false);
+  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { theme: 'dark' });
+});
+
+test('removeHooks: the outbox hook alone counts as ours, and the note for a settings.json it cannot read names it', () => {
+  const h = mkdtempSync(join(tmpdir(), 'brainai-left-'));
+  mkdirSync(join(h, '.claude'), { recursive: true });
+  writeFileSync(join(h, '.claude', 'settings.json'), '{ // comment\n "c": "node ~/.claude/hooks/memory-outbox.mjs" }');
+  assert.match(removeHooks({ home: h }, false).kept ?? '', /memory-outbox\.mjs/);
+});

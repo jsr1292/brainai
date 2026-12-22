@@ -44,7 +44,7 @@ test('an invalid edit re-renders Approvals with the message and status 400', asy
   const app = await start(t);
   const f = await loggedIn(app);
   const s = (await app.deps.service.remember({ kind: 'profile', content: 'Likes tea' }, ai) as any).suggestion;
-  const res = await f(`/suggestions/${s.id}/approve`, { method: 'POST', body: new URLSearchParams({ content: 'x'.repeat(1001) }) });
+  const res = await f(`/suggestions/${s.id}/approve`, { method: 'POST', body: new URLSearchParams({ content: 'x'.repeat(1201) }) });
   assert.equal(res.status, 400);
   const body = await res.text();
   assert.match(body, /<title>Inbox<\/title>/);
@@ -147,7 +147,7 @@ test('saving a roadmap from New memory for a project that has one opens that roa
   const res = await f('/memories', { method: 'POST', body: new URLSearchParams({ kind: 'roadmap', content: 'Now: y\r\nNext: z', project: 'dossiers', tags: '' }) });
   assert.equal(res.status, 303);
   assert.equal(res.headers.get('location'), `/memories/${r.id}`);
-  assert.match(await (await f('/memories/new')).text(), /maxlength="1500"/);
+  assert.match(await (await f('/memories/new')).text(), /maxlength="1800"/);
 });
 
 test('the home page shows when each backup copy last succeeded and warns about each problem', async (t) => {
@@ -190,10 +190,10 @@ test('Facts lists facts with the project, kind and text filters, and each fact\'
 test('a held roadmap suggestion can be edited up to the roadmap limit, and Reject skips the length check', () => {
   const base = { id: 's1', memoryId: 'm1', tags: [] as string[], project: 'trellis', reason: 'skips the owner\'s confirmation', suggestedAt: '2026-11-03T10:00:00Z', suggestedBy: 'Grok', status: 'pending', supersedes: [] as string[], deletedMatch: null, keys: null, waitingSince: '2026-11-03T10:00:00Z', resolvedAt: null, resolvedBy: 'owner', resultMemoryId: null, similarId: null, ownerTouched: false } as const;
   const roadmap = suggestionCard({ ...base, action: 'update', kind: 'roadmap', content: 'Now: ' + 'x'.repeat(1300) }, 'Now: old', { back: '/approvals' }).value;
-  assert.match(roadmap, /<textarea name="content" rows="4" maxlength="1500">/);
+  assert.match(roadmap, /<textarea name="content" rows="4" maxlength="1800">/);
   assert.match(roadmap, /<button type="submit" formaction="\/suggestions\/s1\/reject" formnovalidate class="ghost push-right">Reject<\/button>/);
   const decision = suggestionCard({ ...base, action: 'add', kind: 'decision', content: 'Use Postgres' }, undefined, { back: '/' }).value;
-  assert.match(decision, /<textarea name="content" rows="4" maxlength="1000">/);
+  assert.match(decision, /<textarea name="content" rows="4" maxlength="1200">/);
 });
 
 test('a held save shows the search words it carries, so a keys-only change is visible before approval', () => {

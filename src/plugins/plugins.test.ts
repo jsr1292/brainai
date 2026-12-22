@@ -36,7 +36,7 @@ test('the plugin manifest is valid JSON with the required fields, the package ve
 
 test('the MCP entry takes the address from the user setting, never a fixed one', () => {
   const mcp = readJson(join(plugin, '.mcp.json'));
-  assert.deepEqual(mcp, { mcpServers: { brainai: { type: 'http', url: '${user_config.' + URL_KEY + '}' } } });
+  assert.deepEqual(mcp, { mcpServers: { brainai: { type: 'http', url: '${user_config.' + URL_KEY + '}', timeout: 30_000 } } });
 });
 
 test('the marketplace file lists the plugin at its folder with the same name and version', () => {
@@ -53,20 +53,35 @@ test('the marketplace file lists the plugin at its folder with the same name and
 
 test('the hooks file wires the built scripts in exec form, and the scripts are the built sources', () => {
   const h = readJson(join(plugin, 'hooks', 'hooks.json')).hooks as Record<string, any[]>;
-  assert.deepEqual(Object.keys(h).sort(), ['PreCompact', 'SessionStart', 'Stop']);
+  assert.deepEqual(Object.keys(h).sort(), ['PostToolUse', 'PostToolUseFailure', 'PreCompact', 'SessionStart', 'Stop']);
   const scripts = Object.values(h).flatMap((groups) => groups.flatMap((g) => g.hooks.map((x: any) => x)));
   for (const s of scripts) {
     assert.equal(s.type, 'command');
     assert.equal(s.command, 'node');
-    assert.match(s.args[0], /^\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/memory-(start|save)\.mjs$/);
+    assert.match(s.args[0], /^\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/memory-(start|save|outbox)\.mjs$/);
     assert.ok(existsSync(join(plugin, s.args[0].replace('${CLAUDE_PLUGIN_ROOT}/', ''))), `${s.args[0]} is missing`);
   }
   assert.equal(readFileSync(join(plugin, 'hooks', 'memory-start.mjs'), 'utf8'), compileHook(read('src', 'hooks', 'memoryStart.ts')));
   assert.equal(readFileSync(join(plugin, 'hooks', 'memory-save.mjs'), 'utf8'), compileHook(read('src', 'hooks', 'memorySave.ts')));
+  assert.equal(readFileSync(join(plugin, 'hooks', 'memory-outbox.mjs'), 'utf8'), compileHook(read('src', 'hooks', 'memoryOutbox.ts')));
+});
+
+test('the outbox hook follows failed saves and working memory calls, and nothing else', () => {
+  const h = readJson(join(plugin, 'hooks', 'hooks.json')).hooks as Record<string, any[]>;
+  const matched = (event: string) => {
+    assert.equal(h[event]!.length, 1);
+    const [g] = h[event]!;
+    assert.match(g.hooks[0].args[0], /memory-outbox\.mjs$/);
+    assert.equal(g.hooks[0].timeout, 10);
+    const re = new RegExp(g.matcher);
+    return ['load_profile', 'project_brief', 'recall', 'remember', 'update_memory', 'forget'].filter((t) => re.test(`mcp__plugin_brainai_brainai__${t}`));
+  };
+  assert.deepEqual(matched('PostToolUseFailure'), ['remember', 'update_memory']);
+  assert.deepEqual(matched('PostToolUse'), ['load_profile', 'project_brief', 'recall', 'remember', 'update_memory']);
 });
 
 test('the built hooks run on their own, never call out of this computer and print what the tool expects', () => {
-  for (const f of ['memory-start.mjs', 'memory-save.mjs']) {
+  for (const f of ['memory-start.mjs', 'memory-save.mjs', 'memory-outbox.mjs']) {
     const code = readFileSync(join(plugin, 'hooks', f), 'utf8');
     // The start hook's one HTTP check goes only to an address on this computer (tested in src/hooks/hooks.test.ts).
     const http = f === 'memory-start.mjs' ? /node:https|node:http2|node:net['"]|node:dgram|node:tls|node:dns/ : /node:https?|node:net|node:dgram|node:tls|node:dns/;

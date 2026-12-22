@@ -672,7 +672,7 @@ test('the grouped page and every filtered page show facts as the same comfortabl
   for (const path of ['/facts', '/facts?project=homelab', '/facts?kind=decision', '/facts?q=router']) {
     const body = await (await f(path)).text();
     assert.match(body, row, path);
-    assert.match(body, /<ul class="flist" data-max="1000">/, path);
+    assert.match(body, /<ul class="flist" data-max="1000" data-hard="1200">/, path);
     assert.match(body, /<span class="seg density" role="group" aria-label="Density"><button type="button" data-density="comfortable" aria-pressed="true">Comfortable<\/button><button type="button" data-density="compact" aria-pressed="false">Compact<\/button><\/span>/, path);
     assert.doesNotMatch(body, /<li class="card"/, `${path}: no old card rows`);
   }

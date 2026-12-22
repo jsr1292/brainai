@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openDb } from '../db.js';
 import { EMBEDDING_DIM, type Embedder } from './embedder.js';
 import { createFakeEmbedder } from './fakeEmbedder.js';
-import { MAX_CONTENT, MAX_HELD_PENDING, MAX_ROADMAP, MemoryError, MemoryService } from './service.js';
+import { HARD_CONTENT, HARD_ROADMAP, MAX_CONTENT, MAX_HELD_PENDING, MAX_ROADMAP, MemoryError, MemoryService } from './service.js';
 import { MemoryStore } from './store.js';
 import { hybridSearch } from './search.js';
 import { ProjectStore } from '../projects/store.js';
@@ -119,15 +119,15 @@ test('duplicate check blocks near-identical saves unless allowDuplicate', async 
 
 test('validation: empty, too long, bad tags/project, secrets, unknown id', async () => {
   const { service } = make();
-  const bad = [{ kind: 'decision', content: '   ' }, { kind: 'decision', content: 'x'.repeat(1001) },
+  const bad = [{ kind: 'decision', content: '   ' }, { kind: 'decision', content: 'x'.repeat(1201) },
     { kind: 'decision', content: 'ok', tags: ['Bad Tag'] }, { kind: 'decision', content: 'ok', project: '../etc' },
     { kind: 'decision', content: 'ok', tags: Array.from({ length: 11 }, (_, i) => `t${i}`) },
     { kind: 'nope', content: 'ok' }];
   for (const b of bad) await assert.rejects(service.remember(b as any, ai), (e: any) => e.code === 'invalid');
-  await assert.rejects(service.remember({ kind: 'decision', content: 'x'.repeat(MAX_CONTENT + 1) }, ai),
-    (e: any) => e.message === `content is ${MAX_CONTENT + 1} characters; the limit is ${MAX_CONTENT}. Shorten it (drop detail that is finished or already in the project's files) or split it into separate memories, then save again now.`);
-  await assert.rejects(service.remember({ kind: 'roadmap', content: `Now: ${'x'.repeat(MAX_ROADMAP)}`, project: 'dossiers' }, ai),
-    (e: any) => e.message === `content is ${MAX_ROADMAP + 5} characters; the limit is ${MAX_ROADMAP}. Shorten it (drop detail that is finished or already in the project's files), then save again now.`);
+  await assert.rejects(service.remember({ kind: 'decision', content: 'x'.repeat(HARD_CONTENT + 1) }, ai),
+    (e: any) => e.message === `content is ${HARD_CONTENT + 1} characters; the limit is ${MAX_CONTENT}. Shorten it (drop detail that is finished or already in the project's files) or split it into separate memories, then save again now.`);
+  await assert.rejects(service.remember({ kind: 'roadmap', content: `Now: ${'x'.repeat(HARD_ROADMAP)}`, project: 'dossiers' }, ai),
+    (e: any) => e.message === `content is ${HARD_ROADMAP + 5} characters; the limit is ${MAX_ROADMAP}. Shorten it (drop detail that is finished or already in the project's files), then save again now.`);
   await assert.rejects(service.remember({ kind: 'decision', content: 'password: hunter2hunter2' }, owner),
     (e: any) => e.code === 'secret_detected');
   await assert.rejects(service.update('nope', { content: 'x' }, ai), (e: any) => e.code === 'not_found');
@@ -579,9 +579,9 @@ test('a roadmap needs a project and the roadmap shape, and saving one again repl
 
 test('a roadmap may be longer than other memories', async () => {
   const { service } = make();
-  const long = `Now: ${'x'.repeat(1200)}`;
+  const long = `Now: ${'x'.repeat(1700)}`;
   assert.equal((await service.remember({ kind: 'roadmap', content: long, project: 'dossiers' }, owner)).status, 'saved');
-  await assert.rejects(service.remember({ kind: 'roadmap', content: `Now: ${'x'.repeat(1600)}`, project: 'dossiers' }, owner), /1500/);
+  await assert.rejects(service.remember({ kind: 'roadmap', content: `Now: ${'x'.repeat(1900)}`, project: 'dossiers' }, owner), /1500/);
 });
 
 test('a briefing starts with the roadmap and keeps it out of statuses and decisions', async () => {

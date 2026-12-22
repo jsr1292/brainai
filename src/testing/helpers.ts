@@ -8,6 +8,7 @@ import { UploadLinks } from '../images/uploadLinks.js';
 import { SkillService } from '../skills/service.js';
 import { SkillSync } from '../skills/sync.js';
 import { TidyService } from '../memory/tidyService.js';
+import { Upkeep } from '../memory/upkeep.js';
 import type { SetupOverlay } from '../setup/texts.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -148,6 +149,7 @@ export async function startTestApp(opts: { publicUrl?: string; trustCfConnecting
   const tidy = makeTidy({ db, store, service, pages }, now);
   const deps: AppDeps = {
     tidy,
+    upkeep: new Upkeep({ store, service, pages, registry, tidy, now }),
     allowlist,
     publicUrl, store, service, registry, projects, graph, discussions, growth, reviews, pages, images, diagramChecks: new DiagramChecks(db, now), uploadLinks: new UploadLinks(db, now), skills, skillSync: new SkillSync(db, now, skills), notes: new NoteService(db, pages, now), devices, folders, imports: new ImportLog(db, now), relatedSimilarity: 0.2, sameProjectFloor: 0.88, learning, provider, owner, sessions: new SessionStore(db, now), limiter: new LoginLimiter(), clients, now,
     trustCfConnectingIp: opts.trustCfConnectingIp, statusDir: opts.statusDir, setupOverlay: opts.setupOverlay,

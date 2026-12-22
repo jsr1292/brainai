@@ -21,8 +21,7 @@ export interface EmbeddingProfile {
   /** A save's close facts (same project and kind, below duplicate): fact-to-fact pairs at or above this. */
   closeFacts: number;
   /**
-   * The close facts actually listed after a save (the nudge), and the close pairs a brief or recall marks: at or above
-   * this. A fixed value: unlike the old 40% rule it does not move with a DUPLICATE_THRESHOLD lowered in .env, so keep it
+   * The close facts actually listed after a save (the nudge): at or above this. A fixed value: unlike the old 40% rule it does not move with a DUPLICATE_THRESHOLD lowered in .env, so keep it
    * below that threshold if you lower it.
    */
   closeNudge: number;
@@ -102,10 +101,13 @@ export const E5_PROFILE: EmbeddingProfile = {
  *   cut-off 0.86).
  * - closeFacts 0.48: e5 used its confident level (0.86) here too, which put 54% of same-project, same-kind fact pairs
  *   in the close band; that share falls at 0.484 under Gemma (Gemma's 0.35 would have flagged nearly every pair).
- * - closeNudge 0.65 (2026-11-25): on 276 labelled same-project fact pairs (seeded behaviour brain plus a conflicting, a
- *   reworded and a same-topic variant of each fact), the conflicts that a save can meet (below duplicate) were listed
- *   with precision 0.48 and recall 0.79 at 0.65, against 0.22 and 0.86 at the old 0.60; same-topic pairs listed fell
- *   from 18% to 5%. Reworded copies all score 0.84 and up, so the duplicate check catches them before this applies.
+ * - closeNudge 0.70 (2026-12-22): on the 63 labelled facts of src/scripts/calibrateCloseNudgeCases.ts, a conflicting newer
+ *   fact was listed 12 times of 63 at 0.65, 9 at 0.66 and 0.67, 6 at 0.68 and 4 at 0.70; a different fact on the same
+ *   topic 0 of 63 from 0.65 up (3 at 0.60); reworded copies are duplicates in 23 of 26. Those pairs say
+ *   nothing for a higher value, a real brain does: of its 54 decisions replaced by a newer one, 17 pairs scored 0.65 to
+ *   0.78, 12 of them 0.70 or more and 8 at 0.72; 564 of its 880 decisions had such a neighbour when saved at 0.65, 349 at
+ *   0.70, 247 at 0.72. At 0.65 the note had led to a change 6 times in 306. Run again with
+ *   MODEL_DIR=./models node --import tsx src/scripts/calibrateCloseNudge.ts
  * - sameProject 0.54: the two models order project pairs a little differently, so this keeps e5's number of offers
  *   (17 of 703 pairs; 15 of them the same pairs).
  * - related 0.46: the share of page × decision pairs at e5's 0.88 (8.2%) falls at 0.460.
@@ -114,7 +116,7 @@ export const E5_PROFILE: EmbeddingProfile = {
  */
 export const GEMMA_PROFILE: EmbeddingProfile = {
   id: 'gemma', dim: 768,
-  duplicate: 0.78, minRecall: 0.3, window: undefined, confident: 0.35, closeFacts: 0.48, closeNudge: 0.65, deletedMargin: 0,
+  duplicate: 0.78, minRecall: 0.3, window: undefined, confident: 0.35, closeFacts: 0.48, closeNudge: 0.70, deletedMargin: 0,
   sameProject: 0.54, related: 0.46, threadFloor: 0.52,
   keywordWeight: 0, rerankPrior: 1,
   // 2026-11-25: 19 of 20 owner statements first (12 at 0), no losses up to 2.4; losses from 3.2.

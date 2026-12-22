@@ -33,6 +33,7 @@ export function mcpServerFor(d: AppDeps, o: { actorName: string; access: Access;
     onSetup: o.onSetup,
     skills: d.skills,
     tidy: d.tidy,
+    upkeep: d.upkeep,
     savesWait: (id) => d.provider.grantSavesWait(id),
     health: () => healthOf(d, d.now()),
     projectHealth: (name) => d.projects.healthFor(name, d.now()),

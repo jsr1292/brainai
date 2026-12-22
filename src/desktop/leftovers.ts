@@ -53,12 +53,13 @@ export function writeAtomic(path: string, text: string, o: { platform?: NodeJS.P
   }
 }
 
-const HOOK_FILES = ['memory-start.mjs', 'memory-save.mjs'];
+// memory-outbox.mjs is only ever added by hand (or by the install script), but removing BrainAI takes it along.
+const HOOK_FILES = ['memory-start.mjs', 'memory-save.mjs', 'memory-outbox.mjs'];
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
-/** Only our two scripts in Claude Code's hooks folder: team-memory-save.mjs, or a memory-save.mjs elsewhere, is someone else's. */
-const OURS = /\.claude[\\/]hooks[\\/]memory-(?:start|save)\.mjs/i;
+/** Only our scripts in Claude Code's hooks folder: team-memory-save.mjs, or a memory-save.mjs elsewhere, is someone else's. */
+const OURS = /\.claude[\\/]hooks[\\/]memory-(?:start|save|outbox)\.mjs/i;
 export const matcherFor = (re: RegExp) => (command: unknown): boolean => typeof command === 'string' && re.test(command);
 
 /** A `hooks` value without the commands that name our scripts; null when nothing in it did. */
@@ -91,7 +92,7 @@ export function withoutOurHooks(hooks: Json, namesOurs: (command: unknown) => bo
 /** Claude's folder as the owner knows it: ~/.claude, or the folder CLAUDE_CONFIG_DIR names. */
 const shownDir = (env: DirEnv) => (claudeDir(env) === join(env.home, '.claude') ? '~/.claude' : claudeDir(env));
 
-/** Whether either hook script exists or settings.json names one (a settings.json that cannot be read counts as yes). */
+/** Whether any hook script exists or settings.json names one (a settings.json that cannot be read counts as yes). */
 function hooksPresent(env: DirEnv, settings: string, ours: RegExp): boolean {
   if (HOOK_FILES.some((name) => existsSync(join(claudeDir(env), 'hooks', name)))) return true;
   if (!existsSync(settings)) return false;
@@ -99,7 +100,7 @@ function hooksPresent(env: DirEnv, settings: string, ours: RegExp): boolean {
 }
 
 /**
- * Deletes memory-start.mjs and memory-save.mjs in Claude Code's hooks folder (~/.claude/hooks, or inside CLAUDE_CONFIG_DIR)
+ * Deletes memory-start.mjs, memory-save.mjs and memory-outbox.mjs in Claude Code's hooks folder (~/.claude/hooks, or inside CLAUDE_CONFIG_DIR)
  * and the settings.json hooks that run them; every other hook and key stays. settings.json is rewritten first and the scripts
  * deleted only once that worked, so a hook entry never points at a missing script; if it cannot be read or written, nothing is
  * deleted and `kept` says what to remove by hand. Not while a brain may still use them (`stillConnected`).
@@ -111,7 +112,7 @@ export function removeHooks(env: DirEnv, stillConnected: boolean): { removed: st
   // Nothing of BrainAI's there (Claude Code never installed, or its hooks already gone): nothing was left in place.
   if (!hooksPresent(env, settings, ours)) return { removed: [], kept: null };
   const where = shownDir(env);
-  if (stillConnected) return { removed: [], kept: `${t('leftovers.hooks.left', { where: `${where}/hooks/memory-start.mjs, memory-save.mjs` })}.` };
+  if (stillConnected) return { removed: [], kept: `${t('leftovers.hooks.left', { where: `${where}/hooks/memory-start.mjs, memory-save.mjs, memory-outbox.mjs` })}.` };
   const byHand = (why: string) => ({ removed: [], kept: t('leftovers.hooks.byHand', { why, settings: `${where}/settings.json`, hooks: `${where}/hooks` }) });
   let rewritten = false;
   if (existsSync(settings)) {

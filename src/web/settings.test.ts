@@ -96,7 +96,7 @@ test('approving one of two suggestions returns to /approvals and the other is st
 test('a failing approval shows its message on Approvals with status 400', async (t) => {
   const { app, f } = await start(t);
   const s = (await app.deps.service.remember({ kind: 'profile', content: 'Has a Synology NAS' }, ai) as any).suggestion;
-  const res = await f(`/suggestions/${s.id}/approve`, form({ content: 'x'.repeat(1001) }));
+  const res = await f(`/suggestions/${s.id}/approve`, form({ content: 'x'.repeat(1201) }));
   assert.equal(res.status, 400);
   const body = await res.text();
   assert.match(body, /<title>Inbox<\/title>/);

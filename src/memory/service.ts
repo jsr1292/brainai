@@ -1,5 +1,6 @@
 import type { Key } from '../i18n/core.js';
 import { canRead } from '../mcp/access.js';
+import type { CallOutcome } from '../mcp/callLog.js';
 import { inheritedFor, isStatus, projectBrief, type Brief } from './brief.js';
 import { embedText, normalizeKeys } from './keys.js';
 import { EPOCH, factDates, parseTimeRange, todayIn } from './timeRange.js';
@@ -28,6 +29,17 @@ import { ancestorsOf, depth, editDistance, isProjectPath, lastSegment, MAX_DEPTH
 export const MAX_CONTENT = 1000;
 /** A roadmap lists a whole project's remaining work, so it may be longer than other memories. */
 export const MAX_ROADMAP = 1500;
+/**
+ * What is accepted: 20% above the numbers assistants are told (the two above). A save a little over them is stored
+ * rather than refused and written again; its reply asks for less next time. A refusal still names the told number.
+ */
+export const HARD_CONTENT = 1200;
+export const HARD_ROADMAP = 1800;
+/** The accepted limit for a told one. */
+const hardFor = (told: number): number => (told === MAX_ROADMAP ? HARD_ROADMAP : HARD_CONTENT);
+/** Replacements in one update_memory call. */
+export const MAX_EDITS = 10;
+export interface Edit { old: string; new: string }
 /** A project with no change for this long counts as quiet (a label only; it stays open). */
 export const QUIET_DAYS = 14;
 export const MAX_TAGS = 10;
@@ -114,10 +126,10 @@ export class MemoryError extends Error {
   readonly key?: Key;
   readonly params?: Record<string, string | number>;
   /**
-   * `message` stays English: it is what assistants read through MCP. `current`: for 'changed', the memory as it is now, for the
-   * writer to merge its change into. `i18n`: the same text as a catalog key, for the web layer.
+   * `message` stays English: it is what assistants read through MCP. `current`: for 'changed' and 'edit_failed', the memory as
+   * it is now, for the writer to merge its change into. `i18n`: the same text as a catalog key, for the web layer.
    */
-  constructor(public code: 'not_found' | 'invalid' | 'secret_detected' | 'changed', message: string, public current?: Memory, i18n?: { key: Key; params?: Record<string, string | number> }) {
+  constructor(public code: 'not_found' | 'invalid' | 'secret_detected' | 'changed' | 'edit_failed', message: string, public current?: Memory, i18n?: { key: Key; params?: Record<string, string | number> }) {
     super(message);
     this.name = 'MemoryError';
     if (i18n) { this.key = i18n.key; if (i18n.params) this.params = i18n.params; }
@@ -218,7 +230,7 @@ export type RememberResult =
   | { status: 'similar_exists'; similar: Similar }
   | { status: 'status_exists'; statuses: Memory[] }
   | { status: 'new_project'; project: string; candidates: string[] }
-  | { status: 'roadmap_updated'; memory: Memory }
+  | { status: 'roadmap_updated'; memory: Memory; textDiffers?: boolean }
   | { status: 'mixed_source'; match: string; kind: Kind; labelOnly?: boolean }
   | { status: 'suggested'; suggestion: Suggestion; similar: Similar }
   | { status: 'already_suggested'; suggestion: Suggestion };
@@ -237,16 +249,45 @@ function checkKind(kind: unknown): Kind {
   return kind as Kind;
 }
 
-function checkContent(content: unknown, max = MAX_CONTENT): string {
-  if (typeof content !== 'string') throw new MemoryError('invalid', `content must be text of 1 to ${max} characters`, undefined, { key: 'err.fact.contentLength', params: { max } });
-  // Browsers send form text with CRLF line endings: stored text always uses plain newlines.
-  const c = content.replace(/\r\n?/g, '\n').trim();
-  if (c.length < 1) throw new MemoryError('invalid', `content must be 1 to ${max} characters (got ${c.length})`, undefined, { key: 'err.fact.contentLength', params: { max } });
-  if (c.length > max) {
+/** Stored text always uses plain newlines (browsers send form text with CRLF) and no blank ends. */
+export const tidyText = (content: string): string => content.replace(/\r\n?/g, '\n').trim();
+
+/**
+ * `current`'s text with each edit applied in order. Each old text must be in it exactly once at that moment, otherwise
+ * nothing is saved and the error carries the text the edits were meant for (`waiting`: the assistant's own earlier
+ * change, not approved yet, rather than the saved text).
+ */
+function applyEdits(current: Memory, edits: readonly Edit[], waiting: boolean): string {
+  if (edits.length < 1 || edits.length > MAX_EDITS) throw new MemoryError('invalid', `edits: 1 to ${MAX_EDITS} replacements (you sent ${edits.length}).`);
+  let text = current.content;
+  edits.forEach((edit, i) => {
+    const old = edit.old.replace(/\r\n?/g, '\n');
+    const next = edit.new.replace(/\r\n?/g, '\n');
+    const at = old === '' ? -1 : text.indexOf(old);
+    // From the next character, so two overlapping places count as two. An edit that only adds, sent again after a
+    // timeout, finds its old text inside what it added: applying it would add it twice.
+    const why = old === '' ? 'old is empty' : at < 0 ? 'its old text is not in the fact' : text.indexOf(old, at + 1) >= 0 ? 'its old text is in the fact more than once'
+      : next !== old && next.includes(old) && text.includes(next) ? 'its new text is already in the fact' : null;
+    if (why !== null) {
+      const shown = waiting ? 'Your earlier change to it still waits for the owner, and edits build on that one: its text is below. Fix the edits'
+        : `The current text is below (updated ${current.updatedAt}): fix the edits`;
+      throw new MemoryError('edit_failed', `Not saved: edit ${i + 1}: ${why}. Nothing was changed. ${shown} and call update_memory again.`, current);
+    }
+    text = text.slice(0, at) + next + text.slice(at + old.length);
+  });
+  return text;
+}
+
+function checkContent(content: unknown, told = MAX_CONTENT): string {
+  const hard = hardFor(told);
+  if (typeof content !== 'string') throw new MemoryError('invalid', `content must be text of 1 to ${told} characters`, undefined, { key: 'err.fact.contentLength', params: { max: told } });
+  const c = tidyText(content);
+  if (c.length < 1) throw new MemoryError('invalid', `content must be 1 to ${told} characters (got ${c.length})`, undefined, { key: 'err.fact.contentLength', params: { max: told } });
+  if (c.length > hard) {
     // A project has one roadmap and saving it again replaces it, so a split roadmap would lose its first half.
-    const split = max === MAX_ROADMAP ? '' : ' or split it into separate memories';
-    throw new MemoryError('invalid', `content is ${c.length} characters; the limit is ${max}. Shorten it (drop detail that is finished or already in the project's files)${split}, then save again now.`, undefined,
-      { key: max === MAX_ROADMAP ? 'err.fact.contentLongRoadmap' : 'err.fact.contentLong', params: { n: c.length, max } });
+    const split = told === MAX_ROADMAP ? '' : ' or split it into separate memories';
+    throw new MemoryError('invalid', `content is ${c.length} characters; the limit is ${told}. Shorten it (drop detail that is finished or already in the project's files)${split}, then save again now.`, undefined,
+      { key: told === MAX_ROADMAP ? 'err.fact.contentLongRoadmap' : 'err.fact.contentLong', params: { n: c.length, max: told } });
   }
   const reason = looksLikeSecret(c);
   if (reason) throw new MemoryError('secret_detected', `This looks like a secret (${reason}). Secrets are never stored in memory.`, undefined, { key: 'err.secret', params: { reason } });
@@ -309,7 +350,8 @@ function checkAiLabels(project: string | null, tags: string[]): void {
 // Matched against words(query): lowercase, no accents or punctuation ("¿cómo va?" → " como va ", "what's" → "what s").
 const ASKS_HOW_IT_IS_GOING = / (latest|status|progress|where are we|where did we|what s left|left to do|pending|next steps?|how s it going|how is .* going|how are .* going|roadmap|update on|estado|como va|como van|que queda|pendiente|siguiente|avance|progreso|novedad|novedades|ultimo|ultima|en que punto|donde estamos|donde nos quedamos) /;
 
-const maxFor = (kind: Kind): number => (kind === 'roadmap' ? MAX_ROADMAP : MAX_CONTENT);
+/** The told limit for a kind; checkContent accepts a little more. */
+export const maxFor = (kind: Kind): number => (kind === 'roadmap' ? MAX_ROADMAP : MAX_CONTENT);
 
 function checkRoadmapContent(content: string): void {
   const problem = checkRoadmap(content);
@@ -870,7 +912,7 @@ export class MemoryService {
     if (roadmap) {
       // The project keeps the state the owner gave it: an assistant's new roadmap never reopens a parked project.
       const r = await this.update(roadmap.id, { content, tags: input.tags === undefined ? roadmap.tags : tags, keys: input.keys, meta: input.meta }, actor, { base: input.base, hold: input.hold });
-      if (r.status === 'updated') return { status: 'roadmap_updated', memory: r.memory };
+      if (r.status === 'updated') return { status: 'roadmap_updated', memory: r.memory, ...(r.textDiffers ? { textDiffers: true } : {}) };
       if (r.status === 'suggested') return { status: 'suggested', suggestion: r.suggestion, similar: [] };
       if (r.status === 'mixed_source') return { status: 'mixed_source', match: r.match, kind: 'roadmap' };
       throw new Error('unreachable: a roadmap update never changes its project');
@@ -1217,14 +1259,19 @@ export class MemoryService {
    * "This list changed: reload" (an owner's tick must not overwrite a change made while it was being saved).
    * `base`: the updatedAt of the memory as the writer read it. When it has changed since, nothing is saved and a
    * 'changed' error carries the current memory: a save from an older copy must not wipe a newer one.
+   * `edits` (instead of content) are applied to the text as it is on each pass, so a change another save made to a
+   * different line meanwhile stays, and an older `base` does not refuse them. `textDiffers` in the result: the caller
+   * may not know what is stored now (a tick put back, or edits without the base of the text they were applied to), so
+   * its reply carries the text. Otherwise a whole rewrite sent next, with the new updatedAt, could wipe a change the
+   * caller never saw.
    */
   async update(
     id: string,
-    input: { content?: string; project?: string | null; tags?: string[]; keys?: string; meta?: MetaInput; newProject?: boolean; supersedes?: string[] },
+    input: { content?: string; edits?: readonly Edit[]; project?: string | null; tags?: string[]; keys?: string; meta?: MetaInput; newProject?: boolean; supersedes?: string[] },
     actor: Actor,
     opts: { expectContent?: string; base?: string; /** C2: the connection's saves wait for the owner: the change is held in the Inbox with this reason (an assistant's call only). */ hold?: string } = {},
   ): Promise<
-    | { status: 'updated'; memory: Memory; replaced: Memory[] }
+    | { status: 'updated'; memory: Memory; replaced: Memory[]; textDiffers?: boolean }
     | { status: 'mixed_source'; match: string; kind: Kind; labelOnly?: boolean }
     | { status: 'suggested'; suggestion: Suggestion }
     | { status: 'new_project'; project: string; candidates: string[] }
@@ -1234,18 +1281,32 @@ export class MemoryService {
     if (actor.type === 'ai' && this.store.supersessions.liveFor(id)) {
       throw new MemoryError('invalid', `This fact was replaced by ${this.store.supersessions.chainEnd(id).endId}. Update that one.`);
     }
-    if (opts.base !== undefined && current.updatedAt !== opts.base) throw changedSince(current);
+    if (input.edits === undefined && opts.base !== undefined && current.updatedAt !== opts.base) throw changedSince(current);
+    if (input.edits !== undefined && input.content !== undefined) throw new MemoryError('invalid', 'Give content or edits, not both.');
     const by = actorLabel(actor);
     // An assistant's follow-up on a profile entry builds on its own change still waiting (it replaces that one below),
-    // so a meta-only follow-up does not throw away its pending text.
-    const own = actor.type === 'ai' && current.kind === 'profile'
-      ? this.store.listSuggestions('pending').find((s) => s.action === 'update' && s.memoryId === id && s.suggestedBy === by)
+    // so a meta-only follow-up does not throw away its pending text. On any other fact so does a change that will be held
+    // and does not bring a whole new text.
+    const profile = current.kind === 'profile';
+    const own = actor.type === 'ai' && (profile || (input.content === undefined && !!opts.hold))
+      ? this.store.listSuggestions('pending').find((s) => s.action === 'update' && s.memoryId === id && s.suggestedBy === by && (profile || s.reason !== null))
       : undefined;
+    if (own && own.content !== null && input.content === undefined && current.updatedAt > own.suggestedAt) {
+      // The waiting text comes from an older one: building on it (search words alone would give it a new date) would undo, once approved, what was changed since.
+      throw new MemoryError(input.edits === undefined ? 'changed' : 'edit_failed', `Not saved: your earlier change to this fact still waits for the owner, and the fact changed since. The current text is below (updated ${current.updatedAt}): send the whole text you want as content, with base_updated_at. It replaces the change that waits.`, current);
+    }
     const base: { content: string; tags: string[]; keys: string; meta: FactMeta } = own
       ? { content: own.content ?? current.content, tags: own.tags, keys: own.keys ?? current.keys, meta: judgeHeld(own, metaOf(current), own.content ?? current.content, own.content !== null && own.content !== current.content) }
       : { content: current.content, tags: current.tags, keys: current.keys, meta: metaOf(current) };
-    // Content left out (B9: only new search words): the text as it is now, read again on every retry.
-    const content = checkContent(input.content ?? base.content, maxFor(current.kind));
+    // Content left out (B9: only new search words): the text as it is now, read again on every retry. Edits too.
+    const written = checkContent(input.edits === undefined ? input.content ?? base.content : applyEdits({ ...current, content: base.content }, input.edits, base.content !== current.content), maxFor(current.kind));
+    let content = written;
+    if (current.kind === 'roadmap' && actor.type === 'ai' && content !== current.content && checkRoadmap(content) === null && checkRoadmap(current.content) === null) {
+      // An assistant writing from an older copy must not put back what the owner has ticked off since.
+      content = checkContent(keepTicked(current.content, content), maxFor(current.kind));
+    }
+    const differs = input.edits !== undefined ? content !== written || opts.base !== current.updatedAt : input.content !== undefined && content !== tidyText(input.content);
+    const textDiffers = differs ? { textDiffers: true } : {};
     const tags = input.tags === undefined ? base.tags : checkTags(input.tags);
     // B9: search words left out keep the fact's own; '' clears them.
     const keys = input.keys === undefined ? base.keys : normalizeKeys(input.keys);
@@ -1261,11 +1322,6 @@ export class MemoryService {
     const mixed = textNew || content !== current.content || claimedNow ? mixedMatch(meta, content, actor.type === 'ai') : null;
     this.checkKindKept(current, tags, actor);
     const project = input.project === undefined ? current.project : this.resolveProject(input.project);
-    if (current.kind === 'roadmap' && actor.type === 'ai' && content !== current.content && checkRoadmap(content) === null && checkRoadmap(current.content) === null) {
-      // An assistant writing from an older copy must not put back what the owner has ticked off since.
-      const merged = keepTicked(current.content, content);
-      if (merged !== content) return this.update(id, { ...input, content: merged }, actor, opts);
-    }
     if (current.kind === 'roadmap') {
       // Only new text must have the roadmap shape: a label change (Mark done) works on whatever is stored.
       if (content !== current.content) checkRoadmapContent(content);
@@ -1302,15 +1358,20 @@ export class MemoryService {
       const now = this.activeMemory(id);
       this.addSupersessions(this.checkSupersede(ids, { id, kind: now.kind, tags: now.tags, project: now.project }, 'update'), id, by);
     };
-    const holdUpdate = (reason: string, deletedMatch: string | null = null): { status: 'suggested'; suggestion: Suggestion } => {
+    const holdUpdate = (reason: string, deletedMatch: string | null = null): { status: 'suggested'; suggestion: Suggestion } | ReturnType<MemoryService['update']> => {
       // An assistant's newer held edit of a memory replaces its own edit still waiting, so re-saves don't pile up.
       const superseded = this.store.listSuggestions('pending')
         .filter((s) => s.action === 'update' && s.memoryId === id && s.reason !== null && s.suggestedBy === by);
+      // Edits held for their own words were applied to the saved text: start again on the change they would replace.
+      if (input.edits !== undefined && !opts.hold && superseded.length > 0) return this.update(id, input, actor, { ...opts, hold: reason });
       this.checkHeldRoom(superseded.length);
       for (const s of superseded) this.store.resolveSuggestion(s.id, 'rejected');
       // Only a project the AI chose is recorded: approval otherwise keeps whatever project the memory has by then.
-      const chosen = input.project === undefined ? null : project;
-      const suggestion = this.store.addSuggestion({ action: 'update', memoryId: id, ...leftOut(content, tags, current), keys: input.keys === undefined ? null : keys, kind: current.kind, project: chosen, reason, suggestedBy: by, supersedes: ids, deletedMatch, ...heldMeta(metaR, input.meta, by) });
+      const chosen = input.project === undefined ? own?.project ?? null : project;
+      const suggestion = this.store.addSuggestion({
+        action: 'update', memoryId: id, ...leftOut(content, tags, current), keys: input.keys === undefined ? own?.keys ?? null : keys, kind: current.kind, project: chosen, reason, suggestedBy: by,
+        supersedes: ids.length > 0 ? ids : own?.supersedes ?? [], deletedMatch, ...heldMeta(metaR, input.meta, by, own, !textNew),
+      });
       return { status: 'suggested', suggestion };
     };
     const effectiveKind: Kind = isStatus({ ...current, tags }) ? 'summary' : current.kind;
@@ -1324,7 +1385,7 @@ export class MemoryService {
       const vector = keys === current.keys ? null : await this.embedder.embed(embedText(content, keys), 'passage');
       if (same && vector === null && !metaDiffers) {
         if (ids.length > 0) this.store.atomic(replaceIn);
-        return { status: 'updated', memory: current, replaced: this.memories(ids) };
+        return { status: 'updated', memory: current, replaced: this.memories(ids), ...textDiffers };
       }
       const relabelled = this.store.atomic(() => {
         const latest = this.activeMemory(id);
@@ -1339,7 +1400,7 @@ export class MemoryService {
       });
       if (relabelled === 'changed') return this.update(id, input, actor, opts);
       this.indexFacts([id]);
-      return { status: 'updated', memory: relabelled, replaced: this.memories(ids) };
+      return { status: 'updated', memory: relabelled, replaced: this.memories(ids), ...textDiffers };
     }
     const instr = actor.type === 'ai' ? looksLikeInstructionForHold(content) : null;
     if (instr) return holdUpdate(instr);
@@ -1372,7 +1433,7 @@ export class MemoryService {
     });
     if (result === 'changed') return this.update(id, input, actor, opts);
     this.indexFacts([id]);
-    return { status: 'updated', memory: result, replaced: this.memories(ids) };
+    return { status: 'updated', memory: result, replaced: this.memories(ids), ...textDiffers };
   }
 
   forget(id: string, actor: Actor, opts: { hold?: string } = {}): { status: 'deleted' } | { status: 'suggested'; suggestion: Suggestion } {
@@ -1529,7 +1590,6 @@ export class MemoryService {
   /** Set by a command that only measures (cli tidy-stats): reading the brief then leaves no trace (no recall mark, no tool-call log). */
   observeOnly = false;
 
-  /** Notes that an AI called a tool, for the weekly digest. */
   /** C2: when the owner paused every assistant save (an ISO time), or null while saving is on. */
   savesPausedSince(): string | null {
     return this.store.switchValue('saves_paused');
@@ -1540,9 +1600,15 @@ export class MemoryService {
     this.store.setSwitch('saves_paused', on ? this.store.nowDate().toISOString() : null);
   }
 
-  recordUse(actor: Actor, tool: string): void {
+  /** Notes that an AI called a tool and how the call went (`at`: when it started), for the weekly digest and call-stats. */
+  recordUse(actor: Actor, tool: string, call: CallOutcome & { at: Date }): void {
     if (this.observeOnly) return;
-    this.store.logToolCall(actorLabel(actor), tool);
+    this.store.logToolCall(actorLabel(actor), tool, call);
+  }
+
+  /** The time by the service's clock. */
+  nowDate(): Date {
+    return this.store.nowDate();
   }
 
   /** Marks these facts as recalled, unless the service is in observe-only mode. */
@@ -2083,9 +2149,8 @@ export class MemoryService {
    * roadmaps, never a pair already flagged; the saving assistant judges whether one of them disagrees.
    */
   closeFacts(id: string, limit = 3, nudge = false): { memory: Memory; similarity: number }[] {
-    // The nudge after a save is stricter than the floor: 40% of the way from the close-facts floor to the duplicate threshold
-    // (Gemma 0.48 -> 0.60, e5 0.86 -> 0.89), so only facts that really look like the new one are listed. e5 is less
-    // discriminating near the top (its scores crowd together), so its band is narrow and the cut matters less there.
+    // The nudge after a save is stricter than the floor, so only facts that really look like the new one are listed: the
+    // profile's own cut-off (embeddingProfile.ts), else 40% of the way from the floor to the duplicate threshold.
     const cut = nudge ? this.closeNudgeCut() : this.opts.closeFacts ?? this.opts.recallConfidentSimilarity;
     const m = this.store.get(id);
     if (!m || m.deletedAt || m.kind === 'roadmap' || isStatus(m)) return [];
@@ -2107,38 +2172,11 @@ export class MemoryService {
       .slice(0, limit);
   }
 
-  /** The save nudge's cut-off for close facts, also used to mark close pairs in a brief or a recall. */
+  /** The save nudge's cut-off for close facts. */
   closeNudgeCut(): number {
     if (this.opts.closeNudge !== undefined) return this.opts.closeNudge;
     const floor = this.opts.closeFacts ?? this.opts.recallConfidentSimilarity;
     return floor + 0.4 * (this.opts.duplicateThreshold - floor);
-  }
-
-  /**
-   * Pairs among these facts that look close enough to disagree or repeat each other (the save nudge's cut-off and up,
-   * duplicates included), for a brief or a recall to mark: same kind and project, never statuses or roadmaps, never a
-   * pair already flagged or settled by the owner. The caller passes current facts only. Closest first, at most `limit`.
-   */
-  closePairs(given: Memory[], limit = 3): { a: string; b: string; similarity: number }[] {
-    const cut = this.closeNudgeCut();
-    const facts = [...new Map(given.map((m) => [m.id, m])).values()].filter((m) => !m.deletedAt && m.kind !== 'roadmap' && !isStatus(m));
-    const vectors = this.store.embeddingsOf(facts.map((m) => m.id));
-    const projects = new Map<string, string>();
-    for (const { project } of facts) {
-      if (project !== null && !projects.has(project)) projects.set(project, this.canonical(project));
-    }
-    const names = facts.map((m) => m.project === null ? null : projects.get(m.project));
-    const out: { a: string; b: string; similarity: number }[] = [];
-    for (let i = 0; i < facts.length; i++) {
-      for (let j = i + 1; j < facts.length; j++) {
-        const a = facts[i]!, b = facts[j]!;
-        const va = vectors.get(a.id), vb = vectors.get(b.id);
-        if (!va || !vb || a.kind !== b.kind || names[i] !== names[j]) continue;
-        const similarity = cosine(va, vb);
-        if (similarity >= cut) out.push({ a: a.id, b: b.id, similarity });
-      }
-    }
-    return this.store.disagreements.unknownPairs(out).sort((x, y) => y.similarity - x.similarity).slice(0, limit);
   }
 
   /** Every fact in an open disagreement, with the facts it disagrees with (and their projects, to check visibility). */

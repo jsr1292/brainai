@@ -742,15 +742,16 @@ test('the save that tips a page gets the nudge once, and the next save does not 
   const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
   const { call } = await w.connect('Claude Code');
   const saved: string[] = [];
+  // Nothing in common between them, so no close facts take the nudge's place.
+  const distinct = ['Cellar racks hold reds', 'Scanner reads barcodes', 'Exports use CSV', 'Sync waits for wifi', 'Labels print small', 'Ratings go to ten', 'Photos stay local', 'Prices show euros'];
   for (let i = 0; i < NEWER_DECISIONS + 1; i++) {
     w.at(new Date(Date.parse('2026-10-25T10:00:00Z') + i * 86_400_000).toISOString());
-    const r = await call('remember', { kind: 'decision', content: `wildlog decision number ${i + 1}`, project: 'wildlog', allow_duplicate: true });
+    const r = await call('remember', { kind: 'decision', content: distinct[i]!, project: 'wildlog', allow_duplicate: true });
     assert.equal(r.isError, false, r.text);
-    // The close facts of the same project (B1) may follow the nudge; this test is about the page nudge only.
-    const d = memData(r.text).filter((x: any) => !('close_facts' in x));
+    const d = memData(r.text);
     saved.push(d[0].id);
     if (i === NEWER_DECISIONS - 1) {
-      assert.match(r.text, new RegExp(`^Saved\\. Page [0-9a-f-]+ of this project may now be out of date: ${NEWER_DECISIONS} decisions were saved after it was last brought up to date\\. If this work changed the whole picture, add the decisions that matter to its Key decisions with edit_page_section, each linked with \\[\\[fact:id\\]\\], before you finish\\.( If this finishes a step of work, .*)?\\n`));
+      assert.match(r.text, new RegExp(`^Saved\\. Page [0-9a-f-]+ of this project may now be out of date: ${NEWER_DECISIONS} decisions were saved after it was last brought up to date\\. If this work changed the whole picture, add the decisions that matter to its Key decisions with edit_page_section, each linked with \\[\\[fact:id\\]\\], before you finish\\.\\n`));
       assert.ok(r.text.includes(`Page ${main.id} of this project`));
       assert.deepEqual(d[1], { page: main.id, decisions_to_consider: saved });
     } else {
@@ -760,6 +761,42 @@ test('the save that tips a page gets the nudge once, and the next save does not 
   }
 });
 
+test('a page nudge that close facts took the place of is shown by a later save', async () => {
+  const w = await flagSetup();
+  const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
+  const { call } = await w.connect('Claude Code');
+  const texts: string[] = [];
+  const contents = [...Array.from({ length: NEWER_DECISIONS }, (_, i) => `wildlog decision number ${i + 1}`), 'Photos stay local', 'Prices show euros'];
+  for (const [i, content] of contents.entries()) {
+    w.at(new Date(Date.parse('2026-10-25T10:00:00Z') + i * 86_400_000).toISOString());
+    texts.push((await call('remember', { kind: 'decision', content, project: 'wildlog', allow_duplicate: true })).text);
+  }
+  assert.match(texts[NEWER_DECISIONS - 1]!, /Close facts follow/);
+  assert.doesNotMatch(texts[NEWER_DECISIONS - 1]!, /may now be out of date/);
+  assert.ok(texts[NEWER_DECISIONS]!.includes(`Page ${main.id} of this project may now be out of date`), texts[NEWER_DECISIONS]);
+  assert.doesNotMatch(texts[NEWER_DECISIONS + 1]!, /may now be out of date/);
+});
+
+test('a nudge that is owed is forgotten once the page was brought up to date', async () => {
+  const w = await flagSetup();
+  const main = await w.page('2026-10-21T09:00:00Z', 'wildlog — wine cellar iPhone app', MAIN_BODY);
+  const { call } = await w.connect('Claude Code');
+  const save = async (day: number, content: string) => {
+    w.at(new Date(Date.parse('2026-10-25T10:00:00Z') + day * 86_400_000).toISOString());
+    return (await call('remember', { kind: 'decision', content, project: 'wildlog', allow_duplicate: true })).text;
+  };
+  let last = '';
+  for (let i = 0; i < NEWER_DECISIONS; i++) last = await save(i, `wildlog decision number ${i + 1}`);
+  assert.match(last, /Close facts follow/);
+  w.at('2026-11-05T10:00:00Z');
+  w.pages.stillTrue(main.id);
+  await save(12, 'Photos stay local');
+  // The page is flagged again by saves that no assistant made here, so this connection owes nothing for it.
+  for (let i = 0; i < NEWER_DECISIONS; i++) w.fact(`2026-11-${10 + i}T10:00:00Z`, `label scan ${i}`, { project: 'wildlog' });
+  assert.notEqual(w.pages.freshness.forPage(w.pages.get(main.id)!), null);
+  assert.doesNotMatch(await save(30, 'Prices show euros'), /may now be out of date/);
+});
+
 test('update_memory on a fact a page links to nudges that page, even in another project', async () => {
   const w = await flagSetup();
   const ha = w.fact('2026-10-14T10:00:00Z', 'homeassistant runs on the mini PC', { project: 'homeassistant', kind: 'summary' });
@@ -767,7 +804,7 @@ test('update_memory on a fact a page links to nudges that page, even in another 
   w.at('2026-10-25T10:00:00Z');
   const { call } = await w.connect('Claude Code');
   const r = await call('update_memory', { id: ha.id, content: 'homeassistant runs on the NAS now' });
-  assert.match(r.text, new RegExp(`^Updated\\. Page ${main.id} may now be out of date: a fact it links to was changed after it was last brought up to date\\. If this work changed the whole picture, fix the page with edit_page_section, linking facts with \\[\\[fact:id\\]\\], before you finish\\. Growth: [^\\n]*note_observation[^\\n]*\\n`));
+  assert.match(r.text, new RegExp(`^Updated\\. Page ${main.id} may now be out of date: a fact it links to was changed after it was last brought up to date\\. If this work changed the whole picture, fix the page with edit_page_section, linking facts with \\[\\[fact:id\\]\\], before you finish\\.\\n`));
   assert.deepEqual(memData(r.text)[1], { page: main.id, decisions_to_consider: [ha.id] });
 });
 

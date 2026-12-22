@@ -4,7 +4,7 @@ import { isStatus } from '../memory/brief.js';
 import { checkRoadmap, DUE, formatRoadmap, parseRoadmap, type Roadmap } from '../memory/roadmap.js';
 import { freshNotPushed, type FolderMatch } from '../folders/match.js';
 import type { FolderState } from '../folders/report.js';
-import { LIST_CHANGED, MAX_ROADMAP, QUIET_DAYS, type MemoryService } from '../memory/service.js';
+import { HARD_ROADMAP, LIST_CHANGED, QUIET_DAYS, type MemoryService } from '../memory/service.js';
 import type { MemoryStore, ProjectFacts } from '../memory/store.js';
 import type { Supersession } from '../memory/supersessions.js';
 import type { Memory } from '../memory/types.js';
@@ -474,14 +474,14 @@ export class ProjectsService {
    */
   private async saveRoadmap(id: string, before: string, r: Roadmap, keep?: DoneRow['text']): Promise<void> {
     let content = formatRoadmap(r);
-    while (content.length > MAX_ROADMAP && r.done.length > 1) {
+    while (content.length > HARD_ROADMAP && r.done.length > 1) {
       const candidates = r.done.map((d, i) => ({ d, i })).filter(({ d, i }) => !(keep !== undefined && i === r.done.length - 1 && d.text === keep));
       if (candidates.length === 0) break;
       const drop = candidates.reduce((a, b) => ((a.d.date ?? '') <= (b.d.date ?? '') ? a : b));
       r.done.splice(drop.i, 1);
       content = formatRoadmap(r);
     }
-    if (content.length > MAX_ROADMAP) {
+    if (content.length > HARD_ROADMAP) {
       throw new ProjectError('invalid', 'This roadmap is full: ask an assistant to shorten it, or edit it on its memory page', { key: 'err.project.roadmapFull' });
     }
     await this.memories.update(id, { content }, OWNER, { expectContent: before });

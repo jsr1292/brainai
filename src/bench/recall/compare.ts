@@ -25,7 +25,7 @@ const observation = reply.extend({
     id: z.string(), replacedBy: z.string().optional(), current: z.string().nullable().optional(),
     replacementDeleted: z.boolean().optional(), level: z.string().optional(), from: z.string().optional(),
     distance: count.optional(), inRange: z.boolean().optional(), newerStatus: z.string().optional(),
-    replaces: ids.optional(), disagreesWith: ids.optional(), mayConflictWith: ids.optional(),
+    replaces: ids.optional(), disagreesWith: ids.optional(),
   })),
 });
 const rerankCache = z.object({ hits: count, misses: count }).optional();

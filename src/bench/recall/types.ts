@@ -25,7 +25,6 @@ export interface RowObservation {
   newerStatus?: string;
   replaces?: string[];
   disagreesWith?: string[];
-  mayConflictWith?: string[];
 }
 
 export interface Observation {

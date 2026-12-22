@@ -15,7 +15,6 @@ interface MemoryRow {
   newer_status?: Reference;
   replaces?: Reference[];
   disagrees_with?: Reference[];
-  may_conflict_with?: string[];
 }
 
 interface PageHit { page_id: string; project?: string | null; section: string }
@@ -64,7 +63,6 @@ export function createObserver(idMap: IdMap): (replyText: string) => Observation
         ...(row.newer_status && { newerStatus: fact(row.newer_status.id) }),
         ...(row.replaces && { replaces: row.replaces.map((x) => fact(x.id)) }),
         ...(row.disagrees_with && { disagreesWith: row.disagrees_with.map((x) => fact(x.id)) }),
-        ...(row.may_conflict_with && { mayConflictWith: row.may_conflict_with.map(fact) }),
       };
     });
     const pages = JSON.parse(block(replyText, 'pages') ?? '[]') as PageHit[];

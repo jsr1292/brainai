@@ -42,8 +42,8 @@ test('a tag the rules refuse, an over-long text and bad search words each sit un
   let body = await (await f('/memories', form({ kind: 'decision', content: 'Fine.', project: '', tags: 'Bad_Tag' }))).text();
   assert.match(body, /name="tags"[^>]*aria-invalid="true"[^>]*aria-describedby="fact-tags-error"/);
   assert.match(body, /id="fact-tags-error">Tags: &quot;Bad_Tag&quot; is not allowed|id="fact-tags-error">Tags: "Bad_Tag" is not allowed/);
-  body = await (await f('/memories', form({ kind: 'decision', content: 'x'.repeat(1200), project: '', tags: '' }, ES))).text();
-  assert.match(body, /id="fact-content-error">El dato tiene 1200 caracteres; el límite es 1000\./);
+  body = await (await f('/memories', form({ kind: 'decision', content: 'x'.repeat(1201), project: '', tags: '' }, ES))).text();
+  assert.match(body, /id="fact-content-error">El dato tiene 1201 caracteres; el límite es 1000\./);
   body = await (await f('/memories', form({ kind: 'decision', content: 'Fine.', project: '', tags: '', keys: Array.from({ length: 20 }, (_, i) => `w${i}`).join(' ') }))).text();
   assert.match(body, /name="keys"[^>]*aria-describedby="fact-keys-error"/);
   assert.match(body, /Search words: use at most 15 words \(you wrote 20\)\./);

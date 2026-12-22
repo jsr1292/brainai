@@ -5,7 +5,7 @@ import type { GrantInfo } from '../auth/provider.js';
 import type { SessionInfo } from '../auth/sessions.js';
 import type { Flag, WriterTally } from '../memory/digest.js';
 import type { BackupRun, BackupStatus, SimpleRun } from '../backupStatus.js';
-import { deletedDay, HOLD_REASON, MAX_CONTENT, MAX_ROADMAP } from '../memory/service.js';
+import { deletedDay, HARD_CONTENT, HARD_ROADMAP, HOLD_REASON, MAX_CONTENT } from '../memory/service.js';
 import type { Overlap } from '../memory/tidy.js';
 import type { ActivityRow } from '../memory/store.js';
 import { KINDS, type FactMeta, type HistoryEntry, type Kind, type Memory, type Suggestion } from '../memory/types.js';
@@ -110,7 +110,7 @@ export function suggestionCard(s: Suggestion, current: string | undefined, o: { 
   // The text sits above the buttons, where the quote was; Edit first (only a toggle) stays between Approve and Reject and
   // the stylesheet shows the text while it is open. A hidden textarea still submits, so Approve without opening it sends
   // the suggestion unchanged.
-  const editText = deleting ? html`` : html`<label class="edit-text">${s.action === 'update' ? t('inbox.card.newText') : t('inbox.card.suggestedText')} <textarea name="content" rows="4" maxlength="${s.kind === 'roadmap' ? MAX_ROADMAP : MAX_CONTENT}">${s.content ?? ''}</textarea></label>`;
+  const editText = deleting ? html`` : html`<label class="edit-text">${s.action === 'update' ? t('inbox.card.newText') : t('inbox.card.suggestedText')} <textarea name="content" rows="4" maxlength="${s.kind === 'roadmap' ? HARD_ROADMAP : HARD_CONTENT}">${s.content ?? ''}</textarea></label>`;
   const editToggle = deleting ? html`` : html`<details class="edit-first"><summary class="button ghost">${t('inbox.card.editFirst')}</summary></details>`;
   // A removal says so: "Saved as a decision" is the wording for an add.
   const ifApproved = deleting ? (s.project ? t('inbox.card.deletedFromIfApprove', { project: s.project }) : t('inbox.card.deletedIfApprove')) : (s.project ? t('inbox.card.savedAsIn', { kind: kindLabel(s.kind), project: s.project }) : t('inbox.card.savedAs', { kind: kindLabel(s.kind) }));
@@ -434,7 +434,7 @@ function groupView(g: FactGroup, from?: string, signals?: FactSignals): SafeHtml
   const all = g.total > g.shown.length
     ? html`<a class="fall" href="${g.project === null ? (g.group === 'profile' ? '/facts?kind=profile' : `/facts?project=${NO_PROJECT}`) : `/facts?project=${encodeURIComponent(g.project)}`}">${g.group === 'none' ? t('inbox.facts.allNone', { count: g.total }) : g.group === 'profile' ? t('inbox.facts.allProfile', { count: g.total }) : t('inbox.facts.allIn', { count: g.total, label: g.label })}</a>`
     : '';
-  return html`<section class="fgroup">${heading}<ul class="flist" data-max="${MAX_CONTENT}">${g.shown.map((m) => factRow(m, { from, signals, showProject: false }))}</ul>${all}</section>`;
+  return html`<section class="fgroup">${heading}<ul class="flist" data-max="${MAX_CONTENT}" data-hard="${HARD_CONTENT}">${g.shown.map((m) => factRow(m, { from, signals, showProject: false }))}</ul>${all}</section>`;
 }
 
 
@@ -476,7 +476,7 @@ export function listView(v: {
     ? html`<a href="${link(1, which, true)}" class="on" aria-current="true">${label}</a>`
     : html`<a href="${link(1, which, true)}">${label}</a>`);
   const replaced = v.replaced ?? [];
-  const currentList = v.items.length === 0 ? '' : html`<ul class="flist" data-max="${MAX_CONTENT}">${v.items.map((m) => factRow(m, { from: v.from, signals: v.signals, showProject: !v.filter.project, replaced: v.replacedIds?.has(m.id) ?? false, now }))}</ul>`;
+  const currentList = v.items.length === 0 ? '' : html`<ul class="flist" data-max="${MAX_CONTENT}" data-hard="${HARD_CONTENT}">${v.items.map((m) => factRow(m, { from: v.from, signals: v.signals, showProject: !v.filter.project, replaced: v.replacedIds?.has(m.id) ?? false, now }))}</ul>`;
   const replacedList = replaced.length === 0 ? '' : html`<ul class="cards list">${replaced.map((r) => replacedCard(r, now, v.from))}</ul>`;
   const total = v.replacedTotal ?? replaced.length;
   const groups = v.groups;
@@ -531,7 +531,7 @@ function memoryForm(action: string, values: MemoryFormValues, opts: { kindEditab
   ${opts.kindEditable
     ? html`<label>${t('inbox.facts.formKind')} <select name="kind">${KINDS.map((k) => html`<option value="${k}"${k === values.kind ? ' selected' : ''}>${kindLabel(k)}</option>`)}</select></label>`
     : ''}
-  <label>${t('inbox.facts.formMemory')} <textarea name="content" rows="6" maxlength="${opts.kindEditable || values.kind === 'roadmap' ? MAX_ROADMAP : MAX_CONTENT}" required${aria('content')}>${values.content}</textarea></label>
+  <label>${t('inbox.facts.formMemory')} <textarea name="content" rows="6" maxlength="${opts.kindEditable || values.kind === 'roadmap' ? HARD_ROADMAP : HARD_CONTENT}" required${aria('content')}>${values.content}</textarea></label>
   ${fieldError('content')}
   <div class="two">
     <label>${t('inbox.facts.formProject')} <input type="text" name="project" value="${values.project}"${values.projectNames ? html` list="project-paths"` : ''} maxlength="191"${aria('project')}></label>

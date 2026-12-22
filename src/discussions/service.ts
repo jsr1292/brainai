@@ -1,7 +1,7 @@
 import type { Clock } from '../clock.js';
 import type { Key } from '../i18n/core.js';
 import { localDay } from '../timezone.js';
-import { checkProject, MAX_CONTENT, MemoryError, type MemoryService } from '../memory/service.js';
+import { checkProject, HARD_CONTENT, MAX_CONTENT, MemoryError, type MemoryService } from '../memory/service.js';
 import { looksLikeInstruction } from '../memory/instructionLike.js';
 import { looksLikeKey, looksLikeSecret } from '../memory/secrets.js';
 import type { DiscussionStore, StoredFile } from './store.js';
@@ -389,7 +389,7 @@ export class DiscussionService {
     // Titles from before the open-time check may read like instructions; the memory then names the discussion by id.
     const name = looksLikeInstruction(d.title) ? `discussion ${d.id}` : `discussion "${d.title}"`;
     const content = `Decision (${name}, ${localDay(this.now())}): ${decision}`;
-    if (content.length > MAX_CONTENT) {
+    if (content.length > HARD_CONTENT) {
       throw new MemoryError('invalid', `The decision is too long: shorten it to ${Math.max(0, MAX_CONTENT - (content.length - decision.length))} characters.`, undefined, { key: 'err.disc.decisionLong', params: { n: Math.max(0, MAX_CONTENT - (content.length - decision.length)) } });
     }
     const actor = by === 'owner' ? { type: 'owner' as const } : { type: 'ai' as const, name: by.name };

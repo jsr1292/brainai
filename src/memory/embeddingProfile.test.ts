@@ -30,6 +30,6 @@ test('the Gemma profile searches without a window, by meaning first, with the se
   assert.equal(GEMMA_PROFILE.altPoolReserve, 3);
   assert.ok(GEMMA_PROFILE.confident >= GEMMA_PROFILE.minRecall);
   assert.ok(GEMMA_PROFILE.closeFacts > GEMMA_PROFILE.confident && GEMMA_PROFILE.closeFacts < GEMMA_PROFILE.duplicate, 'close facts sit between recall\'s confident level and duplicates');
-  assert.equal(GEMMA_PROFILE.closeNudge, 0.65, 'calibrated on labelled fact pairs, 2026-11-25');
+  assert.equal(GEMMA_PROFILE.closeNudge, 0.70, 'src/scripts/calibrateCloseNudge.ts, 2026-12-22');
   assert.ok(GEMMA_PROFILE.closeNudge > GEMMA_PROFILE.closeFacts && GEMMA_PROFILE.closeNudge < GEMMA_PROFILE.duplicate, 'the nudge lists only the top of the close band');
 });

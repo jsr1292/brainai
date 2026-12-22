@@ -6,7 +6,7 @@ import type { DB } from '../db.js';
 import { splitSections } from '../pages/markdown.js';
 import type { PageService } from '../pages/service.js';
 import { PageError } from '../pages/types.js';
-import { checkProject, MemoryError, type MemoryService } from './service.js';
+import { checkProject, MemoryError, type MemoryService, HARD_CONTENT } from './service.js';
 import type { MemoryStore } from './store.js';
 import { MAX_SUPERSEDES, replaceableKind } from './supersessions.js';
 import { buildClusters, MAX_CLUSTER, type TidyCluster } from './tidyClusters.js';
@@ -153,16 +153,36 @@ export class TidyService {
     return new Set(this.pending().flatMap((p) => factsOf(p.body)));
   }
 
-  private clustersFor(project: string): { clusters: TidyCluster[]; total: number } {
+  private cacheKey(): string {
     const cuts = this.d.cuts();
-    const key = `${this.d.store.memoryVersion()}|${this.rev}|${cuts.related}|${cuts.duplicate}`;
+    return `${this.d.store.memoryVersion()}|${this.rev}|${cuts.related}|${cuts.duplicate}`;
+  }
+
+  private clustersFor(project: string): { clusters: TidyCluster[]; total: number } {
+    const key = this.cacheKey();
     const hit = this.cache.get(project);
     if (hit && hit.key === key) return hit;
+    const entry = { key, ...this.build(project) };
+    this.cache.set(project, entry);
+    return entry;
+  }
+
+  /**
+   * How many groups a session would offer for this project, for the upkeep list. Nothing new is cached: every cached
+   * project is rebuilt when a proposal looks for its group, and the list asks about all of them.
+   */
+  groupCount(project: string): number {
+    const hit = this.cache.get(project);
+    return (hit && hit.key === this.cacheKey() ? hit : this.build(project)).total;
+  }
+
+  private build(project: string): { clusters: TidyCluster[]; total: number } {
+    const cuts = this.d.cuts();
     const memories = this.d.store.list({ project });
     const vectors = new Map(this.d.store.activeEmbeddings({ project }).map((e) => [e.id, e.embedding]));
     const waiting = this.pendingFactIds();
     const looked = this.looked();
-    const made = buildClusters(
+    return buildClusters(
       memories.filter((m) => vectors.has(m.id)).map((memory) => ({ memory, embedding: vectors.get(memory.id)! })),
       {
         project, related: cuts.related, duplicate: cuts.duplicate,
@@ -170,9 +190,6 @@ export class TidyService {
         dismissed: (a, b) => this.d.store.isDismissed(a.id, b.id),
       },
     );
-    const entry = { key, ...made };
-    this.cache.set(project, entry);
-    return entry;
   }
 
   private view(c: TidyCluster): ClusterView {
@@ -275,7 +292,7 @@ export class TidyService {
     } else if (p.merge) {
       const ids = unique(p.merge.ids ?? [], 'merge.ids', MAX_SUPERSEDES, 2);
       const content = typeof p.merge.content === 'string' ? p.merge.content.replace(/\r\n?/g, '\n').trim() : '';
-      if (content === '' || content.length > MAX_MERGE_CHARS) throw new TidyError('invalid', `merge.content: 1 to ${MAX_MERGE_CHARS} characters (got ${content.length}).`, { key: 'err.tidy.mergeContent', params: { max: MAX_MERGE_CHARS, got: content.length } });
+      if (content === '' || content.length > HARD_CONTENT) throw new TidyError('invalid', `merge.content: 1 to ${MAX_MERGE_CHARS} characters (got ${content.length}).`, { key: 'err.tidy.mergeContent', params: { max: MAX_MERGE_CHARS, got: content.length } });
       if (p.merge.kind !== 'decision' && p.merge.kind !== 'summary') throw new TidyError('invalid', 'merge.kind: "decision" or "summary" (a status).', { key: 'err.tidy.mergeKind' });
       body = { type: 'merge', ids, content, kind: p.merge.kind };
     } else if (p.move_to_page) {

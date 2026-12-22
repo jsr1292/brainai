@@ -4,6 +4,17 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.15.0 (2026-12-22)
+
+Nothing to do when updating. To keep saves that cannot reach the server, Claude Code needs its new hook: update the BrainAI plugin, or run `scripts/install-claude-code-hooks.sh` again and add the lines it prints.
+
+- **A save that is a little too long is no longer refused.** A fact of up to 1,200 characters and a roadmap of up to 1,800 are saved, by your assistants and in the app. The advice stays 1,000 and 1,500, and the counter still shows it.
+- **Assistants can change one line of a fact.** They send only the words that change instead of the whole text again, so a change someone else made to another line stays. If the words are no longer there, nothing is saved and the assistant gets the current text.
+- **Fewer warnings and shorter replies.** An assistant hears about a possible contradiction only right after it saves, and only for facts that are very close. Searches and project briefings no longer carry those marks, and a save answers in a few words.
+- **Claude Code keeps a save that could not reach the server.** The save waits on your computer for up to 14 days, and is handed back to be sent again once the server answers. A call to a server that does not answer gives up after 30 seconds with the plugin; without it, add the time limit described in `docs/CLIENTS.md`.
+- **A weekly keeper, if you want one.** `docs/KEEPER.md` has a prompt for a scheduled task in Claude that brings pages, project statuses and search words up to date once a week. Merges are only proposed, in your Inbox. Nothing runs until you create the task, and it uses your Claude quota.
+- **For server owners.** BrainAI now records how each assistant call ended, how long it took and how large the reply was, never its text. `docker compose exec app node dist/cli.js call-stats` shows a summary per tool.
+
 ## 1.14.0 (2026-12-22)
 
 Nothing to do when updating. From this version, suggestions you leave unanswered settle by themselves; Settings has a switch to turn that off. Suggestions already waiting when you update are never added for you: they count 30 days from the update and are then dropped.

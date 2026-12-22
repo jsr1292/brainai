@@ -1,5 +1,5 @@
 {
-  "description": "BrainAI save reminders: load the profile at session start, remind to save after real work.",
+  "description": "BrainAI save reminders: load the profile at session start, remind to save after real work, keep a save that could not reach the memory.",
   "hooks": {
     "SessionStart": [
       {
@@ -38,6 +38,36 @@
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/memory-save.mjs"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "mcp__.+__(remember|update_memory)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/memory-outbox.mjs"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.+__(load_profile|project_brief|recall|remember|update_memory)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/memory-outbox.mjs"
             ],
             "timeout": 10
           }

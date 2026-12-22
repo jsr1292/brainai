@@ -362,11 +362,11 @@ test('a connected AI is listed by name and Revoke cuts off its token', async (t)
 test('owner validation: over-long content re-renders with 400 and the message', async (t) => {
   const app = await start(t);
   const f = await loggedIn(app);
-  const res = await f('/memories', form({ kind: 'decision', content: 'x'.repeat(1001) }));
+  const res = await f('/memories', form({ kind: 'decision', content: 'x'.repeat(1201) }));
   assert.equal(res.status, 400);
   const body = await res.text();
   assert.match(body, /class="error"/);
-  assert.match(body, /The memory is 1001 characters; the limit is 1000/);
+  assert.match(body, /The memory is 1201 characters; the limit is 1000/);
   assert.equal(app.deps.store.list({}).length, 0);
 
   const m = await remember(app, 'Fine');

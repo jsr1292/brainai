@@ -90,7 +90,7 @@ test('propose: validation of every kind', async () => {
   refuses(prop({ supersede: { keep_id: a.id, replaced_ids: [st1.id] } }, { ids: [a.id, st1.id] }), /decision|status/i);
   refuses(prop({ merge: { ids: [a.id], content: 'x', kind: 'decision' } }), /merge.ids/);
   refuses(prop({ merge: { ids: [a.id, b.id], content: '', kind: 'decision' } }), /merge.content/);
-  refuses(prop({ merge: { ids: [a.id, b.id], content: 'y'.repeat(1001), kind: 'decision' } }), /1000/);
+  refuses(prop({ merge: { ids: [a.id, b.id], content: 'y'.repeat(1201), kind: 'decision' } }), /1000/);
   refuses(prop({ merge: { ids: [a.id, b.id], content: 'ok', kind: 'summary' } }), /kind/);
   refuses(prop({ merge: { ids: [a.id, b.id], content: 'password is hunter2 and token ' + fakeSkKey('abcdefghijklmnopqrstuvwxyz123456'), kind: 'decision' } }), /secret/i);
   refuses(prop({ move_to_page: { ids: [a.id], page_id: 'nope' } }), /No page/);

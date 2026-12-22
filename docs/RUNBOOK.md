@@ -66,6 +66,7 @@ A single-owner memory server for AI clients (OAuth only, no static keys). It run
 - **Redirect allowlist** (which AI clients may sign in): `docker compose exec app node dist/cli.js redirects list`, and `redirects add <entry>` / `redirects remove <entry>`.
 - **Connected clients:** `docker compose exec app node dist/cli.js clients list`, and `clients revoke <grantId>` (the id shown by `clients list`) to cut one off. New anonymous registrations stop at 200 a day (so nobody can fill the database); if that blocks a real app from connecting, `clients purge-unused` deletes every registration that never got a grant, and the app can register again.
 - **Project aliases** (another name a project is saved, briefed and searched under, e.g. an app name for its repo folder): `docker compose exec app node dist/cli.js aliases list`, `aliases add <alias> <project>` (moves any memories filed under the alias) and `aliases remove <alias>`. "Move all" on the dashboard's Tidy up page records one too.
+- **How the assistants' calls went:** `docker compose exec app node dist/cli.js call-stats [days]` (7 by default, up to 365) shows, per tool, the calls, refusals, errors, duration and reply size, why calls were refused and what share of saves was refused. It holds no text of any call.
 - Logs: `docker compose logs --tail 100 app`.
 - **Locked out of the dashboard** after too many failed logins: wait for the time the login page shows, or run `docker compose restart app` in `~/memory`. The login limiter lives in memory, so a restart clears it.
 

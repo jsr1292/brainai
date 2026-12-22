@@ -21,20 +21,6 @@ async function two(kind: 'decision' | 'profile' = 'decision') {
   return { ...w, a, b };
 }
 
-test('close pairs resolve a shared project once and skip known pairs before taking the limit', (t) => {
-  const { store, service } = makeService();
-  const facts = Array.from({ length: 10 }, (_, i) => store.insert({
-    project: 'garden', kind: 'decision', content: 'crop ' + i, embedding: Float32Array.of(1, 0), tags: [], by: 'owner',
-  }));
-  const [a, b, c, d] = facts;
-  const settled = store.disagreements.add(a.id, b.id, 'different crops', 'owner');
-  store.disagreements.settle(settled.id, 'both', 'owner');
-  store.disagreements.add(c.id, a.id, 'check', 'owner');
-  const lookup = t.mock.method(store, 'aliasTarget');
-  assert.deepEqual(service.closePairs(facts, 1), [{ a: a.id, b: d.id, similarity: 1 }]);
-  assert.ok(lookup.mock.callCount() <= 1, 'one project lookup for all pairs');
-});
-
 test('a pair is flagged once, whichever order it is given in', async () => {
   const { service, a, b } = await two();
   const first = service.flagDisagreement(a.id, b.id, 'One says 3000, the other 3100', ai);
@@ -168,7 +154,7 @@ test('close facts have their own floor (the search model\'s closeFacts), not rec
   }
 });
 
-test('the close-facts nudge uses the search model\'s own closeNudge cut-off when it has one, for saves and close pairs alike', async () => {
+test('the close-facts nudge uses the search model\'s own closeNudge cut-off when it has one', async () => {
   const { MemoryService } = await import('./service.js');
   const { MemoryStore } = await import('./store.js');
   const { openDb } = await import('../db.js');
@@ -181,7 +167,6 @@ test('the close-facts nudge uses the search model\'s own closeNudge cut-off when
     const b = await save('The media server listens on port 3100 behind the proxy');
     assert.equal(service.closeFacts(b.id, 3).length, 1, 'the plain floor is unchanged');
     assert.equal(service.closeFacts(b.id, 3, true).length, expected, `nudge with closeNudge ${closeNudge}`);
-    assert.equal(service.closePairs([a, b]).length, expected, `close pairs with closeNudge ${closeNudge}`);
   }
   // Below the 40% default (0.2 + 0.4 × (0.99 − 0.2) = 0.516), a lower closeNudge lists a pair the default leaves out.
   for (const [closeNudge, expected] of [[undefined, 0], [0.35, 1]] as const) {
@@ -191,6 +176,5 @@ test('the close-facts nudge uses the search model\'s own closeNudge cut-off when
     const a = await save('The media server listens on port 3000 behind the reverse proxy');
     const b = await save('Backups of the media server run every night'); // 0.39 with the fake embedder
     assert.equal(service.closeFacts(b.id, 3, true).length, expected, `nudge with closeNudge ${closeNudge}`);
-    assert.equal(service.closePairs([a, b]).length, expected, `close pairs with closeNudge ${closeNudge}`);
   }
 });

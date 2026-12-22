@@ -125,7 +125,7 @@ test('a refused approval renders Approvals with the message', async (t) => {
   const app = await start(t);
   const s = await suggest(app);
   const f = await loggedIn(app);
-  const bad = await f(`/suggestions/${s.id}/approve`, form({ content: 'x'.repeat(1001) }));
+  const bad = await f(`/suggestions/${s.id}/approve`, form({ content: 'x'.repeat(1201) }));
   assert.equal(bad.status, 400);
   const body = await bad.text();
   assert.match(body, /<title>Inbox<\/title>/);

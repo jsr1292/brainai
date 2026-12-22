@@ -234,6 +234,7 @@ Todo lo personal vive en `overlay/`, que nunca se sube a git ni lo toca una actu
   móvil y la web, pasar a un servidor.
 - `docs/es/CLOUD.md`: ejecutar BrainAI en un servidor alquilado.
 - `docs/es/IMPORT.md`: traer lo que ya tienes.
+- `docs/es/KEEPER.md`: una ejecución semanal programada en Claude que mantiene al día páginas, estados y palabras de búsqueda.
 - `docs/es/ARCHITECTURE.md`: cómo está construido.
 - `docs/es/BENCHMARK.md`: lo bien que la recuperación encuentra las cosas, medido en LoCoMo y LongMemEval.
 - `docs/es/LIFECYCLE-EVAL.md`: el ciclo completo de la memoria con asistentes reales, fallos incluidos.

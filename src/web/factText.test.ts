@@ -67,14 +67,14 @@ test('a stale base is refused with 409, what the fact says now and its base; not
   assert.equal(app.deps.store.get(m.id)!.content, 'My draft');
 });
 
-test('1,001 characters are refused with 400 and the limit\'s message, and nothing is saved', async (t) => {
+test('1,201 characters are refused with 400 and a message that names 1,000, nothing is saved, and 1,200 are accepted', async (t) => {
   const app = await start(t);
   const m = await make(app, 'Short');
-  const res = await post(await loggedIn(app), m.id, { content: 'x'.repeat(1001), base: m.updatedAt });
+  const res = await post(await loggedIn(app), m.id, { content: 'x'.repeat(1201), base: m.updatedAt });
   assert.equal(res.status, 400);
   assert.match((await res.json() as { error: string }).error, /1,?000/);
   assert.equal(app.deps.store.get(m.id)!.content, 'Short');
-  assert.equal((await post(await loggedIn(app), m.id, { content: 'x'.repeat(1000), base: m.updatedAt })).status, 200);
+  assert.equal((await post(await loggedIn(app), m.id, { content: 'x'.repeat(1200), base: m.updatedAt })).status, 200);
 });
 
 test('empty text is refused with 400 and nothing is saved', async (t) => {

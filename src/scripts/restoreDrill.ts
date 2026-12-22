@@ -561,6 +561,11 @@ esac
  * and the CI test fails.
  */
 const DOWNGRADES: Record<number, { down(db: Database.Database): void; breakNext(db: Database.Database): void }> = {
+  // Migration 49 only adds four columns to tool_calls: dropping them is the old schema, and adding the first one back makes migration 49 throw.
+  49: {
+    down: (db) => { db.exec('ALTER TABLE tool_calls DROP COLUMN result; ALTER TABLE tool_calls DROP COLUMN code; ALTER TABLE tool_calls DROP COLUMN ms; ALTER TABLE tool_calls DROP COLUMN chars'); },
+    breakNext: (db) => { db.exec('ALTER TABLE tool_calls ADD COLUMN result TEXT'); },
+  },
   // Migration 48 only adds five columns to profile_suggestions: dropping them is the old schema, and adding the first one back makes migration 48 throw.
   48: {
     down: (db) => { db.exec('ALTER TABLE profile_suggestions DROP COLUMN resolved_by; ALTER TABLE profile_suggestions DROP COLUMN result_memory_id; ALTER TABLE profile_suggestions DROP COLUMN waiting_since; ALTER TABLE profile_suggestions DROP COLUMN owner_touched; ALTER TABLE profile_suggestions DROP COLUMN vector'); },

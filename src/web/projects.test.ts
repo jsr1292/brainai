@@ -242,8 +242,8 @@ test('a stale tick sent from a review returns to it with error=changed, a full r
 
   const items = Array.from({ length: 40 }, (_, i) => `waiting item number ${String(i).padStart(2, '0')} to do`);
   let content = `Now: going\nWaiting on you: ${items.join('; ')}`;
-  while (content.length > 1500) { items.pop(); content = `Now: going\nWaiting on you: ${items.join('; ')}`; }
-  content = content.replace('Now: going', `Now: going${' on'.repeat(Math.floor((1500 - content.length) / 3))}`);
+  while (content.length > 1800) { items.pop(); content = `Now: going\nWaiting on you: ${items.join('; ')}`; }
+  content = content.replace('Now: going', `Now: going${' on'.repeat(Math.floor((1800 - content.length) / 3))}`);
   await app.deps.service.remember({ kind: 'roadmap', project: 'dossiers', content }, ai);
   const full = await post(f, '/projects/dossiers/waiting/0/done', { text: items[0]!, back: '/review' });
   assert.equal(full.headers.get('location'), '/review?error=failed');

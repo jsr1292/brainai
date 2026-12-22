@@ -101,7 +101,7 @@ Tres interruptores opcionales en Ajustes (`Aprendizaje de desarrollo`: 3 herrami
 **"Saves wait for me" deliberadamente no retiene `propose_skill`, `propose_tidy`, `open_discussion` ni `reply_to_discussion`.** Las dos primeras son propuestas que el propietario debe aprobar de todos modos;
 las herramientas de debate son mensajes que lee el propietario. Aun así las detiene Pause all saves.
 
-**Escrituras de contabilidad que ocurren incluso en pausa** (no guardan contenido aportado por el asistente): la fila de uso de `tool_calls` (`src/mcp/server.ts:391` se ejecuta antes de la comprobación de pausa),
+**Escrituras de contabilidad que ocurren incluso en pausa** (no guardan contenido aportado por el asistente): la fila de uso de `tool_calls` (`src/mcp/server.ts`, se escribe después de cada llamada, esté en pausa o no: hora, nombre de la app, herramienta, si funcionó, un código corto fijo, duración y tamaño de la respuesta; nunca texto de la llamada),
 `last_recalled_at` en los datos recuperados, la versión de configuración que `load_profile` registra en la concesión, los registros de carga de `load_skill` y `oauth_grants.last_used_at`.
 `weekly_review` solía guardar una instantánea semanal en pausa; está corregido (en pausa la semana se construye para la llamada y se muestra, pero no se guarda). Las concesiones de solo lectura todavía pueden hacer que se construya la instantánea derivada cuando el guardado está activado; aceptado (derivada de datos guardados, sin texto de asistente).
 
@@ -264,6 +264,7 @@ nombres hostiles en una base de datos restaurada rechazados; exportación con t�
 - La segunda carpeta de copia de seguridad (`BackupCopy`) y una carpeta de copia elegida por el usuario (por ejemplo una carpeta de nube sincronizada) son tan privadas como lo sea la elección del usuario; los archivos son 0600 pero un servicio de sincronización los ve. El cifrado de la copia externa está en `scripts/` y no se revisó aquí.
 - La restauración no filtra el contenido de las filas (área 3), y un archivo hostil con muchísimas entradas cuesta tiempo y disco antes de rechazarse o restaurarse (acotado por el tope de subida de 4 GiB); la inicia el propietario.
 - La restauración por el camino de CLI/servidor supone que el servidor está parado.
+- El hook de la bandeja de salida de Claude Code guarda como texto plano en `~/.brainai/outbox` (archivos 0600 en una carpeta 0700), hasta 14 días, lo que no pudo llegar al servidor. El servidor no llegó a verlo, así que su comprobación de secretos no se le ha aplicado; se aplica cuando se envía. Quitar BrainAI deja la carpeta.
 
 ## 9. Renderizado: XSS almacenado
 

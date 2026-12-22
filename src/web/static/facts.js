@@ -33,12 +33,12 @@ export function changed(draft, original) {
   return draft !== original;
 }
 
-/** "186 / 1,000", and whether the draft is past the limit. */
-export function countText(length, max) {
+/** "186 / 1,000", and whether the draft is past what is accepted (`hard`, a little above the number shown). */
+export function countText(length, max, hard = max) {
   const lang = typeof globalThis.T === 'function' && globalThis.T.lang ? globalThis.T.lang : 'en';
   let format = (n) => String(n);
   try { const nf = new Intl.NumberFormat(lang); format = (n) => nf.format(n); } catch { /* plain digits */ }
-  return { text: T('client.facts.count', '{n} / {max}', { n: format(length), max: format(max) }), over: length > max };
+  return { text: T('client.facts.count', '{n} / {max}', { n: format(length), max: format(max) }), over: length > hard };
 }
 
 /** A link to one fact's own page (not the New fact form): what opens a fact, here or beside the list. */
@@ -118,7 +118,7 @@ function showError(ed, message) {
 }
 
 function updateCount(ed) {
-  const c = countText(ed.ta.value.length, ed.max);
+  const c = countText(ed.ta.value.length, ed.max, ed.hard);
   ed.count.textContent = c.text;
   ed.count.classList.toggle('over', c.over);
   // The count itself is not live (it would chatter every key); only crossing the limit is announced.
@@ -194,6 +194,7 @@ function startEdit(row) {
   const original = textEl.textContent;
   const list = row.closest('.flist');
   const max = Number.parseInt(list?.getAttribute('data-max') ?? '', 10) || 1000;
+  const hard = Number.parseInt(list?.getAttribute('data-hard') ?? '', 10) || max;
   const label = el('label', { class: 'visually-hidden', for: `fed-${id}`, text: T('client.facts.editLabel', 'Edit this fact') });
   const ta = el('textarea', { id: `fed-${id}`, class: 'fed-text', rows: '1', 'aria-describedby': `fed-err-${id}` });
   ta.value = original;
@@ -205,7 +206,7 @@ function startEdit(row) {
   const saveBtn = el('button', { type: 'button', class: 'primary', text: T('client.facts.save', 'Save') });
   const foot = el('div', { class: 'fed-foot' }, count, overNote, hint, el('span', { class: 'fed-btns' }, cancelBtn, saveBtn));
   const box = el('div', { class: 'fed' }, label, ta, error, foot);
-  const ed = { row, box, ta, error, count, overNote, hint, saveBtn, id: row.getAttribute('data-fact'), original, base: row.getAttribute('data-base') ?? '', max, sending: false, over: false, armed: false };
+  const ed = { row, box, ta, error, count, overNote, hint, saveBtn, id: row.getAttribute('data-fact'), original, base: row.getAttribute('data-base') ?? '', max, hard, sending: false, over: false, armed: false };
   current = ed;
   row.classList.add('editing');
   row.querySelector(':scope > .fmeta')?.before(box);

@@ -1,5 +1,6 @@
 import { LearningError, type LearningService } from '../learning/service.js';
 import { canRead } from './access.js';
+import { errorCode, replyChars, statusCode, type CallResult } from './callLog.js';
 import { beginWrite, endWrite, isRemoving } from '../desktop/removing.js';
 import { CHECK_AREAS, CHECK_LABELS, CHECK_STATUSES, LESSON_LEVELS, MAX_NOTE, MAX_TOPIC, STATUS_LABELS, type AreaState, type CheckArea, type CheckStatus, type LessonLevel } from '../learning/types.js';
 import type { Health } from '../health/health.js';
@@ -13,7 +14,7 @@ import { z } from 'zod';
 import { isStatus, MAX_DECISIONS, MAX_STATUSES } from '../memory/brief.js';
 import { looksLikeInstruction } from '../memory/instructionLike.js';
 import { settlePlan } from '../memory/settle.js';
-import { checkProject, deletedDay, HOLD_REASON, REJECTED_REASON, MAX_CONTENT, MAX_ROADMAP, MAX_TAGS, MemoryError, type MemoryService } from '../memory/service.js';
+import { checkProject, deletedDay, HOLD_REASON, REJECTED_REASON, MAX_CONTENT, MAX_EDITS, MAX_ROADMAP, MAX_TAGS, maxFor, MemoryError, type Edit, type MemoryService } from '../memory/service.js';
 import { KINDS, type Actor, type Kind, type Memory, type Suggestion } from '../memory/types.js';
 import type { DiscussionService } from '../discussions/service.js';
 import type { Access } from '../discussions/types.js';
@@ -31,6 +32,7 @@ import { briefFlagJson, flagJson, flagStep, noteSection, pageLead, pageVisibilit
 import { registerReviewTools } from './reviewTools.js';
 import { registerTidyTools } from './tidyTools.js';
 import type { TidyService } from '../memory/tidyService.js';
+import type { Upkeep } from '../memory/upkeep.js';
 import type { ReviewService } from '../review/service.js';
 import { NoteError, type NoteService } from '../pages/notes.js';
 import { NEWER_DECISIONS } from '../pages/freshness.js';
@@ -206,11 +208,13 @@ const BRIEFING = (project: string, readOnly = false) =>
 const CHECK_FIRST_LEAD = ' A status or roadmap marked check_first is weeks old: check it against the work before relying on it.';
 const STALE_ROADMAP_DAYS = 30;
 /** After a status is saved: the roadmap is what assistants forget to update (the status changes, the roadmap goes stale). */
-const ROADMAP_TOO = (project: string) =>
-  ` Also update project ${project}'s roadmap (remember with kind "roadmap") if what is done, now or next changed: move finished steps to its Done line with today's date.`;
+const ROADMAP_TOO = (project: string, id: string) =>
+  ` Also update project ${project}'s roadmap (update_memory with edits, id ${id}) if what is done, now or next changed: move finished steps to its Done line with today's date.`;
 /** After a status is saved: the Growth page stays empty unless assistants are reminded to record what stood out. */
 const GROWTH_HINT = ' Growth: if this step showed something notable about how the owner works (a strength, or something that cost time or quality), record it with note_observation. Skip it if nothing stood out.';
 const GROWTH_QUIET_HOURS = 4;
+/** A roadmap changed this recently was updated in the same step as the status being saved. */
+const ROADMAP_FRESH_MS = 10 * 60_000;
 const ROADMAP_UPDATED = (project: string) =>
   `Updated the roadmap for ${project} (each project has one; the previous version is in its history).`;
 const KEEP_FLAGS = 'When you call remember again, keep any new_project or separate_work flag you already passed.';
@@ -280,21 +284,20 @@ const STATUS_SAME_TURN = (project: string, statusIds: string[]) =>
   ` If this finishes a step of work, ${statusIds.length === 0 ? `save or update project ${project}'s status`
     : statusIds.length === 1 ? `update project ${project}'s status (update_memory, id ${statusIds[0]})`
       : `update project ${project}'s status (update_memory, ids ${statusIds.join(', ')}: update the one for this work)`} and its roadmap in the same turn, before you answer the owner.`;
-/** Briefings and recall when two listed facts are close (may_conflict_with): the pair is ready for flag_disagreement. */
-const CLOSE_PAIRS = " Facts marked may_conflict_with are close to each other. If a pair can't both be true, call flag_disagreement in this turn and tell the owner in one line; if one replaces or repeats the other, update_memory with supersedes; if both are true, leave them.";
-/** At most this many close pairs are marked in one brief or recall. */
-const CLOSE_PAIRS_SHOWN = 3;
-/** A brief works out this many close pairs once, then marks the closest ones whose facts both stay in the brief. */
-const CLOSE_PAIRS_CANDIDATES = 10;
 /** Recall and briefings when a fact is in an open disagreement. */
 const NOT_SETTLED = ' Facts with disagrees_with are in a disagreement the owner has not settled yet: do not rely on either one without saying so.';
 const excerpt = (text: string) => (text.length > EXCERPT ? `${text.slice(0, EXCERPT - 1)}…` : text);
 
 const kind = z.enum(KINDS as [string, ...string[]]);
 const area = z.enum(AREAS as unknown as [string, ...string[]]);
-const contentLimit = `Maximum ${MAX_CONTENT} characters, or ${MAX_ROADMAP} characters for a roadmap.`;
+const contentLimit = `Maximum ${MAX_CONTENT} characters, ${MAX_ROADMAP} for a roadmap.`;
+const editsArg = z.array(z.object({ old: z.string(), new: z.string() })).min(1).max(MAX_EDITS).optional()
+  .describe('Instead of content: replacements, in order, on the current text. Each old must occur exactly once; new "" removes it. Pass base_updated_at too: it never refuses edits, and without it (or when the text had changed) the reply repeats the text.');
+/** Said after a save accepted over the told limit (the hard one is a little higher), so the next one is shorter. */
+const overTold = (kind: Kind, content: string | null | undefined): string =>
+  content && content.length > maxFor(kind) ? ` It is ${content.length} characters: aim for under ${maxFor(kind)} next time.` : '';
 const baseUpdatedAt = z.string().optional()
-  .describe('The updatedAt of the memory as you read it (from project_brief, recall or your last save). If another save changed it since, nothing is saved and you get the current text back to merge your change into.');
+  .describe('The updatedAt of the memory as you read it. If another save changed it since, content is not saved and you get the current text back to merge your change into.');
 
 /**
  * One MCP server per request. With `access: 'discussions'` it exposes only the discussion tools (never memory);
@@ -313,6 +316,12 @@ const areaJson = (a: AreaState) => ({
   set_by: a.setBy, set_at: a.setAt, source: a.source, snoozed_until: a.snoozedUntil,
 });
 
+/**
+ * Pages a save tipped while another reminder took the nudge's place: a later save still shows them, although they
+ * are flagged already by then. Kept per service, as long as the server runs.
+ */
+const owedNudges = new WeakMap<MemoryService, Set<string>>();
+
 export function buildMcpServer(
   service: MemoryService,
   actorName: string,
@@ -327,6 +336,8 @@ export function buildMcpServer(
     skills?: SkillService;
     /** B2: assistant-run tidy sessions: tidy_session and propose_tidy, Full connections only. */
     tidy?: TidyService;
+    /** What tidy_session returns without a project; given with `tidy`. */
+    upkeep?: Upkeep;
     /** C2: whether a connection's saves wait for the owner (Settings › Assistants). Read at every call. */
     savesWait?: (grantId: string) => boolean;
     /** Developer coaching (Settings): off leaves out the growth and learning tools and parts and the two coaching rules. Left out, it counts as on. */
@@ -345,9 +356,15 @@ export function buildMcpServer(
   const groups = { coaching, discussions: discussionsEnabled, sharedSkills };
   const learningSvc = coaching ? opts.learning : undefined;
   const actor: Actor = { type: 'ai', name: actorName };
+  const owed = owedNudges.get(service) ?? new Set<string>();
+  owedNudges.set(service, owed);
   /** After a decision with a project: the same-turn status reminder (never after a status, a roadmap or a fact without a project). */
   const statusToo = (m: Memory): string => (m.kind === 'decision' && !isStatus(m) && m.project !== null ? STATUS_SAME_TURN(m.project, service.statusesOf(m.project).map((x) => x.id)) : '');
-  const roadmapToo = (m: Memory): string => (isStatus(m) && m.project !== null && service.roadmapOf(m.project) ? ROADMAP_TOO(m.project) : '');
+  /** After a status: the project's roadmap, unless it was changed just now (the assistant has already done its part). */
+  const roadmapToo = (m: Memory): string => {
+    const roadmap = isStatus(m) && m.project !== null ? service.roadmapOf(m.project) : undefined;
+    return roadmap && service.nowDate().getTime() - Date.parse(roadmap.updatedAt) >= ROADMAP_FRESH_MS ? ROADMAP_TOO(m.project!, roadmap.id) : '';
+  };
   const access = opts.access ?? 'full';
   const limited = access === 'discussions';
   // A read-only connection's projects, exactly as granted: aliases are not followed, because merging a granted project
@@ -377,22 +394,19 @@ export function buildMcpServer(
     const close = service.closeFacts(saved.id, CLOSE_FACTS_SHOWN, true);
     return close.length === 0 ? { text: '', data: [] } : { text: CLOSE_FACTS, data: [{ close_facts: close.map((c) => ({ id: c.memory.id, excerpt: excerpt(c.memory.content) })) }] };
   };
-  /** Close pairs among these current facts (writers only: a read-only connection cannot flag). */
-  const closePairsOf = (facts: Memory[], limit: number) => (readOnly ? [] : service.closePairs(facts, limit));
-  /** The marks and the lead sentence for these pairs (at most CLOSE_PAIRS_SHOWN). */
-  const closeMarks = (all: { a: string; b: string }[]) => {
-    const pairs = all.slice(0, CLOSE_PAIRS_SHOWN);
-    const mark = (m: Memory): { may_conflict_with?: string[] } => {
-      const others = pairs.filter((p) => p.a === m.id || p.b === m.id).map((p) => (p.a === m.id ? p.b : p.a));
-      return others.length > 0 ? { may_conflict_with: others } : {};
-    };
-    return { mark, text: pairs.length > 0 ? CLOSE_PAIRS : '' };
-  };
   /** A fact as a result row: its fields, and its date and source when it has them. */
   const instructionMark = (m: Memory): { contains_instructions?: true } => (looksLikeInstruction(m.content) !== null ? { contains_instructions: true } : {});
   /** A profile entry the timer added and the owner has not kept is information, not the owner's word: it says so wherever it is shown. */
   const confirmedMark = (m: Memory): { confirmed?: false } => (m.kind === 'profile' && service.unconfirmedProfileIds().has(m.id) ? { confirmed: false } : {});
   const memJson = (m: Memory) => ({ ...memoryJson(m), ...metaJson(m, service.isPastDate(m)), ...instructionMark(m), ...confirmedMark(m) });
+  /**
+   * A fact as a good save answers it: without its text, which the writer just sent, unless what is stored differs from
+   * that (`textDiffers`). Search words only when normalising changed what was sent.
+   */
+  const savedJson = (m: Memory, textDiffers: boolean | undefined, sentKeys: string | undefined) => ({
+    id: m.id, kind: m.kind, ...(textDiffers ? { content: m.content } : {}), project: m.project, ...(m.tags.length > 0 ? { tags: m.tags } : {}), updatedAt: m.updatedAt,
+    ...metaJson(m, service.isPastDate(m)), ...(sentKeys !== undefined && m.keys !== sentKeys ? { keys: m.keys } : {}), ...instructionMark(m), ...confirmedMark(m),
+  });
   /** Recall rows also carry created_at (owner's calendar day first saved); project_brief omits it to keep brief rows compact. */
   const recallMemJson = (m: Memory) => ({ ...memJson(m), created_at: localDay(new Date(m.createdAt)) });
   /** Age in whole calendar days for statuses and roadmaps, plus check_first only on the project's latest status or roadmap when open and past its threshold. */
@@ -484,7 +498,8 @@ export function buildMcpServer(
       const touched = pagesTouched([saved.project ?? before.project], [...before.factIds, saved.id]);
       const out = { text: '', data: [] as { page: string; decisions_to_consider: string[] }[] };
       for (const [id, f] of opts.pages.freshness.forPages(touched)) {
-        if (!f || before.flagged.has(id)) continue;
+        if (!f) owed.delete(id);
+        if (!f || (before.flagged.has(id) && !owed.has(id))) continue;
         const byDecisions = f.decisions.length >= NEWER_DECISIONS;
         out.text += byDecisions
           ? ` Page ${id} of this project may now be out of date: ${f.decisions.length} decisions were saved after it was last brought up to date. If this work changed the whole picture, add the decisions that matter to its Key decisions with edit_page_section, each linked with [[fact:id]], before you finish.`
@@ -494,37 +509,80 @@ export function buildMcpServer(
       return out;
     }) ?? none;
   };
+  /**
+   * The one thing a good save asks for on top (each costs the assistant a call): the first that applies of close facts,
+   * a page that may be out of date, the status or roadmap in the same turn, and the growth note. `wrote`: the call
+   * changed the text. Only the data of the reminder shown goes with it.
+   */
+  const askAfter = (saved: Memory, before: ReturnType<typeof flagsBefore>, replaced: boolean, wrote: boolean): { text: string; data: unknown[] } => {
+    const close = closeAfter(saved, replaced);
+    const nudge = nudgeAfter(before, saved);
+    if (close.text !== '') {
+      for (const d of nudge.data) owed.add(d.page);
+      return close;
+    }
+    if (nudge.text !== '') {
+      for (const d of nudge.data) owed.delete(d.page);
+      return nudge;
+    }
+    return { text: roadmapToo(saved) || (wrote ? statusToo(saved) || growthHint(saved) : ''), data: [] };
+  };
   const NOTES_WAITING = readOnly
     ? " The owner left notes on this project's pages: tell the owner they are waiting for a Full connection."
     : " The owner left notes on this project's pages: fix each page, then call resolve_note.";
 
   /** C2: the reason a save is held with, while this connection's saves wait for the owner; undefined otherwise. */
   const hold = (): string | undefined => (opts.grantId !== undefined && opts.savesWait?.(opts.grantId) === true ? HOLD_REASON : undefined);
-  /** Counts the call for the weekly digest (tool and caller only, never the arguments), then runs it. */
-  const guard = <A>(tool: string, fn: (args: A) => Promise<ToolResult> | ToolResult) => async (args: A): Promise<ToolResult> => {
-    service.recordUse(actor, tool);
+  /**
+   * Runs the call, then logs one row of it for the weekly digest and call-stats: tool, caller and how it went, never the
+   * arguments or the reply. `note` lets a handler say how a save ended, without it reaching the assistant.
+   */
+  const guard = <A>(tool: string, fn: (args: A, note: (status: string) => void) => Promise<ToolResult> | ToolResult) => async (args: A): Promise<ToolResult> => {
+    const at = service.nowDate();
+    const started = performance.now();
+    let code: string | null = null;
+    const log = (result: CallResult, chars: number) => {
+      try {
+        service.recordUse(actor, tool, { at, result, code, ms: Math.round(performance.now() - started), chars });
+      } catch (e) {
+        // A call that worked must not fail because it could not be logged.
+        console.error(`could not log a call of ${tool}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    };
+    const reply = (result: CallResult, r: ToolResult): ToolResult => { log(result, replyChars(r.content)); return r; };
+    const refuse = (why: string, message: string): ToolResult => { code = why; return reply('refused', { ...text(message), isError: true }); };
     // C2: the owner's pause stops every write tool; a connection whose saves wait cannot write pages or its other records directly.
     if (WRITE_TOOLS.has(tool)) {
-      if (isRemoving()) return { ...text(BEING_REMOVED), isError: true };
-      if (service.savesPausedSince() !== null) return { ...text(SAVES_PAUSED), isError: true };
+      if (isRemoving()) return refuse('being_removed', BEING_REMOVED);
+      if (service.savesPausedSince() !== null) return refuse('saves_paused', SAVES_PAUSED);
       if (hold() !== undefined) {
-        if (PAGE_EDIT_TOOLS.has(tool)) return { ...text(PAGE_EDITS_PAUSED), isError: true };
-        if (CHANGE_TOOLS.has(tool)) return { ...text(CHANGES_PAUSED), isError: true };
+        if (PAGE_EDIT_TOOLS.has(tool)) return refuse('page_edits_paused', PAGE_EDITS_PAUSED);
+        if (CHANGE_TOOLS.has(tool)) return refuse('changes_paused', CHANGES_PAUSED);
       }
     }
     // A write that got past the removal check is counted until it ends: a removal waits for these before it takes the copy.
     const counted = WRITE_TOOLS.has(tool);
     if (counted) beginWrite();
     try {
-      const result = await fn(args);
+      const result = await fn(args, (status) => { code = statusCode(status); });
       if (!readOnly && !result.isError && (tool === 'write_page' || tool === 'edit_page_section')) {
         nudgeState.noteSave(callerKey);
       }
-      return result;
+      if (result.isError) code ??= 'other';
+      return reply(result.isError ? 'refused' : 'ok', result);
     } catch (e) {
       // A save from an older copy: the current memory comes back as data, to merge the change into.
-      if (e instanceof MemoryError && e.code === 'changed' && e.current) return { ...withData(e.message, [memJson(e.current)]), isError: true };
-      if (e instanceof MemoryError || e instanceof ProjectError || e instanceof GrowthError || e instanceof PageError || e instanceof NoteError || e instanceof SkillError || e instanceof LearningError) return { content: [{ type: 'text', text: e.message }], isError: true };
+      if (e instanceof MemoryError && (e.code === 'changed' || e.code === 'edit_failed') && e.current) {
+        code = errorCode(e);
+        return reply('refused', { ...withData(e.message, [memJson(e.current)]), isError: true });
+      }
+      if (e instanceof MemoryError || e instanceof ProjectError || e instanceof GrowthError || e instanceof PageError || e instanceof NoteError || e instanceof SkillError || e instanceof LearningError) {
+        code = errorCode(e);
+        return reply('refused', { content: [{ type: 'text', text: e.message }], isError: true });
+      }
+      // The MCP server turns this into a reply holding the message.
+      code = 'other';
+      log('error', (e instanceof Error ? e.message : String(e)).length);
       throw e;
     } finally {
       if (counted) endWrite();
@@ -663,13 +721,12 @@ export function buildMcpServer(
     // B6: no answer is hidden on the reranker's score (real and unrelated questions overlap); a low one is only said.
     const weak = results.length > 0 && best !== null && best < WEAK_SCORE;
     const mark = disagreeMarks();
-    const close = closeMarks(closePairsOf(results.filter((r) => !r.replaced).map((r) => r.memory), CLOSE_PAIRS_SHOWN));
     const levelJson = (r: { level?: string; from?: string; distance?: number }) => (r.level ? { level: r.level, ...(r.level === 'inherited' && r.from !== undefined ? { from: r.from, distance: r.distance } : {}) } : {});
     const previous = service.replacesOfMany(results.filter((r) => !r.replaced).map((r) => r.memory.id));
     const rows = results.map((r) => {
       if (r.replaced) return { ...recallMemJson(r.memory), ...levelJson(r), ...replacedJson(r.memory) };
       const newer = service.newerStatus(r.memory);
-      return { ...recallMemJson(r.memory), ...levelJson(r), ...ageJson(r.memory), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(previous.get(r.memory.id) ?? []), ...mark(r.memory), ...close.mark(r.memory), ...(r.inRange ? { in_range: true } : {}) };
+      return { ...recallMemJson(r.memory), ...levelJson(r), ...ageJson(r.memory), ...(newer ? { newer_status: { id: newer.id, updatedAt: newer.updatedAt, excerpt: excerpt(newer.content) } } : {}), ...replacesJson(previous.get(r.memory.id) ?? []), ...mark(r.memory), ...(r.inRange ? { in_range: true } : {}) };
     });
     const unsettled = rows.some((r) => 'disagrees_with' in r);
     // B10: how the time was read (dates only, never stored text), and the fall-back when given dates found too few facts.
@@ -679,7 +736,7 @@ export function buildMcpServer(
       nudgeState.noteRead(callerKey);
       if (nudgeState.shouldNudge(callerKey)) recallNudge = SAVE_NUDGE;
     }
-    const facts = withData(`${timeLine}${weak ? WEAK_MATCH : ''}${new Set(results.filter((r) => !r.replaced).map((r) => r.memory.project)).size > 1 && results.some((r) => r.level !== undefined) ? `${t('recall.nearestWins')} ` : ''}${recallNudge}${unsettled ? NOT_SETTLED : ''}${close.text}`.trim(), rows);
+    const facts = withData(`${timeLine}${weak ? WEAK_MATCH : ''}${new Set(results.filter((r) => !r.replaced).map((r) => r.memory.project)).size > 1 && results.some((r) => r.level !== undefined) ? `${t('recall.nearestWins')} ` : ''}${recallNudge}${unsettled ? NOT_SETTLED : ''}`.trim(), rows);
     // Asking for one kind of fact asks for facts only.
     // The grant and the project filter are applied inside the search, before its limit.
     const treeScope = real === undefined ? undefined : service.scopeOf(real);
@@ -719,9 +776,9 @@ export function buildMcpServer(
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description: 'Saves a memory: a decision, a lasting fact, the status of ongoing work (one status per project: update it rather than adding another), '
         + 'or a project\'s roadmap (kind "roadmap", one per project, saving it again replaces it: lines "Done: step (YYYY-MM-DD); …", "Now: … (8/15)", "Next: step; step", "Later: step; step", "Waiting on you: item; item (by YYYY-MM-DD)"). '
-        + 'Not for one-off questions and answers, discussion posts, or what is already in the project\'s files. One self-contained fact, with the project name, '
+        + 'For a small change use update_memory and edits. Not for one-off questions, discussion posts, or what is already in the project\'s files. One self-contained fact, with the project name, '
         + 'and a date on anything that will change. One topic per fact: if what you want to save covers two things, save two facts. Profile is only for facts useful in most conversations; other personal facts go under their area of life as the project. '
-        + `When the owner asks you to harvest a session or suggest what to keep, use suggest_memories, not remember. Profile facts are sent to the owner for approval; a new one nothing warns about is added as not confirmed after 3 days without an answer (unless the owner turned that off). similar_exists, status_exists, was_replaced and new_project results explain what to do instead. ${contentLimit} ${SUPERSEDES_RULE}`,
+        + `When the owner asks you to harvest a session or suggest what to keep, use suggest_memories. Profile facts wait for the owner's approval; a new one nothing warns about is added as not confirmed after 3 days without an answer (unless the owner turned that off). similar_exists, status_exists, was_replaced and new_project results say what to do. ${contentLimit} ${SUPERSEDES_RULE}`,
       inputSchema: {
         kind,
         content: z.string().describe(contentLimit),
@@ -730,14 +787,14 @@ export function buildMcpServer(
         allow_duplicate: z.boolean().optional(),
         new_project: z.boolean().optional(),
         separate_work: z.boolean().optional(),
-        base_updated_at: baseUpdatedAt.describe(`For a roadmap: the updatedAt of the project's roadmap as you read it. ${baseUpdatedAt.description}`),
+        base_updated_at: baseUpdatedAt.describe('For a roadmap: the updatedAt of the one you read. If it changed since, nothing is saved and you get its text back.'),
         supersedes: supersedesArg,
         keys: keysArg,
         valid_until: validUntilArg,
         source: sourceArg,
         source_note: sourceNoteArg,
       },
-    }, guard('remember', async (a: { kind: string; content: string; project?: string; tags?: string[]; allow_duplicate?: boolean; new_project?: boolean; separate_work?: boolean; base_updated_at?: string; supersedes?: string[]; keys?: string; valid_until?: string; source?: string | null; source_note?: string }) => {
+    }, guard('remember', async (a: { kind: string; content: string; project?: string; tags?: string[]; allow_duplicate?: boolean; new_project?: boolean; separate_work?: boolean; base_updated_at?: string; supersedes?: string[]; keys?: string; valid_until?: string; source?: string | null; source_note?: string }, note) => {
       // Only a decision, or a save that replaces facts, can tip a page; statuses, roadmaps and profile facts never do.
       const tips = (a.kind === 'decision' && !(a.tags ?? []).includes('status')) || (a.supersedes ?? []).length > 0;
       const before = tips ? flagsBefore(givenProject(a.project) ?? null, a.supersedes ?? []) : undefined;
@@ -746,11 +803,11 @@ export function buildMcpServer(
         { kind: a.kind as never, content: a.content, project: givenProject(a.project), tags: a.tags, keys: a.keys, meta: metaInput(a), allowDuplicate: a.allow_duplicate, newProject: a.new_project, separateWork: a.separate_work, base: a.base_updated_at, supersedes: a.supersedes, hold: hold() },
         actor,
       );
+      note(r.status);
       if (r.status === 'saved') {
         nudgeState.noteSave(callerKey);
-        const nudge = nudgeAfter(before, r.memory);
-        const close = closeAfter(r.memory, r.replaced.length > 0);
-        return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Saved')} ` : ''}${REPLACES(r.replaced.length, 'Saved')}${pastNote(r.memory, service.isPastDate(r.memory))}${roadmapToo(r.memory)}${nudge.text}${statusToo(r.memory)}${close.text}${growthHint(r.memory)}${createdSentence(r.memory.project, existed)}`, [memJson(r.memory), ...nudge.data, ...close.data]);
+        const ask = askAfter(r.memory, before, r.replaced.length > 0, true);
+        return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Saved')} ` : ''}${REPLACES(r.replaced.length, 'Saved')}${pastNote(r.memory, service.isPastDate(r.memory))}${overTold(r.memory.kind, r.memory.content)}${ask.text}${createdSentence(r.memory.project, existed)}`, [savedJson(r.memory, false, a.keys), ...ask.data]);
       }
       if (r.status === 'similar_exists') return withData(SIMILAR, r.similar.map((s) => memJson(s.memory)));
       if (r.status === 'status_exists') return withData(STATUS_EXISTS(r.statuses), r.statuses.map(memJson));
@@ -759,14 +816,14 @@ export function buildMcpServer(
       if (r.status === 'already_suggested') { nudgeState.noteSave(callerKey); return withData(ALREADY_SUGGESTED, [suggestionJson(r.suggestion)]); }
       if (r.status === 'roadmap_updated') {
         nudgeState.noteSave(callerKey);
-        return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Saved')} ` : ''}${ROADMAP_UPDATED(r.memory.project ?? '')}`, [memJson(r.memory)]);
+        return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Saved')} ` : ''}${ROADMAP_UPDATED(r.memory.project ?? '')}${overTold('roadmap', r.memory.content)}`, [savedJson(r.memory, r.textDiffers, a.keys)]);
       }
       if (r.status === 'was_replaced') {
         return withData(WAS_REPLACED(r.at, r.current.id), [{ replaced: { id: r.replaced.id, content: r.replaced.content }, current: { id: r.current.id, content: r.current.content } }]);
       }
       // A save held for the owner is still a save: the assistant did its part.
       nudgeState.noteSave(callerKey);
-      return withData(`${heldText(r.suggestion)}${downgraded(a.source, service.heldOutcome(r.suggestion).source) ? ` Its source is stored as inferred: owner_said needs the owner's own words in source_note.` : ''}`, [suggestionJson(r.suggestion), ...heldData(r.suggestion)]);
+      return withData(`${heldText(r.suggestion)}${downgraded(a.source, service.heldOutcome(r.suggestion).source) ? ` Its source is stored as inferred: owner_said needs the owner's own words in source_note.` : ''}${overTold(r.suggestion.kind, r.suggestion.content)}`, [suggestionJson(r.suggestion), ...heldData(r.suggestion)]);
     }));
 
     // B1: harvest. Every item becomes a held suggestion for the owner; nothing is saved by this call.
@@ -807,11 +864,12 @@ export function buildMcpServer(
     server.registerTool('update_memory', {
       title: 'Update memory',
       annotations: { readOnlyHint: false, openWorldHint: false },
-      description: `Edits an existing memory by id: give content, keys or both (at least one), preferably with base_updated_at; or change only valid_until, source or source_note. Leave content out to change only its search words (keys) or those fields. Changes to profile memories are sent to the owner for approval. ${contentLimit} When a memory has grown, drop finished or outdated detail instead of appending. ${SUPERSEDES_RULE}`,
+      description: `Edits a memory by id: content, edits or keys, or only valid_until, source or source_note. For a status, roadmap or a line or two, prefer edits to the whole text. Pass base_updated_at. Profile changes wait for the owner. ${contentLimit} When it has grown, drop finished or outdated detail instead of appending. ${SUPERSEDES_RULE}`,
       inputSchema: {
         id: z.string(),
-        content: z.string().optional().describe(`${contentLimit} Leave it out to change only the keys.`),
-        project: z.string().optional().describe("A project name, or a sub-project's path such as parent/child. Save a fact at the level it applies to: a rule for the whole tree in the parent, a unit's exception in that unit."),
+        content: z.string().optional().describe(contentLimit),
+        edits: editsArg,
+        project: z.string().optional().describe('A project name, or a sub-project\'s path such as parent/child.'),
         tags: tagsArg,
         new_project: z.boolean().optional(),
         base_updated_at: baseUpdatedAt,
@@ -821,26 +879,27 @@ export function buildMcpServer(
         source: sourceArg,
         source_note: sourceNoteArg,
       },
-    }, guard('update_memory', async (a: { id: string; content?: string; project?: string; tags?: string[]; new_project?: boolean; base_updated_at?: string; supersedes?: string[]; keys?: string; valid_until?: string; source?: string | null; source_note?: string }) => {
-      if (a.content === undefined && a.keys === undefined && a.valid_until === undefined && a.source === undefined && a.source_note === undefined) {
-        throw new MemoryError('invalid', 'Give content, keys or both (or valid_until, source or source_note).');
+    }, guard('update_memory', async (a: { id: string; content?: string; edits?: Edit[]; project?: string; tags?: string[]; new_project?: boolean; base_updated_at?: string; supersedes?: string[]; keys?: string; valid_until?: string; source?: string | null; source_note?: string }, note) => {
+      const wrote = a.content !== undefined || a.edits !== undefined;
+      if (!wrote && a.keys === undefined && a.valid_until === undefined && a.source === undefined && a.source_note === undefined) {
+        throw new MemoryError('invalid', 'Give content, edits or keys (or valid_until, source or source_note).');
       }
       const was = service.get(a.id);
       const before = was && was.kind !== 'profile' && was.kind !== 'roadmap' ? flagsBefore(was.project, [a.id, ...(a.supersedes ?? [])], givenProject(a.project)) : undefined;
       const target = givenProject(a.project);
       const existed = target === undefined || service.projectExists(service.projectNamed(target));
-      const r = await service.update(a.id, { content: a.content, project: givenProject(a.project), tags: a.tags, keys: a.keys, meta: metaInput(a), newProject: a.new_project, supersedes: a.supersedes }, actor, { base: a.base_updated_at, hold: hold() });
+      const r = await service.update(a.id, { content: a.content, edits: a.edits, project: givenProject(a.project), tags: a.tags, keys: a.keys, meta: metaInput(a), newProject: a.new_project, supersedes: a.supersedes }, actor, { base: a.base_updated_at, hold: hold() });
+      note(r.status);
       if (r.status === 'updated') {
         nudgeState.noteSave(callerKey);
-        const nudge = nudgeAfter(before, r.memory);
-        const close = closeAfter(r.memory, r.replaced.length > 0);
-        return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Updated')} ` : ''}${REPLACES(r.replaced.length, 'Updated')}${pastNote(r.memory, service.isPastDate(r.memory))}${roadmapToo(r.memory)}${nudge.text}${a.content !== undefined ? statusToo(r.memory) : ''}${close.text}${a.content !== undefined ? growthHint(r.memory) : ''}${target === undefined ? '' : createdSentence(r.memory.project, existed)}`, [memJson(r.memory), ...nudge.data, ...close.data]);
+        const ask = askAfter(r.memory, before, r.replaced.length > 0, wrote);
+        return withData(`${downgraded(a.source, r.memory.source) ? `${DOWNGRADED('Updated')} ` : ''}${REPLACES(r.replaced.length, 'Updated')}${pastNote(r.memory, service.isPastDate(r.memory))}${wrote ? overTold(r.memory.kind, r.memory.content) : ''}${ask.text}${target === undefined ? '' : createdSentence(r.memory.project, existed)}`, [savedJson(r.memory, r.textDiffers, a.keys), ...ask.data]);
       }
       if (r.status === 'new_project') return withData(NEW_PROJECT(r.project), r.candidates);
       if (r.status === 'mixed_source') return text(MIXED_SOURCE(r));
       // A save held for the owner is still a save: the assistant did its part.
       nudgeState.noteSave(callerKey);
-      return withData(`${heldText(r.suggestion)}${downgraded(a.source, service.heldOutcome(r.suggestion).source) ? ` Its source is stored as inferred: owner_said needs the owner's own words in source_note.` : ''}`, [suggestionJson(r.suggestion), ...heldData(r.suggestion)]);
+      return withData(`${heldText(r.suggestion)}${downgraded(a.source, service.heldOutcome(r.suggestion).source) ? ` Its source is stored as inferred: owner_said needs the owner's own words in source_note.` : ''}${overTold(r.suggestion.kind, r.suggestion.content)}`, [suggestionJson(r.suggestion), ...heldData(r.suggestion)]);
     }));
 
     server.registerTool('forget', {
@@ -1087,8 +1146,6 @@ export function buildMcpServer(
       const { project, roadmap, statuses, decisions, omitted, founding } = r.brief;
       const comingUp = comingUpFor(project);
       const mark = disagreeMarks();
-      // Worked out once; each render marks only the pairs whose two facts both stay in the brief.
-      const closeCandidates = closePairsOf(decisions, CLOSE_PAIRS_CANDIDATES);
       const { sources: inheritedSrc, hidden: hiddenAncestors } = inheritedOf(project);
       const subProjects = subProjectsOf(project);
       const allSubs = allSubProjectsOf(project);
@@ -1105,7 +1162,7 @@ export function buildMcpServer(
       const handbookOthers = (learn.handbook ?? []).filter((t) => !t.here).map((t) => ({ title: t.title, level: t.level }));
       const latestStatusId = statuses[0]?.id;
       const previous = service.replacesOfMany([...statuses, ...decisions].map((m) => m.id));
-      // The budget tries many layouts. Only excerpt length and the visible close pairs vary between trials.
+      // The budget tries many layouts. Only excerpt length varies between trials.
       const briefRow = (m: Memory) => {
         const age = ageJson(m, latestStatusId);
         const keys = keysJson(m);
@@ -1137,10 +1194,8 @@ export function buildMcpServer(
       const render = (fit: BriefFit): string => {
         const st = rows.statuses.map((x, i) => (fit.fullStatuses.has(i) ? x.full : x.cut(fit.excerptLen)));
         // The founding decisions (the first ones, when the middle were left out) are never longer than a short excerpt.
-        const droppedIds = new Set(rows.decisions.filter((x) => fit.dropped.has(x.i)).map((x) => x.m.id));
-        const close = closeMarks(closeCandidates.filter((p) => !droppedIds.has(p.a) && !droppedIds.has(p.b)));
         const de = rows.decisions.filter((x) => !fit.dropped.has(x.i))
-          .map((x) => ({ ...(fit.fullDecisions.has(x.i) ? x.full : x.cut(x.i < founding ? Math.min(fit.excerptLen, BRIEF_EXCERPT_SHORT) : fit.excerptLen)), ...close.mark(x.m) }));
+          .map((x) => ({ ...(fit.fullDecisions.has(x.i) ? x.full : x.cut(x.i < founding ? Math.min(fit.excerptLen, BRIEF_EXCERPT_SHORT) : fit.excerptLen)) }));
         const cutSt = st.length - fit.fullStatuses.size;
         const cutDe = de.length - fit.fullDecisions.size;
         const pages = pg0.pages.slice(0, fit.pages), notes = allNotes.slice(0, fit.notes), others = handbookOthers.slice(0, fit.topics);
@@ -1170,7 +1225,7 @@ export function buildMcpServer(
           moreComing > 0 ? `${moreComing} more dated facts are not listed; recall for them.` : '',
         ].filter((x) => x !== '').join(' ');
         const hasCheckFirst = Boolean(roadmapRow?.check_first) || st.some((x) => 'check_first' in x);
-        return (withData(`${BRIEFING(project, readOnly)}${inheritedSrc.length > 0 ? ` ${t('brief.nearestWins')}` : ''}${hiddenLead(hiddenAncestors)}${SUBS_LEAD(allSubs)}${hasCheckFirst ? CHECK_FIRST_LEAD : ''}${close.text}${allNotes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg0)}${said === '' ? '' : ` ${said}`}${briefNudge === '' ? '' : ` ${briefNudge}`}`.trimEnd(), {
+        return (withData(`${BRIEFING(project, readOnly)}${inheritedSrc.length > 0 ? ` ${t('brief.nearestWins')}` : ''}${hiddenLead(hiddenAncestors)}${SUBS_LEAD(allSubs)}${hasCheckFirst ? CHECK_FIRST_LEAD : ''}${allNotes.length > 0 ? NOTES_WAITING : ''}${flagLead(pg0)}${said === '' ? '' : ` ${said}`}${briefNudge === '' ? '' : ` ${briefNudge}`}`.trimEnd(), {
           roadmap: roadmapRow, statuses: st, decisions: de, omitted, coming_up: comingShown,
           ...(Object.keys(shortened).length > 0 ? { shortened } : {}),
           project_info: projectInfo, ...healthJsonOnce, pages, open_notes: notes,
@@ -1369,7 +1424,7 @@ export function buildMcpServer(
   }
 
   if (sharedSkills && opts.skills && !readOnly && access === 'full') registerSkillTools(server, opts.skills, actorName, guard);
-  if (opts.tidy && !readOnly && access === 'full') registerTidyTools(server, opts.tidy, actorName, guard);
+  if (opts.tidy && opts.upkeep && !readOnly && access === 'full') registerTidyTools(server, opts.tidy, opts.upkeep, actorName, guard);
   registerPageTools(server, { pages: opts.pages, notes: opts.notes, memories: service, images: opts.images, diagramChecks: opts.diagramChecks, uploadLinks: opts.uploadLinks, grantId: opts.grantId, publicUrl: opts.publicUrl }, { readable, actorName }, guard);
 
   return server;

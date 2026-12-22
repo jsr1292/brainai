@@ -115,7 +115,7 @@ test('update_memory sets, changes and clears: an empty string clears the date an
   assert.ok(!('source' in cleared2));
   const nothing = await call('update_memory', { id });
   assert.equal(nothing.isError, true);
-  assert.match(nothing.text, /Give content, keys or both \(or valid_until, source or source_note\)/);
+  assert.match(nothing.text, /Give content, edits or keys \(or valid_until, source or source_note\)/);
   const past = await call('update_memory', { id, valid_until: '2026-01-01' });
   assert.match(past.text, /already past/);
 });
