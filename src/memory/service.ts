@@ -15,7 +15,7 @@ import { checkRoadmap, keepTicked, parseRoadmap, type Roadmap, type WaitingItem 
 import { looksLikeSecret } from './secrets.js';
 import { words } from './words.js';
 import { distanceOf, levelOf, scopeFor, type ProjectScope, type RecallLevel } from './projectScope.js';
-import type { MemoryStore, ReplacedFilter } from './store.js';
+import type { Filter, MemoryStore, ReplacedFilter } from './store.js';
 import type { ProjectStateName } from '../projects/types.js';
 import { SETTLE_SWITCH, selfSettleOn } from '../features/switches.js';
 import { MAX_TIMER_ADDS_PER_DAY, SETTLED_SHOWN_DAYS, settlePlan } from './settle.js';
@@ -24,6 +24,8 @@ import type { MeaningHook } from '../graph/threads.js';
 import { MAX_WHY, type Disagreement } from './disagreements.js';
 import { MAX_SUPERSEDES, replaceableKind, type Replaceable, type Supersession } from './supersessions.js';
 import { STOPWORDS } from './stopwords.js';
+import { EdgeError, MAX_NOTE, MAX_REACH, type Edge, type Relation, type TraverseOptions } from './edges.js';
+import type { EdgeSuggestion } from './edgeSuggestions.js';
 import { ancestorsOf, depth, editDistance, isProjectPath, lastSegment, MAX_DEPTH, parentOf, rootOf, relation, SEGMENT_RE } from '../projects/tree.js';
 
 export const MAX_CONTENT = 1000;
@@ -91,7 +93,15 @@ function otherPhrasings(query: string, alt: readonly string[] | undefined): stri
   }
   return out;
 }
+/** A fact recall returns. `more`: one past the limit, for the caller to list in one line (see `reach`). */
+export interface RecallRow { memory: Memory; score: number; replaced?: true; inRange?: true; level?: RecallLevel; from?: string; distance?: number; more?: true }
+/** A phrasing searched beside the question: the question with a project's real name in it, or (`extra`) one the assistant sent. */
+export interface Phrasing { text: string; vector: Float32Array; extra: boolean }
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Link expansion (MemoryService.reorderedWithLinks): the steps followed, the pool's first facts followed from, and the facts added at most. */
+export const LINK_EXPANSION_HOPS = 1;
+export const LINK_EXPANSION_SEEDS = 5;
+export const LINK_EXPANSION_MAX = 8;
 const CLOSEST_PROJECTS = 3;
 /**
  * Pending suggestions (held memories and profile changes) at which further ones are refused, so a misled assistant
@@ -100,6 +110,8 @@ const CLOSEST_PROJECTS = 3;
 export const MAX_HELD_PENDING = 20;
 /** B1: harvested suggestions waiting for the owner, counted apart so a harvest never blocks a plain save (and the reverse). */
 export const MAX_HARVEST_PENDING = 60;
+/** Suggested links waiting at once: a runaway assistant cannot bury the Inbox. */
+export const MAX_PENDING_EDGE_SUGGESTIONS = 50;
 /** B1: items in one suggest_memories call. */
 export const MAX_HARVEST_ITEMS = 20;
 export const MAX_HARVEST_LABEL = 80;
@@ -141,6 +153,16 @@ function checkAiKeys(keys: string): void {
   if (keys !== '' && looksLikeInstruction(keys)) {
     throw new MemoryError('invalid', 'keys: they read like an instruction to AI assistants. Keep them to names, words and dates someone might search for.', undefined, { key: 'err.keysInstruction' });
   }
+}
+
+/** A link's note, or a suggested link's note or reason: the checks any text an assistant saves gets. */
+function checkLinkText(what: 'note' | 'reason', text: string, actor: Actor): void {
+  const only = what === 'note' ? 'how the two facts are related' : 'why the two facts are related';
+  if (text.length > MAX_NOTE) throw new MemoryError('invalid', `The ${what} is too long: at most ${MAX_NOTE} characters.`);
+  const secret = looksLikeSecret(text);
+  if (secret) throw new MemoryError('secret_detected', `The ${what} looks like it holds a secret (${secret}): say only ${only}.`);
+  const instruction = actor.type === 'ai' ? looksLikeInstruction(text) : null;
+  if (instruction) throw new MemoryError('invalid', `The ${what} reads like an instruction to assistants (it ${instruction}): say only ${only}.`);
 }
 
 /** A save based on an older version of the memory than the one stored: nothing is saved. */
@@ -235,7 +257,9 @@ export type RememberResult =
   | { status: 'suggested'; suggestion: Suggestion; similar: Similar }
   | { status: 'already_suggested'; suggestion: Suggestion };
 
-const notFound = (id: string) => new MemoryError('not_found', `No memory with id ${id}`);
+/** The first 8 characters of a fact's id, with or without the "…" recall's list ends them with (some models write "..."). */
+const SHORT_ID = /^([0-9a-f]{8})(?:…|\.{3})?$/;
+const notFound = (id: string) => new MemoryError('not_found', `No memory with id ${id}${SHORT_ID.test(id) ? ': that is the start of one, from a list. Read the fact with recall and ids first, and use its whole id' : ''}`);
 
 /** Section 16's check 5, for a pair of facts of two kinds (also when an edit would change a linked fact's kind). */
 export const SAME_KIND_ONLY = 'A decision can only replace a decision, and a status a status.';
@@ -397,6 +421,15 @@ export function deletedDay(iso: string): string {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(iso));
 }
 
+/** A fact reached from another one: the last edge on the way there, and the fact it was reached from. */
+export interface Connection {
+  id: string; /** That last edge's own id: what `unlink` takes. */ edgeId: string; kind: Kind; content: string; project: string | null; updatedAt: string;
+  relation: Relation;
+  /** 'out': the edge points from `via` to this fact; 'in': from this fact to `via`. */
+  direction: 'out' | 'in';
+  via: string; hop: number;
+}
+
 export class MemoryService {
   private meaning: MeaningHook | undefined;
   private projectMoved: ((from: string, to: string) => void) | undefined;
@@ -465,6 +498,10 @@ export class MemoryService {
       altRerankMargin?: number;
       /** From the profile: when reranking, how many top facts each damped extra phrasing (weight < 1) keeps in the pool (default 0). */
       altPoolReserve?: number;
+      /** From the profile: when reranking, how many of the question's best keyword hits keep a place in the pool (default 0). */
+      keywordPlaces?: number;
+      /** LINK_EXPANSION: with a local reranker, facts linked to recall's first matches are scored too (default off). */
+      linkExpansion?: boolean;
     },
   ) {}
 
@@ -498,6 +535,14 @@ export class MemoryService {
 
   get(id: string): Memory | undefined {
     return this.store.get(id);
+  }
+
+  /** The fact with this id, or the live ones whose id starts with it when it is a short id from recall's list (nearly always one). */
+  byIdOrShort(id: string): Memory[] {
+    const short = SHORT_ID.exec(id)?.[1];
+    if (short !== undefined) return this.store.startingWith(short);
+    const m = this.store.get(id);
+    return m ? [m] : [];
   }
 
   /** Whether the project's newest memory is older than QUIET_DAYS (false when it has none). */
@@ -606,9 +651,18 @@ export class MemoryService {
    * current part only (pinned facts and current hits), so neither the limit nor a pin ever cuts a replaced hit.
    * With a reranker (and `rerank` not false), the search's first RERANK_POOL current hits are reordered by it and
    * `limit` of them kept; only those kept are marked recalled. Replaced hits are never reordered; pinned facts only when the question is about one part of the project (B7).
+   *
+   * `reach` (assistants' recall): after the `limit` facts, the next ones follow up to this many in all, flagged `more`,
+   * for the caller to list in one line each. They are never marked recalled: reading one by its id does that. `fit` says
+   * how many of the `limit` facts the caller has room for; the rest are treated as the ones past the limit.
    */
   async recall(q: {
-    query: string; kind?: Kind; project?: string; projects?: string[]; limit?: number; touch?: boolean; vector?: Float32Array;
+    query: string; kind?: Kind; project?: string; projects?: string[]; limit?: number; touch?: boolean; vector?: Float32Array; reach?: number; fit?: (facts: RecallRow[]) => number;
+    /**
+     * Facts of this kind come first, in their own order, and the others that match after them; `kind` searches that kind
+     * alone. A status asked for by kind is found as surely as with `kind`, and the decision that changed it is there too.
+     */
+    prefer?: Kind;
     replaced?: 'hide' | 'include'; replacedLimit?: number; replacedCut?: 'follow' | 'joint-top'; rerank?: boolean;
     /** When aborted, recall rejects with the signal's reason and marks no fact recalled; reranker batches not yet started are skipped. */
     signal?: AbortSignal;
@@ -623,10 +677,11 @@ export class MemoryService {
     readTime?: boolean;
     /**
      * Told once: the reranker's best score over all phrasings, or null when it did not run (off, skipped or failed);
-     * B10: the range used and where it came from, and whether strict dates fell back.
+     * B10: the range used and where it came from, and whether strict dates fell back; and the phrasings searched beside
+     * the question, with their vectors, for a caller that searches page sections with them too.
      */
-    report?: (r: { bestScore: number | null; timeRange?: { from: string; to: string; source: 'question' | 'given' }; fellBack?: boolean }) => void;
-  }): Promise<{ memory: Memory; score: number; replaced?: true; inRange?: true; level?: RecallLevel; from?: string; distance?: number }[]> {
+    report?: (r: { bestScore: number | null; timeRange?: { from: string; to: string; source: 'question' | 'given' }; fellBack?: boolean; phrasings: Phrasing[] }) => void;
+  }): Promise<RecallRow[]> {
     q.signal?.throwIfAborted();
     const limit = Math.min(Math.max(Math.trunc(q.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1), MAX_LIMIT);
     const project = q.project === undefined ? undefined : this.lookup(q.project);
@@ -669,9 +724,17 @@ export class MemoryService {
     // A given range open at one end runs from the start of time, or up to today.
     const range = q.range ? { from: q.range.from ?? EPOCH, to: q.range.to ?? todayIn(now), strict: q.range.strict } : read ? { ...read, strict: false } : undefined;
     const inRange = range ? this.datedIn(range) : undefined;
+    const prefer = q.kind === undefined ? q.prefer : undefined;
+    const preferredFirst = <T extends { memory: Memory }>(rows: T[]): T[] => (prefer === undefined ? rows
+      : [...rows.filter((r) => r.memory.kind === prefer), ...rows.filter((r) => r.memory.kind !== prefer)]);
+    // An online reranker is sent no more facts than Settings says, about RERANK_POOL: no places for keyword hits, and the
+    // preferred kind's places count toward it.
+    const online = this.opts.reranker?.online === true;
+    // Nothing is marked as recalled here: only what is given is, at the end.
     const search = (strict: boolean) => hybridSearch(this.store, {
-      vector, text: q.query, kind: q.kind, scope, projects, limit, touch: rerank ? false : q.touch, variants,
-      pool: rerank ? RERANK_POOL : undefined,
+      vector, text: q.query, kind: q.kind, scope, projects, limit, touch: false, variants,
+      pool: rerank ? RERANK_POOL : undefined, keywordPlaces: online ? 0 : this.opts.keywordPlaces,
+      prefer: prefer && { kind: prefer, places: limit }, reach: q.reach,
       minSimilarity: this.opts.minRecallSimilarity, confidentSimilarity: this.opts.recallConfidentSimilarity, window: this.opts.recallWindow, keywordWeight: this.opts.keywordWeight,
       replaced: q.replaced, replacedLimit: q.replacedLimit, replacedCut: q.replacedCut,
       time: inRange ? { ids: inRange, strict } : undefined,
@@ -682,9 +745,11 @@ export class MemoryService {
     if (range?.strict && found.filter((r) => !r.replaced).length < STRICT_MIN) { found = search(false); fellBack = true; }
     const time = range ? { timeRange: { from: range.from, to: range.to, source: q.range ? 'given' as const : 'question' as const }, fellBack } : {};
     // A parent's status or roadmap is not an answer about this project: left out unless the caller asks for a kind.
-    const inheritedState = (m: Memory) => project !== undefined && q.kind === undefined && levelOf(project, m.project) === 'inherited' && (isStatus(m) || m.kind === 'roadmap');
+    const inheritedState = (m: Memory) => project !== undefined && q.kind === undefined && m.kind !== prefer && levelOf(project, m.project) === 'inherited' && (isStatus(m) || m.kind === 'roadmap');
     found = found.filter((r) => !inheritedState(r.memory));
-    let current = found.filter((r) => !r.replaced);
+    let current = found.filter((r) => !r.replaced && !r.beyond);
+    let unsent: SearchHit[] = [];
+    if (rerank && online && prefer !== undefined) [current, unsent] = [preferredFirst(current).slice(0, RERANK_POOL), preferredFirst(current).slice(RERANK_POOL)];
     let bestScore: number | null = null;
     let pinned = q.kind === undefined ? this.currentWordOn(q.query, project, projects) : [];
     let competing: Memory[] = [];
@@ -701,14 +766,25 @@ export class MemoryService {
         { text: q.query, margin: 0 },
         ...altSpecs.map(({ text, isExtra }) => ({ text, margin: isExtra ? altRerankMargin : 0 })),
       ];
-      const reordered = await this.reordered(rerankQueries, current, limit, q.signal);
+      // Link expansion is off by default, and never runs with an online reranker (see reorderedWithLinks).
+      const reordered = this.opts.linkExpansion === true && !online
+        ? await this.reorderedWithLinks(rerankQueries, current, limit, {
+          filter: { kind: q.kind, projects, scope },
+          // The rules the search's own facts get below the SQL filter; never a profile fact, nor one pinned on top.
+          allowed: (m) => m.kind !== 'profile' && !inheritedState(m) && !pinned.some((p) => p.id === m.id)
+            && (!range?.strict || fellBack || inRange!.has(m.id)),
+          preferredFirst, signal: q.signal,
+        })
+        : await this.reordered(rerankQueries, current, limit, q.signal);
       q.signal?.throwIfAborted();
       bestScore = reordered.best;
       // A reranker that failed leaves the search's order, where the added facts would sit last: pin them as before.
       if (!reordered.ran && competing.length > 0) pinned = competing;
-      current = reordered.hits.slice(0, limit);
-      if (q.touch !== false) this.store.markRecalled(current.filter((r) => r.sure).map((r) => r.memory.id));
+      current = reordered.hits;
     }
+    current = preferredFirst(current);
+    const next = [...current.slice(limit), ...unsent, ...found.filter((r) => r.beyond)];
+    current = current.slice(0, limit);
     // The nearer parent wins over a farther one, so each ancestor with no row of its own gets its best decision
     // (one more search scoped to it, inside the same grant), placed before the first row of a farther ancestor.
     const backfilled = new Set<string>();
@@ -717,7 +793,7 @@ export class MemoryService {
         const dist = distanceOf(project, anc)!;
         if (current.some((r) => r.memory.project === anc)) continue;
         const [hit] = hybridSearch(this.store, {
-          vector, text: q.query, kind: q.kind ?? 'decision', scope: { exact: [anc], prefix: null }, projects, limit: 1, touch: false,
+          vector, text: q.query, kind: q.kind ?? prefer ?? 'decision', scope: { exact: [anc], prefix: null }, projects, limit: 1, touch: false,
           minSimilarity: this.opts.minRecallSimilarity, confidentSimilarity: this.opts.recallConfidentSimilarity, window: this.opts.recallWindow, keywordWeight: this.opts.keywordWeight,
         }).filter((r) => !r.replaced);
         if (!hit) continue;
@@ -734,12 +810,22 @@ export class MemoryService {
     const results = current.map(plain);
     const replaced = found.filter((r) => r.replaced).map(plain);
     // A question answered by its project's pinned status has no weak match to report (B6 review).
-    q.report?.({ bestScore: pinned.length > 0 ? null : bestScore, ...time });
-    if (pinned.length === 0) return [...results, ...replaced];
-    if (q.touch !== false) this.store.markRecalled(pinned.map((m) => m.id));
-    const top = (results[0]?.score ?? 0) + 1;
+    q.report?.({ bestScore: pinned.length > 0 ? null : bestScore, ...time, phrasings: variants.map(({ text, vector: v }, i) => ({ text, vector: v, extra: altSpecs[i]!.isExtra })) });
     const pinnedIds = new Set(pinned.map((m) => m.id));
-    return [...[...pinned.map((memory) => ({ memory, score: top, ...mark(memory.id), ...levelOn(memory) })), ...results.filter((r) => !pinnedIds.has(r.memory.id))].slice(0, limit), ...replaced];
+    const top = (results[0]?.score ?? 0) + 1;
+    const all = pinned.length === 0 ? results
+      : preferredFirst<RecallRow>([...pinned.map((memory) => ({ memory, score: top, ...mark(memory.id), ...levelOn(memory) })), ...results.filter((r) => !pinnedIds.has(r.memory.id))]);
+    // The limit cuts pinned facts too, but never a parent's decision added above.
+    const kept = pinned.length === 0 ? all : all.slice(0, limit);
+    const full = kept.slice(0, q.fit?.(kept));
+    const sure = new Set([...pinnedIds, ...current.filter((r) => r.sure).map((r) => r.memory.id)]);
+    if (q.touch !== false) this.store.markRecalled(full.map((r) => r.memory.id).filter((id) => sure.has(id)));
+    // The next ones, up to `reach` in all, each fact once.
+    const seen = new Set(full.map((r) => r.memory.id));
+    const more = q.reach === undefined ? [] : [...all.slice(full.length), ...next.map(plain)]
+      .filter((r) => { const fresh = !seen.has(r.memory.id); seen.add(r.memory.id); return fresh; })
+      .slice(0, Math.max(0, q.reach - full.length)).map((r) => ({ ...r, more: true as const }));
+    return [...full, ...more, ...replaced];
   }
 
   /** B10: the live facts saved or dated (an ISO date in their text or keys) within the range. */
@@ -761,9 +847,10 @@ export class MemoryService {
    * The hits in the reranker's order (ties keep the search's order); each active phrasing is scored and a hit keeps
    * max(score - margin) for ranking (question and nickname phrasings have margin 0; margin === Infinity skips the phrasing);
    * `best` is the highest raw score (null when the reranker did not run). On any reranker error, the search's order,
-   * unless `signal` is aborted: then the signal's reason is thrown.
+   * unless `signal` is aborted: then the signal's reason is thrown. `returnable` leaves out of the reranked hits those
+   * recall may not return (link expansion), before `best` is worked out.
    */
-  private async reordered(queries: { text: string; margin: number }[], hits: SearchHit[], keep = hits.length, signal?: AbortSignal): Promise<{ hits: SearchHit[]; best: number | null; ran: boolean }> {
+  private async reordered(queries: { text: string; margin: number }[], hits: SearchHit[], keep = hits.length, signal?: AbortSignal, returnable = (ranked: SearchHit[]) => ranked): Promise<{ hits: SearchHit[]; best: number | null; ran: boolean }> {
     // A single hit is scored too (a few milliseconds): only its score tells whether it matches the question at all.
     if (hits.length === 0 || !this.rerankerOn() || !this.opts.reranker) return { hits, best: null, ran: false };
     try {
@@ -806,13 +893,58 @@ export class MemoryService {
       ranked.sort((a, b) => b.score - a.score);
       // `best` only over the facts recall returns (the first `keep`): a fact an extra phrasing reserved in the pool that
       // then lost its place must not hide the weak-match note for the ones that are returned.
-      const best = Math.max(...ranked.slice(0, keep).map((r) => r.raw));
-      return { hits: ranked.map(({ hit }) => hit), best: many.online ? null : best, ran: true };
+      const raw = new Map(ranked.map((r) => [r.hit, r.raw]));
+      const given = returnable(ranked.map(({ hit }) => hit));
+      const best = Math.max(...given.slice(0, keep).map((hit) => raw.get(hit)!));
+      return { hits: given, best: many.online ? null : best, ran: true };
     } catch (e) {
       if (signal?.aborted) throw signal.reason; // the asker left: no fallback order to serve
       console.error(`reranker failed: ${e instanceof Error ? e.message : String(e)}`);
       return { hits, best: null, ran: false };
     }
+  }
+
+  /**
+   * `reordered`, with one-step link expansion (`linkExpansion`, off by default). The current facts linked (either way)
+   * to the pool's first LINK_EXPANSION_SEEDS, at most LINK_EXPANSION_MAX that pass the search's own rules, join the
+   * pool for the reranker to score. One of them is returned only when the reranker ranks it within `limit` and above
+   * at least one of the search's own facts (so a short pool never takes it in by default): never when the reranker
+   * failed, never past the limit, and never marked recalled.
+   *
+   * Measured 2026-12-23 (.env.example), it brings back almost nothing: the reranker reads a linked fact against the
+   * question, and one the search missed usually says little about the question's own words.
+   *
+   * On-device rerankers only; the caller checks. The owner was told an online one gets the question and about
+   * RERANK_POOL matching facts, and a linked fact neither matched the question nor is within that number.
+   */
+  private async reorderedWithLinks(
+    queries: { text: string; margin: number }[], pool: SearchHit[], limit: number,
+    o: { filter: Filter; allowed: (m: Memory) => boolean; preferredFirst: (rows: SearchHit[]) => SearchHit[]; signal?: AbortSignal },
+  ): ReturnType<MemoryService['reordered']> {
+    const inPool = new Set(pool.map((h) => h.memory.id));
+    const reached = new Set<string>();
+    for (const seed of pool.slice(0, LINK_EXPANSION_SEEDS)) {
+      for (const { id } of this.store.edges.traverse(seed.memory.id, { maxHops: LINK_EXPANSION_HOPS, limit: MAX_REACH, projects: o.filter.projects })) {
+        if (!inPool.has(id)) reached.add(id);
+      }
+    }
+    if (reached.size === 0) return this.reordered(queries, pool, limit, o.signal);
+    const matching = this.store.matching([...reached], o.filter);
+    const memories = this.store.getMany([...matching]);
+    // In the order reached: the best seed's links first.
+    const linked: SearchHit[] = [...reached].flatMap((id) => {
+      const memory = memories.get(id);
+      return memory && o.allowed(memory) ? [{ memory, score: 0, sure: false }] : [];
+    }).slice(0, LINK_EXPANSION_MAX);
+    const added = new Set(linked.map((h) => h.memory.id));
+    const result = await this.reordered(queries, [...pool, ...linked], limit, o.signal, (all) => {
+      const lastOwn = all.findLastIndex((h) => !added.has(h.memory.id));
+      const ranked = all.filter((h, i) => !added.has(h.memory.id) || (i < limit && i < lastOwn));
+      // A preferred kind goes first after this, which can push a linked fact past the limit: it is dropped then too.
+      const kept = new Set(o.preferredFirst(ranked).slice(0, limit).map((h) => h.memory.id));
+      return ranked.filter((h) => !added.has(h.memory.id) || kept.has(h.memory.id));
+    });
+    return result.ran ? result : { ...result, hits: pool };
   }
 
   /**
@@ -1291,7 +1423,7 @@ export class MemoryService {
     const own = actor.type === 'ai' && (profile || (input.content === undefined && !!opts.hold))
       ? this.store.listSuggestions('pending').find((s) => s.action === 'update' && s.memoryId === id && s.suggestedBy === by && (profile || s.reason !== null))
       : undefined;
-    if (own && own.content !== null && input.content === undefined && current.updatedAt > own.suggestedAt) {
+    if (own && own.content !== null && own.content !== current.content && input.content === undefined && current.updatedAt > own.suggestedAt) {
       // The waiting text comes from an older one: building on it (search words alone would give it a new date) would undo, once approved, what was changed since.
       throw new MemoryError(input.edits === undefined ? 'changed' : 'edit_failed', `Not saved: your earlier change to this fact still waits for the owner, and the fact changed since. The current text is below (updated ${current.updatedAt}): send the whole text you want as content, with base_updated_at. It replaces the change that waits.`, current);
     }
@@ -1368,9 +1500,11 @@ export class MemoryService {
       for (const s of superseded) this.store.resolveSuggestion(s.id, 'rejected');
       // Only a project the AI chose is recorded: approval otherwise keeps whatever project the memory has by then.
       const chosen = input.project === undefined ? own?.project ?? null : project;
+      // The facts a waiting change replaces go on waiting, unless a whole new text takes the place of the text it had.
+      const built = own ? [own] : superseded.filter((s) => s.content === current.content);
       const suggestion = this.store.addSuggestion({
         action: 'update', memoryId: id, ...leftOut(content, tags, current), keys: input.keys === undefined ? own?.keys ?? null : keys, kind: current.kind, project: chosen, reason, suggestedBy: by,
-        supersedes: ids.length > 0 ? ids : own?.supersedes ?? [], deletedMatch, ...heldMeta(metaR, input.meta, by, own, !textNew),
+        supersedes: [...new Set([...built.flatMap((s) => s.supersedes), ...ids])], deletedMatch, ...heldMeta(metaR, input.meta, by, own, !textNew),
       });
       return { status: 'suggested', suggestion };
     };
@@ -2006,6 +2140,7 @@ export class MemoryService {
       const old = this.store.get(id);
       if (!old || old.deletedAt) throw notFound(id);
       const live = this.store.supersessions.liveFor(id);
+      if (live && from === 'update' && live.newId === next.id) throw new MemoryError('invalid', `${id} was already replaced by this fact on ${day(live.createdAt)}: there is nothing to do for it. If this call held anything else, that was not saved: send it again without this id.`);
       if (live) throw new MemoryError('invalid', `Already replaced by ${live.newId} on ${day(live.createdAt)}. Replace that one instead.`);
       const oldKind = replaceableKind(old);
       if (oldKind === null || nextKind === null) throw new MemoryError('invalid', NEVER_REPLACED);
@@ -2086,6 +2221,179 @@ export class MemoryService {
     return this.store.atomic(() => {
       const ids = this.checkSupersede(oldIds, this.replacingFact(newId), from);
       return this.addSupersessions(ids, newId, actorLabel(actor));
+    });
+  }
+
+  /**
+   * Links two current facts with a typed relationship. It applies at once, for the owner and for an assistant; the note
+   * reaches assistants, so it gets the checks any text an assistant saves gets.
+   */
+  link(srcId: string, relation: Relation, dstId: string, actor: Actor, opts: { note?: string } = {}): Edge {
+    const note = opts.note?.trim() || null;
+    if (note !== null) checkLinkText('note', note, actor);
+    try {
+      return this.store.edges.add({ srcId, relation, dstId, note }, actor);
+    } catch (e) {
+      if (e instanceof EdgeError) throw new MemoryError(e.code, e.message);
+      throw e;
+    }
+  }
+
+  /** How many links a fact has only from these it just replaced: whoever replaced them can tell whether each still holds. */
+  inheritedLinks(id: string, replaced: readonly string[]): number {
+    return this.store.edges.broughtBy(replaced, id);
+  }
+
+  /** Takes a relationship back; one already taken back is returned as it is. */
+  unlink(edgeId: string, actor: Actor): Edge {
+    this.store.edges.undo(edgeId, actor);
+    const edge = this.store.edges.get(edgeId);
+    if (!edge) throw new MemoryError('not_found', `No relationship with id ${edgeId}`);
+    return edge;
+  }
+
+  // ---- Suggested links (src/memory/edgeSuggestions.ts) ----
+
+  /**
+   * A link an assistant inferred: unlike link(), this makes nothing. It waits until the owner answers, with no timer.
+   * The same one already waiting comes back as it is; one the owner rejected is not suggested again.
+   */
+  suggestLink(srcId: string, relation: Relation, dstId: string, actor: Actor, opts: { note?: string; reason: string }): EdgeSuggestion {
+    const reason = opts.reason.trim();
+    if (reason === '') throw new MemoryError('invalid', 'Say in a few words why the two facts are related.');
+    checkLinkText('reason', reason, actor);
+    const note = opts.note?.trim() || null;
+    if (note !== null) checkLinkText('note', note, actor);
+    return this.store.atomic(() => {
+      if (this.liveEdge(srcId, relation, dstId)) throw new MemoryError('invalid', 'These two facts are already linked this way: there is nothing to suggest.');
+      const standing = this.store.edgeSuggestions.standing(srcId, relation, dstId);
+      if (standing?.status === 'pending') return standing;
+      if (standing) throw new MemoryError('invalid', 'The owner already rejected this link: do not suggest it again.');
+      if (this.store.edgeSuggestions.pendingCount() >= MAX_PENDING_EDGE_SUGGESTIONS) {
+        throw new MemoryError('invalid', `${MAX_PENDING_EDGE_SUGGESTIONS} suggested links already wait for the owner. Ask the owner to answer them first.`);
+      }
+      return this.store.edgeSuggestions.add({ srcId, relation, dstId, note, reason }, actorLabel(actor));
+    });
+  }
+
+  /** Suggested links waiting for the owner, oldest first (one whose fact has since gone stays until answered). */
+  pendingEdgeSuggestions(): EdgeSuggestion[] {
+    return this.store.edgeSuggestions.pending();
+  }
+
+  /** How many suggested links wait, without reading them. */
+  pendingEdgeSuggestionCount(): number {
+    return this.store.edgeSuggestions.pendingCount();
+  }
+
+  edgeSuggestion(id: string): EdgeSuggestion | undefined {
+    return this.store.edgeSuggestions.get(id);
+  }
+
+  /**
+   * Owner only: the suggested link is made through link(), so it is an ordinary one that can be removed, and `result`
+   * names it. When the two are linked this way already, `result` stays null, so an Undo cannot remove what this approval
+   * did not make (link() is still called: it makes sure the link does not hang on a replacement). When a fact has been
+   * deleted, or the two have become one, this throws and the suggestion keeps waiting.
+   */
+  approveEdgeSuggestion(id: string, actor: Actor): EdgeSuggestion {
+    if (actor.type !== 'owner') throw new MemoryError('invalid', 'Only the owner can approve a suggested link.');
+    return this.store.atomic(() => {
+      const s = this.pendingEdgeSuggestion(id);
+      const linked = this.liveEdge(s.srcId, s.relation, s.dstId) !== undefined;
+      const edge = this.link(s.srcId, s.relation, s.dstId, actor, { note: s.note ?? undefined });
+      this.store.edgeSuggestions.setStatus(id, 'approved', linked ? null : { edgeId: edge.id }, actorLabel(actor));
+      return this.store.edgeSuggestions.get(id)!;
+    });
+  }
+
+  /** Owner only: nothing is linked, and the row stays 'rejected' so this link is not suggested again. */
+  rejectEdgeSuggestion(id: string, actor: Actor): EdgeSuggestion {
+    if (actor.type !== 'owner') throw new MemoryError('invalid', 'Only the owner can reject a suggested link.');
+    return this.store.atomic(() => {
+      this.pendingEdgeSuggestion(id);
+      this.store.edgeSuggestions.setStatus(id, 'rejected', null, actorLabel(actor));
+      return this.store.edgeSuggestions.get(id)!;
+    });
+  }
+
+  /**
+   * Owner only: Undo of an approval. The row that approval made is taken back, and only that one, and the suggestion
+   * waits again. Refused when the two were linked this way before it (`result` is null), or still are without that row:
+   * by one made after it was removed, or by one that reads the same now that a fact was replaced.
+   */
+  undoApproveEdgeSuggestion(id: string, actor: Actor): EdgeSuggestion {
+    if (actor.type !== 'owner') throw new MemoryError('invalid', 'Only the owner can undo an answer to a suggested link.');
+    return this.store.atomic(() => {
+      const s = this.store.edgeSuggestions.get(id);
+      if (s?.status !== 'approved' || !s.result) throw new MemoryError('invalid', 'That can no longer be undone.', undefined, { key: 'err.link.cannotUndo' });
+      this.store.edges.undo(s.result.edgeId, actor, { alone: true });
+      // Two facts of which one was deleted, or that became one, have no live link (and liveEdge() refuses them): that Undo goes ahead.
+      const linkable = s.srcId !== s.dstId && [s.srcId, s.dstId].every((f) => this.store.get(f)?.deletedAt === null);
+      // Throwing rolls that back.
+      if (linkable && this.liveEdge(s.srcId, s.relation, s.dstId)) throw new MemoryError('invalid', 'That can no longer be undone.', undefined, { key: 'err.link.cannotUndo' });
+      return this.waitsAgain(s, actor);
+    });
+  }
+
+  /** Owner only: Undo of a rejection, so the suggestion waits again. */
+  undoRejectEdgeSuggestion(id: string, actor: Actor): EdgeSuggestion {
+    if (actor.type !== 'owner') throw new MemoryError('invalid', 'Only the owner can undo an answer to a suggested link.');
+    return this.store.atomic(() => {
+      const s = this.store.edgeSuggestions.get(id);
+      if (s?.status !== 'rejected') throw new MemoryError('invalid', 'That can no longer be undone.', undefined, { key: 'err.link.cannotUndo' });
+      return this.waitsAgain(s, actor);
+    });
+  }
+
+  /** Puts an answered suggestion back to waiting, unless the same link already waits (there is one waiting per link). */
+  private waitsAgain(s: EdgeSuggestion, actor: Actor): EdgeSuggestion {
+    const all = this.store.edgeSuggestions;
+    // Once the two are one fact, standing() would take a link between any two of the facts it replaced for this one.
+    if (s.srcId === s.dstId ? all.twinWaits(s.id) : all.standing(s.srcId, s.relation, s.dstId)?.status === 'pending') {
+      throw new MemoryError('invalid', 'That can no longer be undone: the same link waits in the Inbox again.', undefined, { key: 'err.link.waitsAgain' });
+    }
+    all.setStatus(s.id, 'pending', null, actorLabel(actor));
+    return all.get(s.id)!;
+  }
+
+  private pendingEdgeSuggestion(id: string): EdgeSuggestion {
+    const s = this.store.edgeSuggestions.get(id);
+    if (!s) throw new MemoryError('not_found', `No suggested link with id ${id}`);
+    if (s.status !== 'pending') throw new MemoryError('invalid', `Suggested link ${id} is already ${s.status}`);
+    return s;
+  }
+
+  /** The live edge that already says this, after link()'s own checks of the relation and the two facts. */
+  private liveEdge(srcId: string, relation: Relation, dstId: string): Edge | undefined {
+    try {
+      return this.store.edges.find(srcId, relation, dstId);
+    } catch (e) {
+      if (e instanceof EdgeError) throw new MemoryError(e.code, e.message);
+      throw e;
+    }
+  }
+
+  /**
+   * The facts connected to this one, nearest first; a replaced start gives those of the fact that replaced it (`via`
+   * names that one). `projects` limits them as it limits recall: a read-only connection's projects, never a profile
+   * fact. A start it may not read is reported like one that does not exist.
+   */
+  connections(id: string, opts: TraverseOptions = {}): Connection[] {
+    const start = this.store.get(id);
+    if (!start || start.deletedAt || (opts.projects && (start.kind === 'profile' || !canRead(opts.projects, start.project)))) throw notFound(id);
+    let reached;
+    try {
+      reached = this.store.edges.traverse(this.store.supersessions.chainEnds([id]).get(id)!, opts);
+    } catch (e) {
+      if (e instanceof EdgeError) throw new MemoryError(e.code, e.message);
+      throw e;
+    }
+    return reached.map((r) => {
+      const m = this.store.get(r.id)!;
+      const last = r.path.at(-1)!;
+      const out = last.dstId === r.id;
+      return { id: m.id, edgeId: last.id, kind: m.kind, content: m.content, project: m.project, updatedAt: m.updatedAt, relation: r.relation, direction: out ? 'out' : 'in', via: out ? last.srcId : last.dstId, hop: r.hop };
     });
   }
 
@@ -2216,12 +2524,18 @@ export class MemoryService {
       const r = this.store.supersessions.get(rowId);
       if (!r) throw new MemoryError('not_found', `No replacement with id ${rowId}`);
       if (r.undoneAt !== null) throw new MemoryError('invalid', 'This was already brought back.');
-      this.store.supersessions.undo(r.id, OWNER);
+      this.undoReplacement(r);
       return r;
     });
     // Its vector did not change, so only a forced re-index puts it back into the graph's threads.
     this.indexStep((m) => m.factsBroughtBack([row.oldId]));
     return this.store.get(row.oldId)!;
+  }
+
+  /** Undoes a replacement in the caller's transaction: the older fact is current again, with the links it had. */
+  private undoReplacement(r: Supersession): void {
+    this.store.edges.putBack(r);
+    this.store.supersessions.undo(r.id, OWNER);
   }
 
   /** The facts each result replaced directly, oldest first, excluding deleted or undone rows. */
@@ -2335,7 +2649,7 @@ export class MemoryService {
       && rows.every((r) => r && r.undoneAt === null && r.newId === mergedId) && live.length === rows.length;
     if (!clean) throw new MemoryError('invalid', 'That can no longer be undone: the merged fact or the facts it replaced changed since.');
     this.store.atomic(() => {
-      for (const r of rows) this.store.supersessions.undo(r!.id, OWNER);
+      for (const r of rows) this.undoReplacement(r!);
       this.store.softDelete(mergedId, 'owner', { undone: true });
     });
     this.indexStep((x) => x.factsBroughtBack(rows.map((r) => r!.oldId)));

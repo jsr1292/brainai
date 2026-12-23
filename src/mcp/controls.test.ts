@@ -42,7 +42,7 @@ function setup() {
   };
   const registry = new ProjectStore(db, () => NOW);
   registry.create('brainai', { state: 'open', area: 'apps' }, 'owner');
-  return { service, connect, db, waiting, pages, registry, cleanup };
+  return { service, store: given.store, connect, db, waiting, pages, registry, cleanup };
 }
 const OWNER = { type: 'owner' } as const;
 
@@ -97,6 +97,45 @@ test('Saves wait for me: update_memory is held (content kept as it was), forget 
   const del = pending.find((x) => x.action === 'delete')!;
   await s.service.approveSuggestion(del.id);
   assert.ok(s.service.get(fact.memory.id)!.deletedAt);
+});
+
+test('Saves wait for me: supersedes alone is held too, and approving it replaces the other fact without touching this one', async () => {
+  const s = setup();
+  const save = async (content: string) => ((await s.service.remember({ kind: 'decision', project: 'brainai', content, allowDuplicate: true }, OWNER)) as any).memory;
+  const wrong = await save('The app listens on port 3000');
+  const right = await save('The app listens on port 3100');
+  const { call } = await s.connect();
+  s.waiting.add('g1');
+  const r = await call('update_memory', { id: right.id, supersedes: [wrong.id] });
+  assert.equal(r.isError, false, r.text);
+  assert.match(r.text, /wait for the owner's review/);
+  assert.equal(s.store.supersessions.liveFor(wrong.id), undefined, 'nothing is replaced until the owner approves');
+  const held = s.service.pendingSuggestions();
+  assert.deepEqual(held.map((x) => [x.action, x.content, x.supersedes, x.reason]), [['update', right.content, [wrong.id], HOLD_REASON]]);
+  await s.service.approveSuggestion(held[0]!.id);
+  assert.equal(s.store.supersessions.liveFor(wrong.id)!.newId, right.id);
+  assert.deepEqual(s.service.get(right.id), right);
+});
+
+test('Saves wait for me: a replacement that waits is not lost to the next change of the same fact', async () => {
+  const s = setup();
+  const save = async (content: string) => ((await s.service.remember({ kind: 'decision', project: 'brainai', content, allowDuplicate: true }, OWNER)) as any).memory;
+  const one = await save('The app listens on port 3000');
+  const two = await save('The app listens on port 3001');
+  const right = await save('The app listens on port 3100');
+  const { call } = await s.connect();
+  s.waiting.add('g1');
+  await call('update_memory', { id: right.id, supersedes: [one.id] });
+  const reply = await call('update_memory', { id: right.id, supersedes: [two.id] });
+  // The assistant hears what its waiting change replaces by now, so it can tell the owner when one of them is wrong.
+  assert.match(reply.text, new RegExp(`"supersedes":\\["${one.id}","${two.id}"\\]`));
+  const waits = () => s.service.pendingSuggestions().map((x) => [x.content, x.supersedes]);
+  assert.deepEqual(waits(), [[right.content, [one.id, two.id]]]);
+  // A whole new text takes the place of a text that waits, and none did.
+  await call('update_memory', { id: right.id, content: 'The app listens on port 3100, behind the proxy' });
+  assert.deepEqual(waits(), [['The app listens on port 3100, behind the proxy', [one.id, two.id]]]);
+  await s.service.approveSuggestion(s.service.pendingSuggestions()[0]!.id);
+  assert.deepEqual([one, two].map((m) => s.store.supersessions.liveFor(m.id)?.newId), [right.id, right.id]);
 });
 
 test('Saves wait for me: suggest_memories items carry the hold reason', async () => {
@@ -170,6 +209,7 @@ test('Saves wait for me: page writes, edits, notes and pictures are refused with
     ['set_project_info', { project: 'brainai', one_liner: 'x' }],
     ['flag_disagreement', { a: fact.memory.id, b: fact.memory.id, why: 'x' }],
     ['note_observation', { kind: 'strength', area: 'testing', what: 'x' }],
+    ['unlink', { id: 'e1' }],
   ] as const) {
     const r = await call(tool, args as never);
     assert.equal(r.isError, true, tool);
@@ -206,6 +246,9 @@ test('pause all saves: every write tool says so and saves nothing; reads and loa
     open_discussion: { title: 't', question: 'q', model: 'm' },
     reply_to_discussion: { id: 'd1', model: 'm', text: 't' },
     close_discussion: { id: 'd1', model: 'm', decision: 'x' },
+    link: { from: fact.memory.id, relation: 'blocks', to: fact.memory.id },
+    unlink: { id: 'e1' },
+    suggest_link: { from: fact.memory.id, relation: 'blocks', to: fact.memory.id, reason: 'x' },
   };
   const checked: string[] = [];
   for (const tool of WRITE_TOOLS) {
@@ -215,14 +258,14 @@ test('pause all saves: every write tool says so and saves nothing; reads and loa
     assert.equal(r.isError, true, tool);
     checked.push(tool);
   }
-  assert.ok(['remember', 'suggest_memories', 'update_memory', 'forget', 'flag_disagreement', 'set_project_info', 'note_observation', 'write_page', 'edit_page_section', 'resolve_note'].every((t) => checked.includes(t)), checked.join());
+  assert.ok(['remember', 'suggest_memories', 'update_memory', 'forget', 'flag_disagreement', 'set_project_info', 'note_observation', 'write_page', 'edit_page_section', 'resolve_note', 'link', 'unlink', 'suggest_link'].every((t) => checked.includes(t)), checked.join());
   assert.equal(SAVES_PAUSED, 'Saving is paused by the owner right now; tell the owner what you would have saved.');
   assert.equal(s.service.get(fact.memory.id)!.content, 'A fact that exists');
   assert.equal(s.service.get(fact.memory.id)!.deletedAt, null);
   assert.equal(s.service.pendingSuggestions().length, 0, 'nothing is held either');
   assert.equal(s.pages.get(page.id)!.version, 1);
   // Reads and the profile load work.
-  for (const [tool, a] of [['recall', { query: 'a fact' }], ['project_brief', { project: 'brainai' }], ['list_projects', {}], ['list_pages', {}], ['read_page', { id: page.id }], ['load_profile', {}]] as const) {
+  for (const [tool, a] of [['recall', { query: 'a fact' }], ['project_brief', { project: 'brainai' }], ['list_projects', {}], ['list_pages', {}], ['read_page', { id: page.id }], ['load_profile', {}], ['connections', { id: fact.memory.id }]] as const) {
     const r = await call(tool, a as never);
     assert.notEqual(r.text, SAVES_PAUSED, tool);
     assert.equal(r.isError, false, tool);
@@ -255,7 +298,7 @@ test('every write tool the full connection serves is in WRITE_TOOLS: a new tool 
   const served = (await client.listTools()).tools.map((t) => t.name);
   s.cleanup();
   const readOnly = new Set(['load_profile', 'recall', 'project_brief', 'list_projects', 'recent_work', 'whats_left', 'list_pages', 'read_page', 'view_image',
-    'list_discussions', 'read_discussion', 'weekly_review', 'list_skills', 'load_skill', 'list_inbox']);
+    'list_discussions', 'read_discussion', 'weekly_review', 'list_skills', 'load_skill', 'list_inbox', 'connections']);
   const unknown = served.filter((t) => !WRITE_TOOLS.has(t) && !readOnly.has(t));
   assert.deepEqual(unknown, [], 'a served tool is neither in WRITE_TOOLS nor in the read-only list');
   for (const t of ['remember', 'write_page', 'begin_image_upload', 'add_page_image', 'flag_disagreement']) assert.ok(served.includes(t), `${t} is served`);

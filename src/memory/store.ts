@@ -5,6 +5,8 @@ import type { CallOutcome } from '../mcp/callLog.js';
 import { isDay } from './timeRange.js';
 import { isSource, MAX_SOURCE_BY, MAX_SOURCE_NOTE, metaOf } from './factMeta.js';
 import { SupersessionStore } from './supersessions.js';
+import { EdgeStore } from './edges.js';
+import { EdgeSuggestionStore } from './edgeSuggestions.js';
 import { DisagreementStore } from './disagreements.js';
 import { activityWhyCode, activityWhyNot, type ActivityWhy } from './activityWhy.js';
 import { activityAssistants, assistantActivity, deleteUndoable, replacementUndoable, savedUndoable, updateUndoable } from './assistantActivity.js';
@@ -108,7 +110,7 @@ export const replacedSql = (alias: string): string =>
 const STATUS_SQL = `(m.kind = 'summary' OR
   (m.kind = 'decision' AND EXISTS (SELECT 1 FROM json_each(m.tags) j WHERE j.value = 'status')))`;
 
-function filterSql(f: Filter, alias: string): { sql: string; params: string[] } {
+export function filterSql(f: Filter, alias: string): { sql: string; params: string[] } {
   const p = `${alias}.`;
   let sql = '';
   const params: string[] = [];
@@ -148,6 +150,10 @@ export class MemoryStore {
   readonly supersessions: SupersessionStore;
   /** Pairs of facts an assistant flagged as disagreeing (B1). */
   readonly disagreements: DisagreementStore;
+  /** Typed relationships between facts. */
+  readonly edges: EdgeStore;
+  /** Links assistants suggested that wait for the owner. */
+  readonly edgeSuggestions: EdgeSuggestionStore;
 
   /**
    * B1: every open disagreement with a fact that is deleted or replaced is settled as 'gone', in one statement.
@@ -190,6 +196,8 @@ export class MemoryStore {
   constructor(private db: DB, private now: Clock) {
     this.supersessions = new SupersessionStore(db, now);
     this.disagreements = new DisagreementStore(db, now);
+    this.edges = new EdgeStore(db, now, this.supersessions);
+    this.edgeSuggestions = new EdgeSuggestionStore(db, now, this.supersessions);
   }
 
   private ts(): string {
@@ -363,6 +371,11 @@ export class MemoryStore {
   get(id: string): Memory | undefined {
     const r = this.db.prepare(`SELECT ${MEMORY_COLUMNS} FROM memories WHERE id = ?`).get(id) as MemoryRow | undefined;
     return r && toMemory(r);
+  }
+
+  /** Live facts whose id starts with `prefix` (hex digits, so nothing to escape). */
+  startingWith(prefix: string): Memory[] {
+    return (this.db.prepare(`SELECT ${MEMORY_COLUMNS} FROM memories WHERE id GLOB ? AND deleted_at IS NULL ORDER BY id LIMIT 5`).all(`${prefix}*`) as MemoryRow[]).map(toMemory);
   }
 
   /** `keys` left out keeps the fact's search words. */
@@ -595,6 +608,14 @@ export class MemoryStore {
     return new Map(rows.map((r) => [r.id, toMemory(r)]));
   }
 
+  /** Which of these ids a search with this filter may return: not deleted, and by the same SQL as the search's own. */
+  matching(ids: readonly string[], f: Filter): Set<string> {
+    const fs = filterSql(f, 'm');
+    const rows = this.db.prepare(`SELECT m.id AS id FROM memories m WHERE m.deleted_at IS NULL AND m.id IN (SELECT value FROM json_each(?))${fs.sql}`)
+      .all(JSON.stringify(ids), ...fs.params) as { id: string }[];
+    return new Set(rows.map((r) => r.id));
+  }
+
   /** These memories' history rows after `since`, oldest first. */
   historyAfter(ids: string[], since: string): HistoryEntry[] {
     if (ids.length === 0) return [];
@@ -791,8 +812,10 @@ export class MemoryStore {
   }
 
   logToolCall(client: string, tool: string, call?: CallOutcome & { at: Date }): void {
-    this.db.prepare('INSERT INTO tool_calls(at, client, tool, result, code, ms, chars) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(call?.at.toISOString() ?? this.ts(), client, tool, call?.result ?? null, call?.code ?? null, call?.ms ?? null, call?.chars ?? null);
+    const best = call?.found?.best ?? null;
+    this.db.prepare('INSERT INTO tool_calls(at, client, tool, result, code, ms, chars, facts, listed, best) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(call?.at.toISOString() ?? this.ts(), client, tool, call?.result ?? null, call?.code ?? null, call?.ms ?? null, call?.chars ?? null,
+        call?.found?.facts ?? null, call?.found?.listed ?? null, best === null ? null : Math.round(best * 100) / 100);
   }
 
   /** When the first tool call was counted, or null before any. */

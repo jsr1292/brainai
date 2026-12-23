@@ -5,7 +5,7 @@
  * Problems are told in plain words that hold neither the key nor any memory text; withFallback keeps recall working
  * with the local order when the service is down, refuses the key, is out of credit or is too slow.
  */
-import type { Reranker, ScoreOptions } from './reranker.js';
+import { onDevice, type Reranker } from './reranker.js';
 
 const URL = 'https://openrouter.ai/api/v1/rerank';
 
@@ -81,6 +81,7 @@ export function createOpenRouterReranker(o: OpenRouterOptions): Reranker {
     }
   };
   return {
+    online: true,
     async score(query, texts, opts) {
       opts?.signal?.throwIfAborted(); // the caller left: no call, and no problem to show the owner
       try {
@@ -102,6 +103,8 @@ export function createOpenRouterReranker(o: OpenRouterOptions): Reranker {
 /** The first reranker, or the second when the first fails. */
 export function withFallback(primary: Reranker, backup: Reranker): Reranker {
   return {
+    online: primary.online ?? false,
+    onDevice: () => (primary.online ? onDevice(backup) : onDevice(primary)),
     async score(query, texts, opts) {
       try { return await primary.score(query, texts, opts); } catch {
         opts?.signal?.throwIfAborted(); // the caller left: the backup would only do wasted work

@@ -114,6 +114,35 @@ test('recall, project_brief and load_profile mark a fact in an open disagreement
   assert.ok(profileOf(settled).every((m: any) => m.disputed === undefined));
 });
 
+test('when the owner says which fact is right, supersedes alone settles it: that one keeps its text and date, and the disagreement is over', async () => {
+  const { service, connect, save } = setup();
+  const wrong = await save('The server listens on port 3000');
+  const right = await save('The server listens on port 3100');
+  const c = await connect('Claude Code');
+  await c.call('flag_disagreement', { a: wrong.id, b: right.id, why: 'Two different ports' });
+  const r = await c.call('update_memory', { id: right.id, supersedes: [wrong.id] });
+  assert.equal(r.isError, false, r.text);
+  assert.match(r.text, /^Updated\. It replaces 1 older fact: that one leaves search but stays readable, and the owner can undo it\./);
+  assert.deepEqual(service.get(right.id), right);
+  assert.deepEqual(service.openDisagreements(), []);
+  const found = dataOf((await c.call('recall', { query: 'which port does the server listen on' })).text);
+  assert.deepEqual(found.map((m: any) => [m.id, m.disagrees_with]), [[right.id, undefined]]);
+  // Sent again, it says that this is done already.
+  const again = await c.call('update_memory', { id: right.id, supersedes: [wrong.id] });
+  assert.equal(again.isError, true);
+  assert.match(again.text, new RegExp(`^${wrong.id} was already replaced by this fact on \\d{4}-\\d\\d-\\d\\d: there is nothing to do for it\\. If this call held anything else, that was not saved: send it again without this id\\.`));
+  // Of a fact that another one replaced, it names that one.
+  const newer = await save('The server listens on port 3200');
+  assert.match((await c.call('update_memory', { id: newer.id, supersedes: [wrong.id] })).text, new RegExp(`^Already replaced by ${right.id} on .*Replace that one instead\\.`));
+  await service.forget(newer.id, owner);
+  // With nothing to replace there is still nothing to save.
+  for (const args of [{}, { supersedes: [] }]) {
+    const nothing = await c.call('update_memory', { id: right.id, ...args });
+    assert.equal(nothing.isError, true, nothing.text);
+    assert.match(nothing.text, /^Give content, edits or keys/);
+  }
+});
+
 test('a connection limited to some projects never hears of a fact outside them', async () => {
   const { connect, save } = setup();
   const a = await save('The server listens on port 3000');

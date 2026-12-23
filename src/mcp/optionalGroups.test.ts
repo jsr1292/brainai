@@ -190,34 +190,34 @@ test('buildMcpServer: Full tool counts match each combination of switches', asyn
   const env = makeFullEnv(t);
 
   const defaults = await env.connect();
-  assert.equal((await defaults.names()).length, 34);
+  assert.equal((await defaults.names()).length, 38);
 
   const allOn = await env.connect({ coaching: true, discussionsEnabled: true, sharedSkills: true });
   const allOnNames = await allOn.names();
-  assert.equal(allOnNames.length, 34);
+  assert.equal(allOnNames.length, 38);
   for (const n of [...DISCUSSION_TOOLS, ...SKILL_TOOLS, ...COACHING_TOOLS]) assert.ok(allOnNames.includes(n), n);
 
   const noDisc = await env.connect({ coaching: true, discussionsEnabled: false, sharedSkills: true });
   const noDiscNames = await noDisc.names();
-  assert.equal(noDiscNames.length, 29);
+  assert.equal(noDiscNames.length, 33);
   for (const n of DISCUSSION_TOOLS) assert.ok(!noDiscNames.includes(n), n);
   for (const n of SKILL_TOOLS) assert.ok(noDiscNames.includes(n), n);
   assert.equal(noDisc.client.getInstructions(), serverInstructions({ coaching: true, discussions: false, sharedSkills: true }));
 
   const noSkills = await env.connect({ coaching: true, discussionsEnabled: true, sharedSkills: false });
   const noSkillsNames = await noSkills.names();
-  assert.equal(noSkillsNames.length, 31);
+  assert.equal(noSkillsNames.length, 35);
   for (const n of SKILL_TOOLS) assert.ok(!noSkillsNames.includes(n), n);
   for (const n of DISCUSSION_TOOLS) assert.ok(noSkillsNames.includes(n), n);
 
   const bothOff = await env.connect({ coaching: true, discussionsEnabled: false, sharedSkills: false });
   const bothOffNames = await bothOff.names();
-  assert.equal(bothOffNames.length, 26);
+  assert.equal(bothOffNames.length, 30);
   for (const n of [...DISCUSSION_TOOLS, ...SKILL_TOOLS]) assert.ok(!bothOffNames.includes(n), n);
 
   const allThreeOff = await env.connect({ coaching: false, discussionsEnabled: false, sharedSkills: false });
   const allThreeOffNames = await allThreeOff.names();
-  assert.equal(allThreeOffNames.length, 23);
+  assert.equal(allThreeOffNames.length, 27);
   for (const n of [...DISCUSSION_TOOLS, ...SKILL_TOOLS, ...COACHING_TOOLS]) assert.ok(!allThreeOffNames.includes(n), n);
 });
 
@@ -233,7 +233,7 @@ test('buildMcpServer: a read-only (projects) connection keeps identical tools re
   const on = await env.connect({ access: 'projects', projects: ['larder'], discussionsEnabled: true, sharedSkills: true });
   const off = await env.connect({ access: 'projects', projects: ['larder'], discussionsEnabled: false, sharedSkills: false });
   assert.deepEqual(await off.names(), await on.names());
-  assert.equal((await off.names()).length, 9);
+  assert.equal((await off.names()).length, 10);
 });
 
 test('buildMcpServer: load_profile description mentions load_skill only when sharedSkills is on', async (t) => {
@@ -296,17 +296,17 @@ test('mcpServerFor reads the discussions and shared_skills switches per connecti
     return (await client.listTools()).tools.map((x) => x.name).sort();
   };
 
-  // Fresh brain: coaching, discussions, shared_skills all off -> 23 tools
-  assert.equal((await list()).length, 23);
+  // Fresh brain: coaching, discussions, shared_skills all off -> 27 tools
+  assert.equal((await list()).length, 27);
   // Discussions-only keeps its 4 tools even when discussions switch is off
   assert.deepEqual(await list('discussions'), ['list_discussions', 'open_discussion', 'read_discussion', 'reply_to_discussion']);
 
   env.store.setSwitch(COACHING_SWITCH, 'on');
-  assert.equal((await list()).length, 26);
+  assert.equal((await list()).length, 30);
 
   env.store.setSwitch(DISCUSSIONS_SWITCH, 'on');
-  assert.equal((await list()).length, 31);
+  assert.equal((await list()).length, 35);
 
   env.store.setSwitch(SKILLS_SWITCH, 'on');
-  assert.equal((await list()).length, 34);
+  assert.equal((await list()).length, 38);
 });

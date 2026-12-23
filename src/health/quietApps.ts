@@ -7,7 +7,7 @@
 export const QUIET_READS = 20;
 export const QUIET_WINDOW_DAYS = 7;
 /** Calls that read the memory. load_profile and list_skills are not counted: every conversation starts with them. */
-const READS = new Set(['recall', 'project_brief', 'recent_work', 'whats_left', 'read_page', 'list_pages', 'list_projects']);
+const READS = new Set(['recall', 'project_brief', 'recent_work', 'whats_left', 'read_page', 'list_pages', 'list_projects', 'connections']);
 /** Calls that put something in (or hold something for the owner). */
 const SAVES = new Set(['remember', 'update_memory', 'suggest_memories']);
 

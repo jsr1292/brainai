@@ -17,6 +17,9 @@ import { takeStatusLine } from './inboxUndo.js';
 import { inboxView } from './approvalsViews.js';
 import { proposalCard } from './skillViews.js';
 import { tidyProposalCard } from './tidyProposalViews.js';
+import { edgeSuggestionCard, linkGone } from './edgeSuggestionViews.js';
+import { backFrom } from './back.js';
+import { backLookups } from './backLookups.js';
 import { isFlagged } from '../memory/service.js';
 import { settlePlan } from '../memory/settle.js';
 import { settledCard } from './settledViews.js';
@@ -35,7 +38,7 @@ function treeProjects(d: AppDeps, inTree: string): string[] {
   return [...new Set(names.filter((n) => rootOf(n) === root))].sort();
 }
 
-export type InboxPick = { batch: string } | { suggestion: string } | { proposal: string } | { tidyProposal: string } | { disagree: string } | { tidy: string } | { settled: string } | { all: 'disagree' | 'tidy' } | null;
+export type InboxPick = { batch: string } | { suggestion: string } | { proposal: string } | { tidyProposal: string } | { edgeSuggestion: string; from?: string } | { disagree: string } | { tidy: string } | { settled: string } | { all: 'disagree' | 'tidy' } | null;
 
 /** The item to open after this one is answered: the next one down the list that can be answered in the pane, else the one before; null when it is the only one. */
 export function nextOf(model: InboxModel, item: InboxItem): string | null {
@@ -116,6 +119,13 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
     return html`<div class="approvals">${tidyProposalCard({ p, facts, stale, move, page: page ? { title: page.title, section: sectionTitle(page.body, anchor), style: lineStyle(sectionBody(page.body, anchor)) } : null, next, ...staleView })}</div>`;
   };
 
+  /** A suggested link's card, with both facts as they are now. */
+  const edgeSuggestionPane = (id: string, next: string | null, from: string | undefined): SafeHtml => {
+    const s = d.service.edgeSuggestion(id);
+    if (!s || s.status !== 'pending') return html``;
+    return html`<div class="approvals">${edgeSuggestionCard({ s, src: d.store.get(s.srcId), dst: d.store.get(s.dstId), gone: linkGone(d.store, s), next, from })}</div>`;
+  };
+
   function render(res: Response, o: { status?: number; error?: string; notice?: string; pick?: InboxPick }): void {
     const model = inboxModel(d);
     // The badge shares this page's own count: no second computation.
@@ -126,6 +136,7 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
     if (pick && 'suggestion' in pick) item = model.items.find((i) => i.key === `suggestion:${pick.suggestion}`) ?? null;
     else if (pick && 'proposal' in pick) item = model.items.find((i) => i.key === `proposal:${pick.proposal}`) ?? null;
     else if (pick && 'tidyProposal' in pick) item = model.items.find((i) => i.key === `tidyProposal:${pick.tidyProposal}`) ?? null;
+    else if (pick && 'edgeSuggestion' in pick) item = model.items.find((i) => i.key === `edgeSuggestion:${pick.edgeSuggestion}`) ?? null;
     else if (pick && 'disagree' in pick) item = model.items.find((i) => i.key === `disagree:${pick.disagree}`) ?? null;
     else if (pick && 'settled' in pick) item = model.items.find((i) => i.key === `settled:${pick.settled}`) ?? null;
     else if (pick && 'tidy' in pick) item = model.items.find((i) => i.key === `tidy:${pick.tidy}`) ?? null;
@@ -168,6 +179,9 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
       } else if (item.kind === 'tidyProposal') {
         crumb = t('inbox.group.tidyProposals');
         pane = tidyProposalPane(item.id, next);
+      } else if (item.kind === 'edgeSuggestion') {
+        crumb = t('inbox.group.edgeSuggestions');
+        pane = edgeSuggestionPane(item.id, next, pick && 'edgeSuggestion' in pick ? pick.from : undefined);
       } else if (item.kind === 'disagree') {
         crumb = t('inbox.group.disagree');
         const g = disagreeGroups(item.id)[0];
@@ -193,8 +207,11 @@ ${cards.map((c) => suggestionCard(c.suggestion, c.current, { back: '/approvals',
     const proposal = one(req.query.proposal);
     const batch = one(req.query.batch);
     const tidyProposal = one(req.query.tidyproposal);
+    const edgeSuggestion = one(req.query.edgesuggestion);
     const settled = one(req.query.settled);
-    return settled ? { settled } : batch ? { batch } : id ? { suggestion: id } : proposal ? { proposal } : tidyProposal ? { tidyProposal } : null;
+    const from = one(req.query.from);
+    return settled ? { settled } : batch ? { batch } : id ? { suggestion: id } : proposal ? { proposal } : tidyProposal ? { tidyProposal }
+      : edgeSuggestion ? { edgeSuggestion, from: backFrom(from, backLookups(d)) ? from : undefined } : null;
   };
 
   return {

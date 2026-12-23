@@ -31,7 +31,7 @@ import {
 } from '../bench/openrouter.js';
 import { ownerSaidWeight } from '../config.js';
 import { openDb } from '../db.js';
-import { MCP_RECALL_DEFAULT, RECALL_BUDGET, selectAssistantRecall } from '../mcp/server.js';
+import { MCP_RECALL_DEFAULT, RECALL_BUDGET, selectAssistantRecall } from '../mcp/assistantRecall.js';
 import { createLocalEmbedder } from '../memory/embedder.js';
 import { profileFor } from '../memory/embeddingProfile.js';
 import {
@@ -676,6 +676,7 @@ async function main(): Promise<void> {
           altPoolWeight: profile.altPoolWeight,
           altRerankMargin: profile.altRerankMargin,
           altPoolReserve: profile.altPoolReserve,
+          keywordPlaces: profile.keywordPlaces,
         });
         return { service };
       },

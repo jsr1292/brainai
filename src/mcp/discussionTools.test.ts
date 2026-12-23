@@ -11,7 +11,7 @@ import { makeGrowth, makePages, makeService } from '../testing/helpers.js';
 import { DISCUSSIONS_ONLY_INSTRUCTIONS, SERVER_INSTRUCTIONS } from './instructions.js';
 import { buildMcpServer } from './server.js';
 
-const TOOLS = ['close_discussion', 'edit_page_section', 'flag_disagreement', 'forget', 'list_discussions', 'list_pages', 'list_projects', 'load_profile', 'note_observation', 'open_discussion', 'project_brief', 'read_discussion', 'read_page', 'recall', 'recent_work', 'remember', 'reply_to_discussion', 'resolve_note', 'set_project_info', 'suggest_memories', 'update_memory', 'whats_left', 'write_page'];
+const TOOLS = ['close_discussion', 'connections', 'edit_page_section', 'flag_disagreement', 'forget', 'link', 'list_discussions', 'list_pages', 'list_projects', 'load_profile', 'note_observation', 'open_discussion', 'project_brief', 'read_discussion', 'read_page', 'recall', 'recent_work', 'remember', 'reply_to_discussion', 'resolve_note', 'set_project_info', 'suggest_link', 'suggest_memories', 'unlink', 'update_memory', 'whats_left', 'write_page'];
 
 function setup(opts: { askCommands?: () => Record<string, string>; localMode?: boolean } = {}, live: Map<string, 'live' | 'gone-full' | 'gone-other' | 'missing'> | null = null) {
   const given = makeService();
@@ -39,7 +39,7 @@ test('a full-access connection gets twenty-three tools; a discussions-only one g
   const { connect } = setup();
   const full = await connect('Claude Code');
   assert.equal(full.client.getInstructions(), SERVER_INSTRUCTIONS);
-  assert.deepEqual((await full.client.listTools()).tools.map((t) => t.name).sort(), ['close_discussion', 'edit_page_section', 'flag_disagreement', 'forget', 'list_discussions', 'list_pages', 'list_projects', 'load_profile', 'note_observation', 'open_discussion', 'project_brief', 'read_discussion', 'read_page', 'recall', 'recent_work', 'remember', 'reply_to_discussion', 'resolve_note', 'set_project_info', 'suggest_memories', 'update_memory', 'whats_left', 'write_page']);
+  assert.deepEqual((await full.client.listTools()).tools.map((t) => t.name).sort(), ['close_discussion', 'connections', 'edit_page_section', 'flag_disagreement', 'forget', 'link', 'list_discussions', 'list_pages', 'list_projects', 'load_profile', 'note_observation', 'open_discussion', 'project_brief', 'read_discussion', 'read_page', 'recall', 'recent_work', 'remember', 'reply_to_discussion', 'resolve_note', 'set_project_info', 'suggest_link', 'suggest_memories', 'unlink', 'update_memory', 'whats_left', 'write_page']);
   const limited = await connect('Grok', 'discussions');
   assert.equal(limited.client.getInstructions(), DISCUSSIONS_ONLY_INSTRUCTIONS);
   assert.deepEqual((await limited.client.listTools()).tools.map((t) => t.name).sort(),

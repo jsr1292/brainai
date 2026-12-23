@@ -115,7 +115,7 @@ test('update_memory sets, changes and clears: an empty string clears the date an
   assert.ok(!('source' in cleared2));
   const nothing = await call('update_memory', { id });
   assert.equal(nothing.isError, true);
-  assert.match(nothing.text, /Give content, edits or keys \(or valid_until, source or source_note\)/);
+  assert.match(nothing.text, /Give content, edits or keys \(or valid_until, source, source_note or supersedes\)/);
   const past = await call('update_memory', { id, valid_until: '2026-01-01' });
   assert.match(past.text, /already past/);
 });
@@ -175,14 +175,14 @@ test('results carry source_by, and a source an assistant gives is recorded as se
 test('recall without a limit counts the source note toward its size budget', async () => {
   const { connect, service } = setup();
   const { call } = await connect();
-  const body = 'gardens '.repeat(62).trim(); // 495 characters: 12 of them fit the 8000 budget, 12 with a 200-character note do not
+  const body = 'gardens '.repeat(95).trim(); // 759 characters: 12 of them fit the 10,000 budget, 12 with a 200-character note do not
   for (let i = 0; i < 14; i++) {
     await service.remember({ kind: 'decision', project: 'noted', newProject: true, allowDuplicate: true, content: `Fact ${String.fromCharCode(97 + i)} ${body}`, meta: { source: 'inferred', sourceNote: 'n'.repeat(200) } } as never, { type: 'owner' });
   }
   const rows = dataOf((await call('recall', { query: `Fact ${body}`, project: 'noted' })).text);
   const size = (rows as any[]).reduce((n, r) => n + r.content.length + (r.source_note?.length ?? 0), 0);
-  assert.ok(rows.length >= 5 && rows.length < 12, `${rows.length} rows`);
-  assert.ok(size - (rows.at(-1).content.length + (rows.at(-1).source_note?.length ?? 0)) <= 8000, 'the pack stopped at the budget, notes included');
+  assert.ok(rows.length >= 8 && rows.length < 12, `${rows.length} rows`);
+  assert.ok(size - (rows.at(-1).content.length + (rows.at(-1).source_note?.length ?? 0)) <= 10_000, 'the pack stopped at the budget, notes included');
 });
 
 test('owner_said without the owner\'s words is stored as inferred and the reply says so; with a note it stays', async () => {

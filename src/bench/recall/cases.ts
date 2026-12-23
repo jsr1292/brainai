@@ -25,6 +25,8 @@ export interface Expectation {
   expectTop?: number;
   expectCount?: number;
   expectOrder?: string[];
+  /** The first facts of the reply, in any order. */
+  expectFirst?: string[];
   expectPageHits?: string[];
   expectNotFound?: string[];
   expectReplaced?: string[];
@@ -93,8 +95,9 @@ export function makeCases(spec: FixtureSpec): RecallCase[] {
     { id: 'project-nearest-wins', workload: 'unique', args: { query: 'pressure threshold brass cylinder', project: 'proj:alpha/api/worker', limit: 6 }, expectAll: [factId(5), factId(4), factId(3)], expectFlag: { nearestWins: true } },
     { id: 'explicit-single', workload: 'mixed-length', args: { query: 'winter relay dossier WR-610 station telemetry', project: 'proj:delta/relay', limit: 1 }, expectCount: 1, expect: Array.from({ length: 12 }, (_, i) => factId(25 + i)) },
     { id: 'relay-budget-leading-item', workload: 'mixed-length', args: { query: 'winter relay dossier WR-610 station telemetry', project: 'proj:delta/relay' }, expect: [factId(25)], expectBudget: { shorterThan: 12 } },
-    { id: 'summary-kind', workload: 'unique', args: { query: 'tidal array status survey', project: 'proj:alpha', kind: 'summary' }, expectAll: [factId(23), factId(24)], expectCount: 2 },
-    { id: 'decision-kind', workload: 'unique', args: { query: 'tidal array status survey pressure threshold', project: 'proj:alpha', kind: 'decision' }, forbid: { ids: [factId(23), factId(24)] } },
+    // A kind puts its facts first; the others that match follow.
+    { id: 'summary-kind', workload: 'unique', args: { query: 'tidal array status survey', project: 'proj:alpha', kind: 'summary' }, expectFirst: [factId(23), factId(24)] },
+    { id: 'decision-kind', workload: 'unique', args: { query: 'tidal array status survey pressure threshold', project: 'proj:alpha', kind: 'decision' }, expectFirst: [factId(3)] },
     { id: 'history-included', workload: 'repeat', args: { query: 'quartz routing destination small upper jetty current shipments', project: 'proj:alpha', include_replaced: true }, expectAll: [21, 22].map(factId), expectReplaced: [factId(21)] },
     { id: 'history-hidden', workload: 'repeat', args: { query: 'quartz routing destination small upper jetty current shipments', project: 'proj:alpha' }, expect: [factId(22)], forbid: { ids: [factId(21)] } },
     {
@@ -152,7 +155,7 @@ export function validateCases(spec: FixtureSpec, cases: readonly RecallCase[]): 
     };
     const checkExpectation = (stage: Expectation) => {
       for (const id of [...(stage.expect ?? []), ...(stage.expectAll ?? []), ...(stage.forbid?.ids ?? []),
-        ...(stage.expectOrder ?? []), ...(stage.expectPageHits ?? []), ...(stage.expectNotFound ?? []),
+        ...(stage.expectOrder ?? []), ...(stage.expectFirst ?? []), ...(stage.expectPageHits ?? []), ...(stage.expectNotFound ?? []),
         ...(stage.expectReplaced ?? []), ...(stage.expectInRange ?? []), ...(stage.withoutAlt ?? [])]) check(id);
     };
     if (c.args.project !== undefined) check(c.args.project, 'proj:');

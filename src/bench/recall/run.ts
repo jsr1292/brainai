@@ -92,7 +92,7 @@ function failureCode(error: unknown) {
 }
 
 function forbiddenIds(observation: Observation, forbid?: Expectation['forbid']) {
-  return [...observation.factIds, ...observation.pageHits].filter((id) => forbid?.ids?.includes(id));
+  return [...observation.factIds, ...observation.listed ?? [], ...observation.pageHits].filter((id) => forbid?.ids?.includes(id));
 }
 
 function compact({ id, forbid }: TimingRequest, text: string, observe: ReturnType<typeof createObserver>): TimedObservation {
@@ -178,6 +178,10 @@ function checkReply(expect: Expectation, text: string, observed: Observation, ed
   if (expect.expectOrder) {
     const order = observed.factIds.filter((id) => expect.expectOrder!.includes(id));
     check(canonicalJson(order) === canonicalJson(expect.expectOrder), `order=${order.join(',')}`);
+  }
+  if (expect.expectFirst) {
+    const first = observed.factIds.slice(0, expect.expectFirst.length);
+    check(canonicalJson([...first].sort()) === canonicalJson([...expect.expectFirst].sort()), `first=${first.join(',')}`);
   }
   for (const [flag, expected] of Object.entries(expect.expectFlag ?? {})) {
     check(Boolean(observed.flags[flag as keyof Observation['flags']]) === expected, `flag=${flag} expected=${Number(expected)}`);

@@ -83,6 +83,19 @@ test('a held follow-up that sends only search words or a date keeps the text, th
   assert.deepEqual([moved.content, moved.project], ['New seeds are ordered in February', 'garden']);
 });
 
+test('a held follow-up builds on a waiting change that has no text of its own, also when the fact was edited since', async () => {
+  let t = Date.parse('2026-12-20T10:00:00Z');
+  const { service } = makeService({ now: () => new Date(t += 1000) });
+  const save = async (content: string) => ((await service.remember({ kind: 'decision', content, project: 'homelab', allowDuplicate: true }, owner)) as { memory: Memory }).memory;
+  const disk = await save('Backups go to the old disk');
+  const cloud = await save('Backups go to the cloud');
+  const right = await save('Backups go to the NAS');
+  await service.update(right.id, { supersedes: [disk.id] }, ai('Grok'), { hold: 'waits' });
+  await service.update(right.id, { content: 'Nightly backups go to the NAS' }, owner);
+  await service.update(right.id, { supersedes: [cloud.id], keys: 'synology' }, ai('Grok'), { hold: 'waits' });
+  assert.deepEqual(service.pendingSuggestions().map((s) => [s.content, s.keys, s.supersedes]), [['Nightly backups go to the NAS', 'synology', [disk.id, cloud.id]]]);
+});
+
 test('a held follow-up without a whole text does not build on a waiting change that is older than the saved text: it is refused with the text as it is now', async () => {
   let t = Date.parse('2026-12-20T10:00:00Z');
   const { service } = makeService({ now: () => new Date(t += 1000) });

@@ -11,11 +11,12 @@ import { makeTidyItems } from './tidyItems.js';
 import { timeAgo } from './when.js';
 import type { Memory, Suggestion } from '../memory/types.js';
 import { tidyProposalTitle } from './tidyProposalViews.js';
+import { edgeSuggestionTitle } from './edgeSuggestionViews.js';
 import { settlePlan } from '../memory/settle.js';
 import { localDay } from '../timezone.js';
 import { tHtml } from '../i18n/tHtml.js';
 
-export type InboxKind = 'suggestion' | 'proposal' | 'tidyProposal' | 'disagree' | 'tidy' | 'discussion' | 'settled';
+export type InboxKind = 'suggestion' | 'proposal' | 'tidyProposal' | 'edgeSuggestion' | 'disagree' | 'tidy' | 'discussion' | 'settled';
 export interface InboxItem {
   /** `kind:id`, unique in the Inbox. */
   key: string;
@@ -26,7 +27,7 @@ export interface InboxItem {
   title: string;
   sub: SafeHtml | string;
 }
-export interface InboxGroup { kind: 'approvals' | 'harvest' | 'tidyProposals' | 'disagree' | 'tidy' | 'discussions' | 'settled'; title: string; /** The group's whole page. */ href: string; items: InboxItem[] }
+export interface InboxGroup { kind: 'approvals' | 'harvest' | 'tidyProposals' | 'edgeSuggestions' | 'disagree' | 'tidy' | 'discussions' | 'settled'; title: string; /** The group's whole page. */ href: string; items: InboxItem[] }
 /** `total` is what needs the owner (the badge, the header); the tidy-ups and what settled without the owner are listed after it, counted apart in `tidyCount` and `settledCount`. */
 export interface InboxModel { groups: InboxGroup[]; items: InboxItem[]; total: number; tidyCount: number; settledCount: number }
 
@@ -119,6 +120,8 @@ export function inboxModel(d: Deps): InboxModel {
   }));
   // B2: tidy proposals from an assistant the owner started: explicit requests, so they count like approvals.
   const tidyProposals: InboxItem[] = tidyProposalRows(d.tidy, now);
+  // Links an assistant suggests (suggest_link): each waits for the owner, so they count like approvals.
+  const edgeSuggestions: InboxItem[] = edgeSuggestionRows(d, now);
   const disagree: InboxItem[] = d.service.openDisagreements().map((x) => ({
     key: `disagree:${x.id}`, kind: 'disagree', id: x.id, href: `/disagreements?id=${q(x.id)}`,
     title: excerpt(x.why), sub: d.service.projectNamed(x.factA.project ?? x.factB.project ?? '') || t('inbox.disagree.aboutYou'),
@@ -138,6 +141,7 @@ export function inboxModel(d: Deps): InboxModel {
     { kind: 'approvals', title: t('inbox.group.approvals'), href: '/approvals', items: [...suggestions, ...proposals] },
     ...harvestGroups(d.service.pendingSuggestions(), now, settleOn),
     { kind: 'tidyProposals', title: t('inbox.group.tidyProposals'), href: '/approvals', items: tidyProposals },
+    { kind: 'edgeSuggestions', title: t('inbox.group.edgeSuggestions'), href: '/approvals', items: edgeSuggestions },
     { kind: 'disagree', title: t('inbox.group.disagree'), href: '/disagreements', items: disagree },
     { kind: 'discussions', title: t('inbox.group.discussions'), href: '/discussions', items: discussions },
     { kind: 'settled', title: t('inbox.group.settled'), href: '/approvals', items: settled },
@@ -149,8 +153,8 @@ export function inboxModel(d: Deps): InboxModel {
 
 /** What needs the owner, counted without the tidy scans: the one source for the badge, Home's "For you" and Settings. */
 export function needsYouCounts(d: Pick<AppDeps, 'service' | 'discussions'> & Partial<Pick<AppDeps, 'skills' | 'tidy'>>): { approvals: number; disagreements: number; discussions: number; total: number } {
-  // Tidy proposals (B2) are approvals too.
-  const approvals = d.service.pendingSuggestions().length + (d.skills?.pendingProposals().length ?? 0) + (d.tidy?.pendingCount() ?? 0);
+  // Tidy proposals (B2) and suggested links are approvals too.
+  const approvals = d.service.pendingSuggestions().length + (d.skills?.pendingProposals().length ?? 0) + (d.tidy?.pendingCount() ?? 0) + d.service.pendingEdgeSuggestionCount();
   const disagreements = d.service.openDisagreements().length;
   const discussions = d.discussions.waitingOnOwner().length;
   return { approvals, disagreements, discussions, total: approvals + disagreements + discussions };
@@ -166,5 +170,15 @@ function tidyProposalRows(tidy: AppDeps['tidy'] | undefined, now: Date): InboxIt
   return (tidy?.pending() ?? []).map((p) => ({
     key: `tidyProposal:${p.id}`, kind: 'tidyProposal' as const, id: p.id, href: `/approvals?tidyproposal=${q(p.id)}`,
     title: tidyProposalTitle(p), sub: html`${writerName(p.proposedBy)} · ${timeAgo(p.proposedAt, now)}`,
+  }));
+}
+
+// ---- Suggested links (suggest_link) ----
+
+/** One row per waiting suggested link, oldest first. */
+function edgeSuggestionRows(d: Pick<AppDeps, 'service' | 'store'>, now: Date): InboxItem[] {
+  return d.service.pendingEdgeSuggestions().map((s) => ({
+    key: `edgeSuggestion:${s.id}`, kind: 'edgeSuggestion' as const, id: s.id, href: `/approvals?edgesuggestion=${q(s.id)}`,
+    title: edgeSuggestionTitle(s, d.store.get(s.srcId), d.store.get(s.dstId)), sub: html`${writerName(s.proposedBy)} · ${timeAgo(s.proposedAt, now)}`,
   }));
 }

@@ -44,3 +44,32 @@ test('observe maps direct reads and rejects unknown references and page anchors'
   assert.throws(() => observe(direct.replace('old-id', 'missing-id'), map), /unknown-id.*missing-id/);
   assert.throws(() => observe('<memories>\n[]\n</memories>\n<pages>\n[{"page_id":"page-id","section":"unknown"}]\n</pages>', map), /unknown-id/);
 });
+
+const LISTED = ['aaaaaaaa-1111-4222-8333-944455556666', 'bbbbbbbb-1111-4222-8333-944455556666'] as const;
+const listedMap = (a: string, b: string) => new Map([['f:0001', a], ['f:0002', b], ['proj:alpha', 'alpha']]);
+const listedReply = (lines: string[]) => [
+  '<memories>', '[]', '</memories>',
+  'More facts that may match:', '<more_facts>', JSON.stringify(lines), '</more_facts>',
+].join('\n');
+const linesFor = (a: string, b: string) => [`${b.slice(0, 8)}… alpha: the second fact`, `${a.slice(0, 8)}… alpha (status): the first fact`];
+
+test('observe reads the listed facts in their order', () => {
+  const [a, b] = LISTED;
+  assert.deepEqual(observe(listedReply(linesFor(a, b)), listedMap(a, b)).listed, ['f:0002', 'f:0001']);
+});
+
+test('observe gives the same text hash for two passes whose listed ids differ', () => {
+  const [a, b] = LISTED;
+  const [c, d] = [a.replace('aaaaaaaa', 'cccccccc'), b.replace('bbbbbbbb', 'dddddddd')];
+  assert.equal(observe(listedReply(linesFor(c, d)), listedMap(c, d)).textHash, observe(listedReply(linesFor(a, b)), listedMap(a, b)).textHash);
+});
+
+test('observe rejects a listed fact whose short id it does not know', () => {
+  const [a, b] = LISTED;
+  assert.throws(() => observe(listedReply(['deadbeef… alpha: a stranger']), listedMap(a, b)), /unknown-id.*deadbeef/);
+});
+
+test('observe leaves listed out when the reply has no list', () => {
+  const [a, b] = LISTED;
+  assert.ok(!('listed' in observe('<memories>\n[]\n</memories>', listedMap(a, b))));
+});

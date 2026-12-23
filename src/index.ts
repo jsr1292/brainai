@@ -105,7 +105,7 @@ const now = systemClock;
 // each time: the app can switch models while it runs (src/models/cutOffs.ts).
 const cut = activeCutOffs(config, () => embedder.profile());
 const store = new MemoryStore(db, now);
-const service = new MemoryService(store, embedder, memoryCutOffs(cut, { reranker, ownerSaidWeight: config.ownerSaidWeight }));
+const service = new MemoryService(store, embedder, memoryCutOffs(cut, { reranker, ownerSaidWeight: config.ownerSaidWeight, linkExpansion: config.linkExpansion }));
 const registry = new ProjectStore(db, now);
 const allowlist = new RedirectAllowlist(db);
 const clients = new ClientsStore(db, allowlist, now);
@@ -118,7 +118,7 @@ const learning = new LearningService(db, now, folders, { get: (n) => registry.ge
 service.setProjectMoveHook((from, to) => learning.moveProject(from, to));
 service.setProjectForgetHook((name) => learning.forgetProject(name));
 service.setProjectAttachmentsCheck((name) => pages.hasAnyPage(name) || discussions.hasAnyFor(name, (n) => service.projectNamed(n)));
-const pages = new PageService(new PageStore(db, now), embedder, service, registry, store, now, { keywordWeight: () => cut().keywordWeight });
+const pages = new PageService(new PageStore(db, now), embedder, service, registry, store, now, { keywordWeight: () => cut().keywordWeight, reranker, ranking: cut });
 pages.realignAnchors();
 // A marker refresh that fails must never stop the server from starting.
 try { pages.refreshInstructionMarks(); } catch (e) { console.warn('could not refresh the instruction markers on pages:', e); }

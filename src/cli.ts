@@ -19,7 +19,9 @@ import { startReranker, type Reranker } from './memory/reranker.js';
 import { exportMarkdown } from './memory/exportMarkdown.js';
 import { formatTidyStats, tidyStats } from './memory/tidyStats.js';
 import { callStats, formatCallStats } from './memory/callStats.js';
-import { comparePaired, formatReport, parseCases, runRecallTest } from './memory/recallTest.js';
+import { comparePaired, formatReport, runRecallTest } from './memory/recallTest.js';
+import { PAGE_HITS } from './mcp/assistantRecall.js';
+import { formatSearchReport, formatSectionReport, parseTestFile, runSearchTest, runSectionTest } from './mcp/searchTest.js';
 import { DEFAULT_LIMIT, MemoryService } from './memory/service.js';
 import { MemoryStore } from './memory/store.js';
 import { exportTree, writeTree } from './pages/exportTree.js';
@@ -152,7 +154,8 @@ async function clients({ db, args = [] }: CliContext): Promise<void> {
  * Scores recall against a file of questions (default: recall-test.json in the data folder). Changes nothing.
  * `--json <file>` writes the scores and each question's rank; `--against <file>` (an earlier --json) lists the
  * questions gained and lost within the first result and within the limit. `--no-alt` leaves out each question's other
- * phrasings (`alt`), to measure what they add.
+ * phrasings (`alt`), to measure what they add. A file may also hold real searches with every fact they needed, asked as the
+ * assistant asked them, and page sections (src/mcp/searchTest.ts): each kind gets a report of its own.
  */
 async function recallTest({ db, args = [], embedder: given, reranker, dbPath }: CliContext): Promise<void> {
   const config = loadConfig(process.env);
@@ -186,7 +189,7 @@ async function recallTest({ db, args = [], embedder: given, reranker, dbPath }: 
   const altPoolReserve = reserveArg === undefined ? config.embedModel.altPoolReserve : Number(reserveArg);
   if (!Number.isInteger(altPoolReserve) || altPoolReserve < 0) throw new Error(`recall-test --alt-pool-reserve must be a whole number from 0; got ${reserveArg}`);
   const file = args.find((a, i) => !a.startsWith('--') && !['--json', '--against', '--limit', '--alt-pool-weight', '--alt-rerank-margin', '--alt-pool-reserve'].includes(args[i - 1] ?? ''));
-  const cases = parseCases(readFileSync(file ?? join(config.dataDir, 'recall-test.json'), 'utf8'));
+  const { questions, searches, sections } = parseTestFile(readFileSync(file ?? join(config.dataDir, 'recall-test.json'), 'utf8'));
   const embedder = given ?? await createLocalEmbedder({ modelDir: config.modelDir, allowRemote: false, model: config.embedModel });
   // The questions are asked with the configured model. A brain made by another one is never switched behind the
   // owner's back (it may be the live one, with the server running): only on a copy, with --reembed.
@@ -195,7 +198,10 @@ async function recallTest({ db, args = [], embedder: given, reranker, dbPath }: 
     throw new Error(`recall-test: this brain's vectors were made by ${made.model}, not ${config.embedModel.id}. Run it on a copy with --reembed (it rebuilds the copy's vectors), or set EMBED_MODEL=${made.model} to test the model it has.`);
   }
   await ensureEmbeddings(db, dbPath ?? ':memory:', embedder, config.embedModel);
-  const service = new MemoryService(new MemoryStore(db, systemClock), embedder, {
+  const store = new MemoryStore(db, systemClock);
+  // What assistants get: the server's reranker setting.
+  const used = reranker ?? await startReranker(config);
+  const service = new MemoryService(store, embedder, {
     duplicateThreshold: config.duplicateThreshold,
     minRecallSimilarity: config.minRecallSimilarity,
     recallConfidentSimilarity: config.recallConfidentSimilarity,
@@ -208,22 +214,53 @@ async function recallTest({ db, args = [], embedder: given, reranker, dbPath }: 
     altPoolWeight,
     altRerankMargin,
     altPoolReserve,
-    // What assistants get: the server's reranker setting.
-    reranker: reranker ?? await startReranker(config),
+    keywordPlaces: config.embedModel.keywordPlaces,
+    linkExpansion: config.linkExpansion,
+    reranker: used,
   });
-  const report = await runRecallTest(service, cases, limit, { alt: !args.includes('--no-alt') });
-  console.log(formatReport(report));
-  const perQuestion = report.results.map((r) => ({ id: r.q, rank: r.rank }));
-  if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ limit: report.limit, summary: report.summary, byTag: report.byTag, perQuestion }, null, 2));
-  if (against) {
-    const before = (JSON.parse(readFileSync(against, 'utf8')) as { perQuestion: { id: string; rank: number | null }[] }).perQuestion;
-    for (const k of [1, report.limit]) {
-      const { gained, lost } = comparePaired(before, perQuestion, k);
-      console.log(`\nGained within ${k}: ${gained.length}${gained.map((q) => `\n  "${q}"`).join('')}`);
-      console.log(`Lost within ${k}: ${lost.length}${lost.map((q) => `\n  "${q}"`).join('')}`);
+  const how = { alt: !args.includes('--no-alt') };
+  const out: Record<string, unknown> = {};
+  const before = against === undefined ? undefined : JSON.parse(readFileSync(against, 'utf8')) as { perQuestion?: Ranked[]; perSection?: Ranked[]; perSearch?: Reached[] };
+  const changes = (was: Ranked[] | undefined, now: Ranked[], k: number): void => {
+    if (was === undefined) return;
+    const { gained, lost } = comparePaired(was, now, k);
+    console.log(`\nGained within ${k}: ${gained.length}${gained.map((q) => `\n  "${q}"`).join('')}`);
+    console.log(`Lost within ${k}: ${lost.length}${lost.map((q) => `\n  "${q}"`).join('')}`);
+  };
+  if (questions.length > 0 || searches.length + sections.length === 0) {
+    const report = await runRecallTest(service, questions, limit, how);
+    console.log(formatReport(report));
+    const perQuestion = report.results.map((r) => ({ id: r.q, rank: r.rank }));
+    Object.assign(out, { limit: report.limit, summary: report.summary, byTag: report.byTag, perQuestion });
+    for (const k of [1, report.limit]) changes(before?.perQuestion, perQuestion, k);
+  }
+  if (searches.length > 0) {
+    const report = await runSearchTest(service, searches, how);
+    console.log(formatSearchReport(report));
+    const perSearch = report.results.map((r) => ({ id: r.q, needed: r.needed, inFull: r.inFull, withinReach: r.withinReach }));
+    Object.assign(out, { searches: report.summary, searchesByTag: report.byTag, perSearch });
+    if (before?.perSearch) {
+      const was = new Map(before.perSearch.map((r) => [r.id, r]));
+      for (const [what, of] of [['in full', (r: Reached) => r.inFull], ['within reach', (r: Reached) => r.withinReach]] as const) {
+        const both = perSearch.filter((r) => was.has(r.id)).map((r) => ({ id: r.id, by: of(r) - of(was.get(r.id)!) }));
+        const [more, fewer] = [both.filter((r) => r.by > 0), both.filter((r) => r.by < 0)];
+        console.log(`\nMore needed facts ${what}: ${more.length} searches; fewer: ${fewer.length}${fewer.map((r) => `\n  "${r.id}" (${r.by})`).join('')}`);
+      }
     }
   }
+  if (sections.length > 0) {
+    const pages = new PageService(new PageStore(db, systemClock), embedder, service, new ProjectStore(db, systemClock), store, systemClock,
+      { keywordWeight: config.embedModel.keywordWeight, reranker: used, ranking: () => config.embedModel });
+    const report = await runSectionTest(service, pages, sections, how);
+    console.log(formatSectionReport(report));
+    const perSection = report.results.map((r) => ({ id: r.q, rank: r.rank }));
+    Object.assign(out, { sections: report.summary, sectionsByTag: report.byTag, perSection });
+    for (const k of [1, PAGE_HITS]) changes(before?.perSection, perSection, k);
+  }
+  if (jsonOut) writeFileSync(jsonOut, JSON.stringify(out, null, 2));
 }
+type Ranked = { id: string; rank: number | null };
+type Reached = { id: string; inFull: number; withinReach: number };
 
 /** Writes every active memory as Markdown to the given file, or prints it. Changes nothing. */
 async function exportCommand({ db, args = [] }: CliContext): Promise<void> {

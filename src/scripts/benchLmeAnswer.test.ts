@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { recallToolDefinitionHash } from '../bench/agent.js';
 import { answerCachePath, createOpenRouterClient, type ChatRequest } from '../bench/openrouter.js';
-import { MCP_RECALL_DEFAULT, RECALL_BUDGET, selectAssistantRecall } from '../mcp/server.js';
+import { MCP_RECALL_DEFAULT, RECALL_BUDGET, selectAssistantRecall } from '../mcp/assistantRecall.js';
 import { parseLongMemEval } from '../memory/longmemeval.js';
 import { fakeSkKey } from '../testing/fakeSecrets.js';
 import { makeService } from '../testing/helpers.js';
@@ -121,20 +121,20 @@ test('resolveLmeAnswerModel maps short names to pinned OpenRouter model ids', ()
   assert.throws(() => resolveLmeAnswerModel('other'), /--answer-model/);
 });
 
-test('selectAssistantRecall matches MCP default (12 within RECALL_BUDGET, min 5) and honors explicit k override', async () => {
+test('selectAssistantRecall matches MCP default (12 within RECALL_BUDGET, min 8) and honors explicit k override', async () => {
   const { service } = makeService();
-  // Save 10 facts of ~950 chars each about "astronomy" (budget 8000 allows 8 of 950 -> 7600 <= 8000, 9th passes 8000)
-  for (let i = 0; i < 10; i++) {
+  // Save 12 facts of ~950 chars each about "astronomy" (budget 10,000 allows 10 of 950 -> 9,500, the 11th passes it)
+  for (let i = 0; i < 12; i++) {
     await service.remember(
       { kind: 'decision', content: `astronomy fact ${i}: ` + 'star '.repeat(185), project: 'lme', allowDuplicate: true, newProject: true },
       { type: 'owner' },
     );
   }
   assert.equal(MCP_RECALL_DEFAULT, 12);
-  assert.deepEqual(RECALL_BUDGET, { budget: 8000, min: 5 });
+  assert.deepEqual(RECALL_BUDGET, { budget: 10_000, min: 8 });
 
   const defHits = await selectAssistantRecall(service, { query: 'astronomy', project: 'lme', touch: false, readTime: true });
-  assert.equal(defHits.length, 8);
+  assert.equal(defHits.length, 10);
 
   const explicitHits = await selectAssistantRecall(service, { query: 'astronomy', project: 'lme', limit: 3, touch: false, readTime: true });
   assert.equal(explicitHits.length, 3);

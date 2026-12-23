@@ -31,6 +31,8 @@ export interface Observation {
   /** One vector per reranker call, in candidate input order. Absent in v1. */
   rawScores?: number[][];
   factIds: string[];
+  /** The facts after those in full, in one line each. Absent when there are none. */
+  listed?: string[];
   pageHits: string[];
   flags: {
     weak: boolean;

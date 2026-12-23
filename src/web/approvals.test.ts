@@ -177,6 +177,25 @@ test('Edit first opens the textarea in place of the quote, and a closed fold sti
   assert.match(css, /\.suggestion:has\(\.edit-first\[open\]\) \.proposed\s*\{\s*display: none/);
 });
 
+test('approving from a page made before the fact changed keeps its newer text, unless the owner edited it on that page', async (t) => {
+  const app = await start(t);
+  const { service } = app.deps;
+  const f = await loggedIn(app);
+  const { id } = ((await service.remember({ kind: 'decision', project: 'wildlog', content: 'Labels:\nprinted on the "Dymo"' }, owner)) as any).memory;
+  const suggestKeys = async (keys: string) => ((await service.update(id, { keys }, { type: 'ai', name: 'Claude' }, { hold: 'waits' })) as any).suggestion.id as string;
+  const first = await suggestKeys('stickers');
+  const card = await (await f('/approvals')).text();
+  const unescape = (s: string) => s.replace(/&quot;|&#34;/g, '"').replace(/&amp;/g, '&');
+  const sent = { content: unescape(/<textarea name="content"[^>]*>([^<]*)</.exec(card)![1]!), shown: unescape(/<input type="hidden" name="shown" value="([^"]*)">/.exec(card)?.[1] ?? '') };
+  await service.update(id, { content: 'Labels:\nprinted on the Brother' }, owner);
+  // A browser sends the lines of a text with \r\n.
+  assert.equal((await f(`/suggestions/${first}/approve`, form({ ...sent, content: sent.content.replace(/\n/g, '\r\n') }))).status, 303);
+  assert.deepEqual([service.get(id)!.content, service.get(id)!.keys], ['Labels:\nprinted on the Brother', 'stickers']);
+  const second = await suggestKeys('stickers shop');
+  assert.equal((await f(`/suggestions/${second}/approve`, form({ shown: 'Labels:\nprinted on the Brother', content: 'Labels: printed at the shop' }))).status, 303);
+  assert.deepEqual([service.get(id)!.content, service.get(id)!.keys], ['Labels: printed at the shop', 'stickers shop']);
+});
+
 // ---- Forgetting that sticks (section 17a) ----
 
 const DELETED = 'wildlog listens on port 8080 behind the caddy proxy on the mini pc with tls from cloudflare and logs kept for thirty days';

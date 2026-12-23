@@ -99,6 +99,44 @@ export class SupersessionStore {
     return { endId, steps };
   }
 
+  /**
+   * Where the chain of each of these facts ends, by id: itself when it is current. One query per step of the longest
+   * chain, not per fact, and no step limit (the walk stops where a loop made by hand closes).
+   */
+  chainEnds(ids: readonly string[]): Map<string, string> {
+    const next = new Map<string, string>();
+    let layer = [...new Set(ids)];
+    while (layer.length > 0) {
+      const rows = [...this.liveForMany(layer).values()];
+      for (const r of rows) next.set(r.oldId, r.newId);
+      layer = [...new Set(rows.map((r) => r.newId))].filter((id) => !next.has(id));
+    }
+    return new Map(ids.map((id) => {
+      const passed = new Set<string>();
+      let end = id;
+      while (next.has(end) && !passed.has(end)) { passed.add(end); end = next.get(end)!; }
+      return [id, end];
+    }));
+  }
+
+  /** The live rows that lead from this fact to the end of its chain, first to last: none when it is current. */
+  path(id: string): Supersession[] {
+    const rows = new Map<string, Supersession>();
+    for (let r = this.liveFor(id); r && !rows.has(r.oldId); r = this.liveFor(r.newId)) rows.set(r.oldId, r);
+    return [...rows.values()];
+  }
+
+  /** These facts and every fact they replaced, directly or further back. */
+  leadingTo(ids: readonly string[]): string[] {
+    const found = new Set(ids);
+    let layer = [...found];
+    while (layer.length > 0) {
+      layer = this.liveByMany(layer).map((r) => r.oldId).filter((id) => !found.has(id));
+      for (const id of layer) found.add(id);
+    }
+    return [...found];
+  }
+
   /** Every id linked into chainEnd(id), oldest created_at first; [id] alone when the fact stands alone. */
   chain(id: string): string[] {
     const end = this.chainEnd(id).endId;

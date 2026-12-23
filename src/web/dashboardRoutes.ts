@@ -25,7 +25,7 @@ import { BRAIN_VERSION } from '../version.js';
 import { weekContaining, weekOf } from '../memory/digest.js';
 import { makeTidyItems, tidySentence, tidySummary } from './tidyItems.js';
 import { keepStatuses } from '../memory/tidy.js';
-import { MemoryError } from '../memory/service.js';
+import { MemoryError, tidyText } from '../memory/service.js';
 import { SkillError } from '../skills/service.js';
 import { factStory } from '../memory/factStory.js';
 import { replaceableKind } from '../memory/supersessions.js';
@@ -37,6 +37,7 @@ import {
   type FactsShow, type MemoryFormValues, type ReplacedItem,
 } from './dashboardViews.js';
 import { factRow } from './factRowViews.js';
+import type { RelatedLink } from './factViews.js';
 import { deviceLabel } from './deviceLabel.js';
 import { FACT_RESULTS } from './searchRoutes.js';
 import { sortAsTree } from '../projects/tree.js';
@@ -325,13 +326,16 @@ export function dashboardRoutes(d: AppDeps): Router {
     const id = req.params.id as string;
     // Answered on another device since this page was made: say so here, never a bare 404, and change nothing.
     if (!d.service.pendingSuggestions().some((s) => s.id === id)) return approvals(res, 400, alreadyAnswered());
+    // Sent back as the page showed it, the text is not the owner's edit: the fact may have changed since the page was made.
     const content = str(req, 'content');
+    const shown = optStr(req, 'shown');
+    const edited = content !== '' && (shown === undefined || tidyText(content) !== tidyText(shown)) ? content : undefined;
     const back = suggestionBack(str(req, 'back'));
     let skipped: { id: string; why: string }[] = [];
     const held = d.store.getSuggestion(id)!;
     let made: Memory | null = null;
     if (await attempt(res, async () => {
-      const r = await d.service.approveSuggestionReport(id, content !== '' ? content : undefined);
+      const r = await d.service.approveSuggestionReport(id, edited);
       skipped = r.notReplaced;
       made = r.memory;
     }, (m) => approvals(res, 400, m))) {
@@ -414,6 +418,8 @@ export function dashboardRoutes(d: AppDeps): Router {
       else if (dec.undo.kind === 'approve-add') d.service.undoApprovedAdd(id, dec.undo.memoryId);
       else if (dec.undo.kind === 'tidy-approved') d.tidy.undoApproved(id);
       else if (dec.undo.kind === 'tidy-rejected') d.tidy.reopenRejected(id);
+      else if (dec.undo.kind === 'edge-suggestion-approved') d.service.undoApproveEdgeSuggestion(id, OWNER);
+      else if (dec.undo.kind === 'edge-suggestion-rejected') d.service.undoRejectEdgeSuggestion(id, OWNER);
       else d.skills.reopenRejected(id);
     } catch (e) {
       if (!(e instanceof MemoryError || e instanceof SkillError || e instanceof TidyError)) throw e;
@@ -535,6 +541,17 @@ export function dashboardRoutes(d: AppDeps): Router {
     return s ? { id: s.id, at: s.resolvedAt ?? s.suggestedAt } : undefined;
   };
 
+  /**
+   * Every live link to or from a fact, oldest first: one entry per link, so two between the same pair each show and can
+   * be removed (connections() would give the pair once). from() and to() only give links between two current facts.
+   */
+  const relatedOf = (id: string): RelatedLink[] => [...d.store.edges.from(id), ...d.store.edges.to(id)]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .map((e) => {
+      const direction = e.srcId === id ? 'out' : 'in';
+      return { edgeId: e.id, relation: e.relation, direction, note: e.note, fact: d.store.get(direction === 'out' ? e.dstId : e.srcId)! };
+    });
+
   /** A fact's page, with what section 16 adds: its replacements and, on a current fact, the owner's picker. `from` is an origin `backFrom` already accepted. */
   const detail = (res: Response, m: Memory, status = 200, values = valuesOf(m), error?: string, pickAll = false, open?: 'edit' | 'history' | 'picker', selectedBy?: string, from?: string) =>
     send(res, status, 'fact', t('shell.back.fact'), detailView(m, d.store.history(m.id), { ...values, projectNames: projectNames() }, error, {
@@ -544,6 +561,7 @@ export function dashboardRoutes(d: AppDeps): Router {
         pages: m.project === null ? [] : d.pages.forProject(d.service.projectNamed(m.project)).map((p) => ({ id: p.id, title: p.title })),
         discussion: d.discussions.decidedIn(m.id),
       },
+      related: relatedOf(m.id),
       from,
     }), (from !== undefined ? backFrom(from, look) : undefined) ?? factBackDefault(m, look));
 
@@ -574,6 +592,15 @@ export function dashboardRoutes(d: AppDeps): Router {
       return detail(res, m, 400, valuesOf(m), errorText(e), pickAll, 'picker', by, o.raw);
     }
     res.redirect(303, withFrom(`/memories/${id}`, o.raw));
+  });
+
+  // Remove on a Related card: takes the link back, never the facts. Only a link of this fact; pressing it twice is harmless.
+  router.post('/memories/:id/links/:edgeId/remove', owner, (req: Request, res) => {
+    const id = req.params.id as string;
+    const edge = d.store.edges.get(req.params.edgeId as string);
+    if (!activeMemory(id) || !edge || (edge.srcId !== id && edge.dstId !== id)) return notFound(res);
+    d.service.unlink(edge.id, OWNER);
+    res.redirect(303, withFrom(`/memories/${id}`, origin(req).raw));
   });
 
   // Undo a replacement: the old fact comes back. `back` picks where to go next; anything else is the fact's page.

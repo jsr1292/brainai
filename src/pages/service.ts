@@ -3,9 +3,11 @@ import { parentOf } from '../projects/tree.js';
 import type { Say } from '../i18n/errors.js';
 import { cosine, isZeroVector, type Embedder } from '../memory/embedder.js';
 import { INSTRUCTION_CHECK_VERSION, looksLikeInstruction } from '../memory/instructionLike.js';
+import type { EmbeddingProfile } from '../memory/embeddingProfile.js';
+import { onDevice, type Reranker } from '../memory/reranker.js';
 import { byMeaning, toFtsQuery } from '../memory/search.js';
 import { findSecret } from '../memory/secrets.js';
-import type { MemoryService } from '../memory/service.js';
+import type { MemoryService, Phrasing } from '../memory/service.js';
 import type { MemoryStore } from '../memory/store.js';
 import type { Memory } from '../memory/types.js';
 import type { ProjectStore } from '../projects/store.js';
@@ -21,6 +23,14 @@ const CANDIDATES = 50;
 const RRF_K = 60;
 /** As in memory search: a keyword rank counts half as much as a rank by meaning. */
 const KEYWORD_WEIGHT = 0.5;
+/**
+ * Recall's second ranking step for page sections: the search's first SECTION_POOL are read next to the question, each by
+ * at most two passages of PASSAGE characters (its start and the part with the most of the question's words). Measured on
+ * 2026-12-22 on 64 sections of a real brain, each asked for by a question and by keywords: among the 5 shown 114 → 124
+ * of 128, first 80 → 108. Pools of 15 and 20 found no more, one of 10 lost 3; reading whole sections found no more either.
+ */
+const SECTION_POOL = 12;
+const PASSAGE = 500;
 const PROJECT_FACTS = 5;
 const NEAREST_FACTS = 3;
 const FACT_LABEL = 60;
@@ -29,6 +39,9 @@ const invalid = (message: string, say?: Say) => new PageError('invalid', message
 /** Browsers send typed text with CRLF line endings; pages store plain newlines. */
 const lf = (s: string) => s.replace(/\r\n?/g, '\n');
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** A page section a search found, with the passage that matched. */
+export interface SectionHit { page: Page; anchor: string; heading: string; headingPath: string; snippet: string; instructionLike: boolean }
 
 type SaveInput = { base: number; title?: string; project?: string | null; area?: string | null; body: string };
 /** Why a page is written: decides whether it counts as brought up to date (round 2 section 13). */
@@ -52,7 +65,11 @@ export class PageService {
     private registry: ProjectStore,
     private memoryStore: MemoryStore,
     private now: Clock,
-    opts: { sectionMatch?: number | null; keywordWeight?: number | (() => number) } = {},
+    private opts: {
+      sectionMatch?: number | null; keywordWeight?: number | (() => number);
+      /** Recall's second ranking step (see recallSections), with the search model's settings, read at each use. Left out: the search's order. */
+      reranker?: Reranker; ranking?: () => Pick<EmbeddingProfile, 'rerankPrior' | 'altPoolWeight'>;
+    } = {},
   ) {
     const weight = opts.keywordWeight ?? KEYWORD_WEIGHT;
     this.keywordWeightOf = typeof weight === 'number' ? () => weight : weight;
@@ -450,27 +467,72 @@ export class PageService {
    * sections of the pages it accepts (a read-only grant, a project), chosen before the limit, so other pages never
    * crowd them out.
    */
-  search(text: string, vector: Float32Array, limit: number, minSimilarity: number, accept?: (p: PageHeader) => boolean): { page: Page; anchor: string; heading: string; headingPath: string; snippet: string; instructionLike: boolean }[] {
+  search(text: string, vector: Float32Array, limit: number, minSimilarity: number, accept?: (p: PageHeader) => boolean): SectionHit[] {
+    return this.sectionHits(this.rankSections([{ text, vector, weight: 1 }], minSimilarity, accept), limit, text).map((h) => h.hit);
+  }
+
+  /**
+   * The sections recall shows: found as `search` finds them, with the question's other phrasings counting too (one the
+   * assistant wrote counts as little as it does for facts), then put in order by a reranker that reads the question next
+   * to each section's best passage. Never by an online one: the owner was told that facts are sent, not pages. Any
+   * problem with it leaves the search's order.
+   */
+  async recallSections(q: { text: string; vector: Float32Array; limit: number; minSimilarity: number; accept?: (p: PageHeader) => boolean; phrasings?: readonly Phrasing[] }): Promise<SectionHit[]> {
+    const set = this.opts.ranking?.();
+    const phrasings = (q.phrasings ?? []).map((p) => ({ text: p.text, vector: p.vector, weight: p.extra ? set?.altPoolWeight ?? 1 : 1 }));
+    const found = this.sectionHits(this.rankSections([{ text: q.text, vector: q.vector, weight: 1 }, ...phrasings], q.minSimilarity, q.accept), Math.max(SECTION_POOL, q.limit), q.text);
+    const inOrder = found.map((f) => f.hit).slice(0, q.limit);
+    const reranker = onDevice(this.opts.reranker);
+    if (!reranker || found.length < 2) return inOrder;
+    // Short sections have one passage: their start is all of them.
+    const passages = found.flatMap(({ hit, text }, i) => {
+      const name = hit.heading === '' || hit.heading === hit.page.title ? hit.page.title : `${hit.page.title} — ${hit.heading}`;
+      return [...new Set([plainText(text, PASSAGE), passage(text, q.text, PASSAGE)])].map((part) => ({ i, text: `${name}: ${part}` }));
+    });
+    try {
+      const scores = await reranker.score(q.text, passages.map((p) => p.text));
+      if (scores.length !== passages.length || scores.some((x) => !Number.isFinite(x))) throw new Error(`${scores.length} scores for ${passages.length} passages`);
+      const best = found.map(() => -Infinity);
+      passages.forEach((p, k) => { best[p.i] = Math.max(best[p.i]!, scores[k]!); });
+      // As for facts, the search's own order breaks near-ties.
+      const prior = set?.rerankPrior ?? 0;
+      return found.map((f, i) => ({ hit: f.hit, score: best[i]! + prior * Math.log(1 / (i + 1)) })).sort((a, b) => b.score - a.score).slice(0, q.limit).map((x) => x.hit);
+    } catch (e) {
+      console.error(`reranker failed on page sections: ${e instanceof Error ? e.message : String(e)}`);
+      return inOrder;
+    }
+  }
+
+  /** Every section the phrasings find, best first, as `<page id>\n<anchor>`: each phrasing ranked by keyword and by meaning, their scores added by weight. */
+  private rankSections(phrasings: { text: string; vector: Float32Array; weight: number }[], minSimilarity: number, accept?: (p: PageHeader) => boolean): string[] {
     const key = (pageId: string, anchor: string) => `${pageId}\n${anchor}`;
     const scores = new Map<string, number>();
-    const add = (k: string, weight: number, rank: number) => scores.set(k, (scores.get(k) ?? 0) + weight / (RRF_K + rank));
     const allowed = accept === undefined ? undefined : this.store.headers().filter(accept).map((p) => p.id);
     if (allowed?.length === 0) return [];
-    const q = toFtsQuery(text);
-    const fts = q ? this.store.ftsSections(q, CANDIDATES, allowed) : [];
-    // Keywords only while no search model is ready (a zero question vector) or the vectors are another model's.
-    const stored = isZeroVector(vector) ? [] : this.store.sectionEmbeddings(allowed);
-    const meaning = byMeaning(vector, stored);
-    fts.forEach((s, i) => add(key(s.pageId, s.anchor), meaning ? this.keywordWeightOf() : 1, i + 1));
-    (meaning ? stored : [])
-      .map((e) => ({ k: key(e.pageId, e.anchor), sim: cosine(vector, e.embedding) }))
-      .filter((e) => e.sim >= minSimilarity)
-      .sort((a, b) => b.sim - a.sim)
-      .slice(0, CANDIDATES)
-      .forEach((e, i) => add(e.k, 1, i + 1));
+    const all = phrasings.every((p) => isZeroVector(p.vector)) ? [] : this.store.sectionEmbeddings(allowed);
+    for (const { text, vector, weight } of phrasings) {
+      const add = (k: string, w: number, rank: number) => scores.set(k, (scores.get(k) ?? 0) + weight * w / (RRF_K + rank));
+      const q = toFtsQuery(text);
+      const fts = q ? this.store.ftsSections(q, CANDIDATES, allowed) : [];
+      // Keywords only while no search model is ready (a zero question vector) or the vectors are another model's.
+      const stored = isZeroVector(vector) ? [] : all;
+      const meaning = byMeaning(vector, stored);
+      fts.forEach((s, i) => add(key(s.pageId, s.anchor), meaning ? this.keywordWeightOf() : 1, i + 1));
+      (meaning ? stored : [])
+        .map((e) => ({ k: key(e.pageId, e.anchor), sim: cosine(vector, e.embedding) }))
+        .filter((e) => e.sim >= minSimilarity)
+        .sort((a, b) => b.sim - a.sim)
+        .slice(0, CANDIDATES)
+        .forEach((e, i) => add(e.k, 1, i + 1));
+    }
+    return [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  }
+
+  /** The first `limit` of these sections that are still there, each with its whole text; `text` is the question, for the passage that matched. */
+  private sectionHits(ranked: string[], limit: number, text: string): { hit: SectionHit; text: string }[] {
     const matches = new Map<string, { page: Page; sections: Omit<StoredSection, 'embedding'>[] }>();
-    const out: { page: Page; anchor: string; heading: string; headingPath: string; snippet: string; instructionLike: boolean }[] = [];
-    for (const [k] of [...scores.entries()].sort((a, b) => b[1] - a[1])) {
+    const out: { hit: SectionHit; text: string }[] = [];
+    for (const k of ranked) {
       if (out.length >= limit) break;
       const [pageId, anchor] = k.split('\n') as [string, string];
       let match = matches.get(pageId);
@@ -484,7 +546,7 @@ export class PageService {
       const i = all.findIndex((x) => x.anchor === anchor);
       const s = all[i];
       // B10: where the section sits (a subsection under its section) and the passage that matched.
-      if (s) out.push({ page, anchor, heading: s.heading, headingPath: headingPath(all, i), snippet: passage(s.text, text), instructionLike: s.instructionLike });
+      if (s) out.push({ hit: { page, anchor, heading: s.heading, headingPath: headingPath(all, i), snippet: passage(s.text, text), instructionLike: s.instructionLike }, text: s.text });
     }
     return out;
   }

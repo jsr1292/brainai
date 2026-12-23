@@ -12,7 +12,7 @@ import type { DB } from '../db.js';
 import type { Embedder } from '../memory/embedder.js';
 import type { EmbeddingProfile } from '../memory/embeddingProfile.js';
 import { embedPending, ensureEmbeddings, modelOf, type ReembedResult } from '../memory/reembed.js';
-import type { Reranker, ScoreOptions } from '../memory/reranker.js';
+import { onDevice, type Reranker, type ScoreOptions } from '../memory/reranker.js';
 
 /** Switchable embedders whose re-read is running: off (keywords only) until it ends. */
 const rereading = new WeakSet<SwitchableEmbedder>();
@@ -82,6 +82,14 @@ export class SwitchableReranker implements Reranker {
 
   cacheStats() {
     return this.#reranker?.batchCache?.stats();
+  }
+
+  get online(): boolean {
+    return this.#reranker?.online ?? false;
+  }
+
+  onDevice(): Reranker | undefined {
+    return onDevice(this.#reranker ?? undefined);
   }
 
   /** With none in use, every text scores the same, which keeps the order it was given. */

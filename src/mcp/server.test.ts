@@ -44,11 +44,11 @@ async function connect(actorName = 'Claude Code', opts: Omit<Parameters<typeof b
   return { client, call, service, store, db, registry };
 }
 
-test('advertises instructions and exactly the seventeen tools', async () => {
+test('advertises instructions and exactly these tools', async () => {
   const { client } = await connect();
   assert.equal(client.getInstructions(), SERVER_INSTRUCTIONS);
   assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(),
-    ['edit_page_section', 'flag_disagreement', 'forget', 'list_pages', 'list_projects', 'load_profile', 'note_observation', 'project_brief', 'read_page', 'recall', 'recent_work', 'remember', 'resolve_note', 'set_project_info', 'suggest_memories', 'update_memory', 'weekly_review', 'whats_left', 'write_page']);
+    ['connections', 'edit_page_section', 'flag_disagreement', 'forget', 'link', 'list_pages', 'list_projects', 'load_profile', 'note_observation', 'project_brief', 'read_page', 'recall', 'recent_work', 'remember', 'resolve_note', 'set_project_info', 'suggest_link', 'suggest_memories', 'unlink', 'update_memory', 'weekly_review', 'whats_left', 'write_page']);
 });
 
 test('save tool listings state content limits and update guidance', async () => {
@@ -369,7 +369,7 @@ async function readOnly(projects = ['trellis', 'office-pool']) {
 
 test('a read-only connection gets only the reading tools and its own instructions', async () => {
   const { client } = await readOnly();
-  assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(), ['list_pages', 'list_projects', 'project_brief', 'read_page', 'recall', 'recent_work', 'weekly_review', 'whats_left']);
+  assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(), ['connections', 'list_pages', 'list_projects', 'project_brief', 'read_page', 'recall', 'recent_work', 'weekly_review', 'whats_left']);
   assert.equal(client.getInstructions(), readOnlyInstructions(['trellis', 'office-pool']));
   assert.match(client.getInstructions()!, /read-only/);
   assert.match(client.getInstructions()!, /trellis, office-pool/);
@@ -1185,26 +1185,26 @@ test('a profile fact with keys is a suggestion that carries them; approving appl
 // ---- B9: recall gives assistants 12 results, within a size budget ----
 const factIds = (t: string) => (t.match(/"id":"[0-9a-f-]{36}","kind"/g) ?? []).length;
 
-test('recall without limit returns 12 short facts, fewer long ones (about 8,000 characters), and an explicit limit is a plain count', async () => {
+test('recall without limit returns 12 short facts, fewer long ones (about 10,000 characters), and an explicit limit is a plain count', async () => {
   const { call, service } = await connect();
   for (let i = 0; i < 15; i++) await service.remember({ kind: 'decision', content: `orchard fact number ${i} about apple trees`, project: 'orchard', allowDuplicate: true, newProject: true }, { type: 'owner' });
   assert.equal(factIds((await call('recall', { query: 'orchard apple trees' })).text), 12);
   assert.equal(factIds((await call('recall', { query: 'orchard apple trees', limit: 5 })).text), 5);
 });
 
-test('recall without limit stops near 8,000 characters of facts; limit 15 still gives 15', async () => {
+test('recall without limit stops near 10,000 characters of facts; limit 15 still gives 15', async () => {
   const { call, service } = await connect();
   for (let i = 0; i < 15; i++) {
     await service.remember({ kind: 'decision', content: `orchard long fact ${i} about apple trees ${'and the pruning plan for the winter '.repeat(24)}`.slice(0, 900), project: 'orchard', allowDuplicate: true, newProject: true }, { type: 'owner' });
   }
-  assert.equal(factIds((await call('recall', { query: 'orchard apple trees pruning' })).text), 8);
+  assert.equal(factIds((await call('recall', { query: 'orchard apple trees pruning' })).text), 11);
   assert.equal(factIds((await call('recall', { query: 'orchard apple trees pruning', limit: 15 })).text), 15);
 });
 
-test('recall describes its limit with the default of 12 within about 1,500 words', async () => {
+test('recall describes its limit with the default of 12 within about 1,900 words, and the list after them', async () => {
   const { client } = await connect();
   const limit = (await client.listTools()).tools.find((t) => t.name === 'recall')!.inputSchema.properties?.limit as { description?: string };
-  assert.equal(limit.description, 'How many results, 1–20; when left out, up to 12 within about 1,500 words.');
+  assert.equal(limit.description, 'How many facts in full, 1–20; when left out, up to 12 within about 1,900 words. The next ones, up to 25 in all, are listed in one line each.');
 });
 test('remember\'s description reads as whole sentences around "One topic per fact"', async () => {
   const { client } = await connect();
@@ -1333,15 +1333,15 @@ test('every tool carries annotations: reads are read-only, forget is destructive
   const { client, cleanup } = await connectEverything();
   t.after(cleanup);
   const tools = (await client.listTools()).tools;
-  assert.equal(tools.length, 32, tools.map((x) => x.name).join(', '));
+  assert.equal(tools.length, 36, tools.map((x) => x.name).join(', '));
   const by = (n: string) => tools.find((x) => x.name === n)!;
   for (const x of tools) {
     assert.ok(x.annotations && x.annotations.readOnlyHint !== undefined, `${x.name} has no annotations`);
     assert.equal(x.annotations.openWorldHint, false, `${x.name} openWorldHint`);
   }
-  const reads = ['recall', 'project_brief', 'list_projects', 'recent_work', 'whats_left', 'list_pages', 'read_page', 'list_skills', 'list_discussions', 'read_discussion', 'view_image'];
+  const reads = ['recall', 'project_brief', 'list_projects', 'recent_work', 'whats_left', 'list_pages', 'read_page', 'list_skills', 'list_discussions', 'read_discussion', 'view_image', 'connections'];
   for (const name of reads) assert.equal(by(name).annotations?.readOnlyHint, true, name);
-  for (const name of ['remember', 'update_memory', 'forget', 'load_profile', 'weekly_review', 'write_page', 'edit_page_section', 'set_project_info', 'flag_disagreement', 'note_observation', 'resolve_note', 'suggest_memories']) {
+  for (const name of ['remember', 'update_memory', 'forget', 'load_profile', 'weekly_review', 'write_page', 'edit_page_section', 'set_project_info', 'flag_disagreement', 'note_observation', 'resolve_note', 'suggest_memories', 'link', 'unlink', 'suggest_link']) {
     assert.equal(by(name).annotations?.readOnlyHint, false, name);
   }
   assert.equal(by('forget').annotations?.destructiveHint, true);

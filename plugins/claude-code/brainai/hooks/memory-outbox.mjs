@@ -125,7 +125,13 @@ function standsFor(save, tool, input, session) {
   const kept = save.tool_input;
   if (tool.endsWith("__update_memory")) {
     if (kept.id !== input.id) return 0;
-    if (kept.content === void 0 && kept.edits === void 0) return input.keys !== void 0 ? 1 : 0;
+    if (kept.content === void 0 && kept.edits === void 0) {
+      if (Array.isArray(kept.supersedes) && kept.supersedes.length > 0) {
+        const replaces = kept.supersedes.every((id) => Array.isArray(input.supersedes) && input.supersedes.includes(id));
+        return replaces && Object.keys(kept).every((k) => k === "base_updated_at" || input[k] !== void 0) ? 0.5 : 0;
+      }
+      return input.keys !== void 0 ? 1 : 0;
+    }
     return input.content !== void 0 || input.edits !== void 0 && save.handed_to.includes(session) ? 1 : 0;
   }
   return label(kept.kind) === label(input.kind) && label(kept.project) === label(input.project) ? likeness(kept.content, input.content, label(input.project)) : 0;

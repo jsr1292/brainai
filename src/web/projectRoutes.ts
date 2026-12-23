@@ -56,12 +56,13 @@ export function projectRoutes(d: AppDeps): Router {
     // Skill proposals (§17c) count too; with any waiting, For you points to Approvals instead of one card.
     const proposals = d.skills.pendingProposals();
     const tidyWaiting = d.tidy.pendingCount();
+    const linksWaiting = d.service.pendingEdgeSuggestionCount();
     const s = pending[0];
     const p = proposals[0];
     return {
-      count: pending.length + proposals.length + tidyWaiting,
+      count: pending.length + proposals.length + tidyWaiting + linksWaiting,
       first: s ? { by: s.suggestedBy, kind: s.kind, action: s.action === 'add' ? 'create' : s.action } : p ? { by: p.proposedBy, kind: 'skill', action: p.skillId ? 'update' : 'create' } : null,
-      single: pending.length === 1 && proposals.length === 0 && tidyWaiting === 0 && s ? {
+      single: pending.length === 1 && proposals.length === 0 && tidyWaiting === 0 && linksWaiting === 0 && s ? {
         suggestion: s,
         current: s.memoryId ? d.store.get(s.memoryId)?.content : undefined,
         ...heldView(d.service, s),

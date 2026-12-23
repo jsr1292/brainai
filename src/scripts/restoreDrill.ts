@@ -73,8 +73,8 @@ async function populate(app: App): Promise<Source> {
     saved(service, { kind: 'decision', content, project: PROJECT, ...extra }, actor);
 
   // Facts of several kinds, with a date and a source set by the owner and by assistants.
-  await decision('Harbor app stores boat photos in an S3-compatible bucket in Frankfurt.', { tags: ['storage'], keys: 'photos bucket', meta: { validUntil: '2027-06-30', source: 'owner_said', sourceNote: 'said in the 2026-11-02 call' } });
-  await decision('Harbor app uses Postgres 16 for the booking database.', { allowDuplicate: true, meta: { validUntil: '2027-01-31', source: 'inferred', sourceNote: 'session 2026-11-10' } }, claudeCode);
+  const bucket = await decision('Harbor app stores boat photos in an S3-compatible bucket in Frankfurt.', { tags: ['storage'], keys: 'photos bucket', meta: { validUntil: '2027-06-30', source: 'owner_said', sourceNote: 'said in the 2026-11-02 call' } });
+  const postgres = await decision('Harbor app uses Postgres 16 for the booking database.', { allowDuplicate: true, meta: { validUntil: '2027-01-31', source: 'inferred', sourceNote: 'session 2026-11-10' } }, claudeCode);
   await decision('Booking emails of the harbor app go through the Postmark provider.', { allowDuplicate: true, meta: { source: 'imported' } }, codex);
   await decision('Tide tables for the harbor app are fetched every night from the national hydrographic office.', { tags: ['tides', 'cron'] });
   await decision('The sailing club newsletter goes out on the first Monday of each month.', { project: 'sailing-club' });
@@ -91,6 +91,11 @@ async function populate(app: App): Promise<Source> {
   const email = await decision('Booking confirmations are sent from the address bookings@example.org.');
   await service.update(email.id, { content: 'Booking confirmations are sent from the address harbor@example.org.' }, owner);
   await service.update(email.id, { content: 'Booking confirmations are sent from the address harbor@example.org.', tags: ['email'] }, owner);
+
+  // A relationship between two current facts.
+  service.link(newDeploy.id, 'relates_to', email.id, claudeCode, { note: 'both changed with the move to two servers' });
+  // And one an assistant only suggested, waiting for the owner.
+  service.suggestLink(bucket.id, 'relates_to', postgres.id, codex, { reason: 'the harbor app keeps its booking data in both' });
 
   // A fact the owner forgot. Forgetting that sticks is checked after each restore.
   // Two facts that cannot both be true, flagged for the owner; and another name for the project.
@@ -147,6 +152,7 @@ const CONTENT: Record<string, string[]> = {
   'facts (all fields)': ['memories'],
   'history': ['memory_history'],
   'supersedes links': ['supersessions', 'disagreements'],
+  'relationships': ['edges', 'edge_suggestions'],
   'held items': ['profile_suggestions'],
   'pages, sections, versions': ['pages', 'page_versions', 'page_sections', 'page_links', 'page_images'],
   'picture rows': ['images'],
@@ -165,6 +171,12 @@ const IGNORED_COLUMNS: Record<string, string[]> = { memories: ['last_recalled_at
  * vector a held profile addition was held with, so the pre-migrate copy cannot give it back. Every other path compares them.
  */
 const LAX_COLUMNS: Record<string, string[]> = { profile_suggestions: ['waiting_since', 'owner_touched', 'vector'] };
+
+/**
+ * Tables a migration creates. On path d2 the pre-migrate copy is one schema back and has none of the newest one's, so
+ * those come back empty; every other path compares them.
+ */
+const CREATED_BY: Record<number, string[]> = { 51: ['edges'], 52: ['edge_suggestions'] };
 
 interface TableFp { count: number; hash: string; rows: string[]; /** The hash with LAX_COLUMNS left out (only for tables that have some). */ lax?: string }
 export interface Fingerprint {
@@ -309,8 +321,12 @@ async function verify(r: Report, path: string, m: Machine, fp: Fingerprint, src:
     r.add(path, 'the app starts on the restored data', true);
     const db = app.deps.db!;
     const now = await fingerprint(app, m.dataDir, env.minPageSimilarity);
+    const created = lax ? CREATED_BY[latestSchema()] ?? [] : [];
     for (const [group, tables] of Object.entries(CONTENT)) {
-      const same = (t: string) => (lax && fp.tables[t]?.lax !== undefined ? now.tables[t]?.lax === fp.tables[t]!.lax : now.tables[t]?.hash === fp.tables[t]!.hash);
+      const same = (t: string) => {
+        if (created.includes(t)) return now.tables[t]?.count === 0;
+        return lax && fp.tables[t]?.lax !== undefined ? now.tables[t]?.lax === fp.tables[t]!.lax : now.tables[t]?.hash === fp.tables[t]!.hash;
+      };
       const bad = tables.filter((t) => fp.tables[t] && !same(t)).map((t) => `${t}: ${now.tables[t] ? diffRows(fp.tables[t]!, now.tables[t]!) : 'table missing'}`);
       r.add(path, `${group} identical`, bad.length === 0, bad.length === 0 ? `${tables.map((t) => `${t} ${fp.tables[t]?.count ?? 0}`).join(', ')} rows` : bad.join(' ; '));
     }
@@ -561,6 +577,15 @@ esac
  * and the CI test fails.
  */
 const DOWNGRADES: Record<number, { down(db: Database.Database): void; breakNext(db: Database.Database): void }> = {
+  // Migration 52 only adds the edge_suggestions table: dropping it is the old schema, and creating it first makes migration 52 throw.
+  52: { down: (db) => { db.exec('DROP TABLE edge_suggestions'); }, breakNext: (db) => { db.exec('CREATE TABLE edge_suggestions(blocker TEXT)'); } },
+  // Migration 51 only adds the edges table: dropping it is the old schema, and creating it first makes migration 51 throw.
+  51: { down: (db) => { db.exec('DROP TABLE edges'); }, breakNext: (db) => { db.exec('CREATE TABLE edges(blocker TEXT)'); } },
+  // Migration 50 only adds three columns to tool_calls: dropping them is the old schema, and adding the first one back makes migration 50 throw.
+  50: {
+    down: (db) => { db.exec('ALTER TABLE tool_calls DROP COLUMN facts; ALTER TABLE tool_calls DROP COLUMN listed; ALTER TABLE tool_calls DROP COLUMN best'); },
+    breakNext: (db) => { db.exec('ALTER TABLE tool_calls ADD COLUMN facts INTEGER'); },
+  },
   // Migration 49 only adds four columns to tool_calls: dropping them is the old schema, and adding the first one back makes migration 49 throw.
   49: {
     down: (db) => { db.exec('ALTER TABLE tool_calls DROP COLUMN result; ALTER TABLE tool_calls DROP COLUMN code; ALTER TABLE tool_calls DROP COLUMN ms; ALTER TABLE tool_calls DROP COLUMN chars'); },

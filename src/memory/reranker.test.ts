@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { checkRerankerFiles, createLocalReranker, oneAtATime, RERANK_FILES, batchKey, rerankerDir, scoreCache, startReranker } from './reranker.js';
+import { checkRerankerFiles, createLocalReranker, oneAtATime, RERANK_FILES, batchKey, rerankerDir, scoreCache, startReranker, onDevice } from './reranker.js';
 
 test('checkRerankerFiles accepts the pinned bytes and refuses any others, naming both hashes', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'rerank-'));
@@ -24,6 +24,13 @@ test('checkRerankerFiles says the reranker is missing when a pinned file is not 
 test('the pins cover the model file and the three files the tokenizer and model read', () => {
   assert.deepEqual(Object.keys(RERANK_FILES).sort(), ['config.json', 'onnx/model_qint8_arm64.onnx', 'tokenizer.json', 'tokenizer_config.json']);
   assert.equal(rerankerDir('/m'), '/m/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1');
+});
+
+test('onDevice: a reranker on this computer is its own, an online one alone gives none, and none gives none', () => {
+  const local = { async score(_q: string, texts: string[]) { return texts.map(() => 0); } };
+  assert.equal(onDevice(local), local);
+  assert.equal(onDevice({ ...local, online: true }), undefined);
+  assert.equal(onDevice(undefined), undefined);
 });
 
 test('startReranker: off loads nothing; a load failure is logged and recall goes on without it', async (t) => {

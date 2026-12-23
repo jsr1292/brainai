@@ -49,6 +49,8 @@ export interface EmbeddingProfile {
   altRerankMargin: number;
   /** When reranking, how many top facts each damped extra phrasing (weight < 1) keeps in the rerank pool even below the weighted cut. */
   altPoolReserve: number;
+  /** When reranking, how many of the question's best keyword hits keep a place in the pool: for a model whose ranking ignores keywords. */
+  keywordPlaces: number;
 }
 
 /**
@@ -81,6 +83,8 @@ export const E5_PROFILE: EmbeddingProfile = {
   // 2026-11-25: 18 of 20 owner statements first (9 at 0), no losses up to 1.2; one from 1.6.
   ownerSaidWeight: 0.8,
   altPoolWeight: 1, altRerankMargin: 0, altPoolReserve: 0,
+  // Its keyword weight already brings keyword hits into the pool.
+  keywordPlaces: 0,
 };
 
 /**
@@ -129,6 +133,10 @@ export const GEMMA_PROFILE: EmbeddingProfile = {
   // out on a big brain: replay unchanged or slightly better (LoCoMo question + phrasings all-evidence 74.8 → 75.0%),
   // owner's recall test identical.
   altPoolWeight: 0.25, altRerankMargin: 1, altPoolReserve: 3,
+  // 2026-12-22: with keyword weight 0 an exact name or number far in meaning never reached the reranker. Five places
+  // for the question's best keyword hits: LoCoMo (1,533 questions) evidence in the top 12 89.1 → 90.0%, 27 questions
+  // better and 8 worse; LongMemEval (470) 91.9 → 93.0%, 12 better and 2 worse. 10 places did no better on either.
+  keywordPlaces: 5,
 };
 
 const PROFILES: Record<EmbedModelId, EmbeddingProfile> = { e5: E5_PROFILE, gemma: GEMMA_PROFILE };

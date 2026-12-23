@@ -64,6 +64,7 @@ import { pictureReviewRoutes } from './pictureReviewRoutes.js';
 import { setupRoutes } from './setupRoutes.js';
 import { skillRoutes } from './skillRoutes.js';
 import { tidyProposalRoutes } from './tidyProposalRoutes.js';
+import { edgeSuggestionRoutes } from './edgeSuggestionRoutes.js';
 import { pageRoutes } from './pageRoutes.js';
 import { linkRoutes } from './linkTargets.js';
 import { importRoutes } from './importRoutes.js';
@@ -642,6 +643,7 @@ export function createApp(d: AppDeps): express.Express {
   app.use(removeRoutes(d));
   app.use(skillRoutes(d));
   app.use(tidyProposalRoutes(d));
+  app.use(edgeSuggestionRoutes(d));
   // Before the pages: /pages/:id would otherwise catch the picker's own address.
   app.use(linkRoutes(d));
   app.use(pageRoutes(d));

@@ -4,6 +4,22 @@ Each release says what changed and whether updating needs anything from you. Upd
 `git pull && docker compose up -d --build` in `~/memory`; BrainAI copies its database to `data/pre-migrate/` before
 any change to it. Settings › Version shows the version you run.
 
+## 1.16.0 (2026-12-23)
+
+Nothing to do when updating. Assistants get the new tools in new conversations; one that is already open may not show them. The database moves to version 52, so an older BrainAI asks to be updated instead of opening it. Claude Code's hook that keeps unsent saves has a small fix: update the BrainAI plugin, or run `scripts/install-claude-code-hooks.sh` again if you installed it that way.
+
+- **Searches leave out less of what an assistant needs.** An assistant still gets the best facts in full, up to 12. The next ones, up to 25 in all, now follow in one line each, and it can open any of them; before, it was not told they existed. On 89 real searches from one brain, 96% of the facts they needed were within reach, against 77% before. Replies are longer for it: about 1,150 tokens more per search.
+- **Asking for one kind of fact no longer hides the rest.** An assistant that asks only for decisions, or for statuses, now gets those first and then whatever else matches, because the answer is often another kind.
+- **Searches find the right part of a page more often.** The local model that puts facts in order now does the same for page sections: the right section was among those shown for 97% of the test questions, against 89% before. It runs on your computer or server, so your pages are never sent to an online search service.
+- **Facts can be linked.** Your assistants can record that one fact blocks another, is part of it, says the same, reuses it or is related to it, and then follow those links, for example to see everything that waits on one decision. A fact's page lists its links under Related, each with Remove. There are none until your assistants make them. The new tools add roughly 1,100 tokens to each conversation.
+- **A link an assistant only suspects waits in your Inbox.** You see both facts and the reason, and approve or reject it. A link you rejected is not suggested again.
+- **Links follow a fact that is replaced.** They move to the newer fact, and the assistant is told to check that they still hold. Undo the replacement and they go back.
+- **Saying which of two facts is right now works at once.** When you told an assistant which one was right, its rules had it send a save that BrainAI refused, so it had to find another way. For two decisions, or two statuses, of the same project that save is now accepted: the wrong one is replaced, and the right one keeps its text and its date.
+- **Approving new search words or a new date keeps the fact's newer text.** When the fact had changed since you opened the Inbox, approving them also put its old text back. If that happened to you, the newer text is in the fact's history.
+- **The weekly keeper has one more rule.** It never shortens a text until it says more than you decided: "reservation paid" is not "paid". If you use the keeper, copy its prompt again from `docs/KEEPER.md`.
+- **For server owners.** `call-stats` also shows how many facts the searches gave, how well the best one matched and how many listed facts were then opened. `recall-test` takes real searches with every fact they needed, and questions answered by a page section (`docs/RUNBOOK.md`).
+- **Not yet:** links that assistants make or remove do not show in Activity, and the Markdown export leaves links out. Every copy of the database has them.
+
 ## 1.15.0 (2026-12-22)
 
 Nothing to do when updating. To keep saves that cannot reach the server, Claude Code needs its new hook: update the BrainAI plugin, or run `scripts/install-claude-code-hooks.sh` again and add the lines it prints.

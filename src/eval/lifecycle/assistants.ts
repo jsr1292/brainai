@@ -21,7 +21,7 @@ export interface TurnRecord { who: string; connection: string; prompt: string; r
 /** brainai tools that change anything: the ones a "no saving possible" session loses. */
 export const WRITE_TOOLS = [
   'remember', 'suggest_memories', 'update_memory', 'forget', 'flag_disagreement', 'set_project_info', 'note_observation', 'set_project_area',
-  'record_lesson', 'propose_skill', 'propose_tidy', 'write_page', 'edit_page_section', 'begin_image_upload', 'add_page_image', 'resolve_note',
+  'record_lesson', 'propose_skill', 'propose_tidy', 'write_page', 'edit_page_section', 'begin_image_upload', 'add_page_image', 'resolve_note', 'link', 'unlink', 'suggest_link',
 ];
 
 const MODEL: Record<Kind, string> = { claude: process.env.LIFECYCLE_CLAUDE_MODEL ?? 'sonnet', codex: process.env.LIFECYCLE_CODEX_MODEL ?? 'gpt-6-luna' };

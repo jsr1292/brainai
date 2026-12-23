@@ -77,3 +77,38 @@ test('cli call-stats takes 1 to 365 days, 7 when not given, and writes nothing',
   assert.equal(db.pragma('data_version', { simple: true }), before.version, 'no other connection committed anything');
   db.close();
 });
+
+/** A recall with what it found: `listed` null for a read by ids, `best` null when no reranker ran. */
+const found = (db: DB, facts: number, listed: number | null, best: number | null) => {
+  add(db, 'recall', 'ok', null, 5, 100);
+  db.prepare('UPDATE tool_calls SET facts = ?, listed = ?, best = ? WHERE rowid = last_insert_rowid()').run(facts, listed, best);
+};
+
+test('call-stats says what searches found and how many facts were read by id, leaving out calls logged before those numbers', (t) => {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  found(db, 12, 13, 2.5);
+  found(db, 8, 0, -6);
+  // Exactly the weak-match score is not below it.
+  found(db, 4, 1, -4);
+  found(db, 0, 0, null);
+  found(db, 2, null, null);
+  found(db, 1, null, null);
+  add(db, 'recall', 'ok', null, 5, 100);
+  add(db, 'remember', 'ok', null, 5, 100);
+  const s = callStats(db, 7, () => NOW);
+  assert.deepEqual(s.search, { searches: 4, empty: 1, inFull: 6, listed: 3.5, scored: 3, medianBest: -4, weak: 1, reads: 2, factsRead: 3 });
+  const text = formatCallStats(s);
+  assert.match(text, /^Searches: 4, each giving 6 facts in full and 3\.5 more in one line on average; 1 found nothing$/m);
+  assert.match(text, /^Best match: median score -4; 1 of 3 searches had nothing that matched closely \(below -4\)$/m);
+  assert.match(text, /^Facts read by id: 3, in 2 calls$/m);
+});
+
+test('call-stats says nothing about searches when no call left those numbers', (t) => {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  sample(db);
+  const s = callStats(db, 7, () => NOW);
+  assert.equal(s.search, null);
+  assert.doesNotMatch(formatCallStats(s), /Searches:|Best match|Facts read by id/);
+});

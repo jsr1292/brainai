@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,7 @@ import { createFakeEmbedder } from './memory/fakeEmbedder.js';
 import type { Reranker } from './memory/reranker.js';
 import { MemoryService } from './memory/service.js';
 import { MemoryStore } from './memory/store.js';
+import { makePages } from './testing/helpers.js';
 
 test('recall-test scores recall with the reranker the server would use', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'recall-test-'));
@@ -167,4 +168,70 @@ test('recall-test accepts alt-pool-weight, alt-rerank-margin (including inf), al
   errors.length = 0;
   assert.notEqual(await main(['recall-test', questions, '--alt-pool-weight'], { embedder, reranker: none }), 0);
   assert.match(errors.join('\n'), /--alt-pool-weight <n>.*--alt-rerank-margin <n\|inf>.*--alt-pool-reserve <n>/);
+});
+
+/** An e5 brain with one fact and one page of two sections, and a question file of each kind; `run` calls recall-test on a file. */
+async function threeKinds(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'recall-test-'));
+  const saved = { DATA_DIR: process.env.DATA_DIR, PUBLIC_URL: process.env.PUBLIC_URL, EMBED_MODEL: process.env.EMBED_MODEL };
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.DATA_DIR = dir;
+  process.env.PUBLIC_URL = 'http://localhost:3000';
+  process.env.EMBED_MODEL = 'e5';
+  const embedder = createFakeEmbedder();
+  const db = openDb(join(dir, 'memory.db'));
+  const store = new MemoryStore(db, () => new Date());
+  const service = new MemoryService(store, embedder, { duplicateThreshold: 0.99, minRecallSimilarity: 0.2, recallConfidentSimilarity: 0.2 });
+  const r = await service.remember({ kind: 'decision', content: 'garden shed roof paint', project: 'garden' }, { type: 'owner' }) as any;
+  const page = await makePages({ db, store, service }).create({ title: 'Garden club', area: 'home', body: '## Beds\nTomato beds watering plan.\n\n## Gate\nThe gate code is on the board.' }, 'owner');
+  db.close();
+  const old = { q: 'garden shed roof paint', expect: [r.memory.id] };
+  const write = (name: string, cases: object[]) => { const file = join(dir, name); writeFileSync(file, JSON.stringify(cases)); return file; };
+  const mixed = write('mixed.json', [old, { q: 'garden shed roof paint', needs: [r.memory.id] }, { q: 'tomato beds watering', page: page.id, section: 'beds' }]);
+  const lines: string[] = [];
+  t.mock.method(console, 'log', (m: string) => { lines.push(String(m)); });
+  const run = async (...args: string[]) => {
+    lines.length = 0;
+    assert.equal(await main(['recall-test', ...args], { embedder, reranker: { async score(_q, texts) { return texts.map(() => 0); } } }), 0);
+    return lines.join('\n');
+  };
+  return { dir, mixed, old: write('old.json', [old]), run };
+}
+
+test('recall-test on a file with the three kinds prints a report for each', async (t) => {
+  const b = await threeKinds(t);
+  const text = await b.run(b.mixed);
+  assert.match(text, /^Recall test: 1 questions, top \d+ results each$/m);
+  assert.match(text, /^Real searches: 1, which needed 1 fact$/m);
+  assert.match(text, /^ {2}Given in full: +1 \(100%\)/m);
+  assert.match(text, /^Page sections: 1 question, 5 sections shown each$/m);
+  assert.match(text, /^ {2}Right one first: +1 \(100%\)$/m);
+});
+
+test('recall-test --json writes all three kinds, and --against that file says nothing was gained or lost', async (t) => {
+  const b = await threeKinds(t);
+  const out = join(b.dir, 'out.json');
+  await b.run(b.mixed, '--json', out);
+  const written = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(written.perQuestion, [{ id: 'garden shed roof paint', rank: 1 }]);
+  assert.deepEqual(written.perSearch, [{ id: 'garden shed roof paint', needed: 1, inFull: 1, withinReach: 1 }]);
+  assert.deepEqual(written.perSection, [{ id: 'tomato beds watering', rank: 1 }]);
+  assert.deepEqual([written.summary.first, written.searches.inFull, written.sections.first], [1, 1, 1]);
+  assert.deepEqual([written.byTag, written.searchesByTag, written.sectionsByTag], [{}, {}, {}]);
+  const text = await b.run(b.mixed, '--against', out);
+  // Questions within 1 and the limit, sections within 1 and the sections shown.
+  assert.equal(text.match(/^Gained within \d+: 0$/gm)?.length, 4);
+  assert.equal(text.match(/^Lost within \d+: 0$/gm)?.length, 4);
+  assert.match(text, /^More needed facts in full: 0 searches; fewer: 0$/m);
+  assert.match(text, /^More needed facts within reach: 0 searches; fewer: 0$/m);
+});
+
+test('recall-test on an old file prints only the old report', async (t) => {
+  const b = await threeKinds(t);
+  const text = await b.run(b.old);
+  assert.match(text, /^Recall test: 1 questions/);
+  assert.doesNotMatch(text, /Real searches|Page sections/);
 });

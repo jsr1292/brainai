@@ -139,7 +139,7 @@ test('the side status follows an answer (when the response finishes) and an assi
   assert.doesNotMatch(await (await c.f('/')).text(), /side-count/, 'the owner\'s answer shows at once');
   // The cache itself: primed with the Inbox page's own number, cleared by invalidate.
   let n = 3;
-  const side = createSideStatus({ ...c.app.deps, service: { pendingSuggestions: () => new Array(n), openDisagreements: () => [] } as never, now: () => new Date(0) } as never);
+  const side = createSideStatus({ ...c.app.deps, service: { pendingSuggestions: () => new Array(n), pendingEdgeSuggestionCount: () => 0, openDisagreements: () => [] } as never, now: () => new Date(0) } as never);
   assert.equal(side.needsYouCount(), 3);
   n = 5;
   assert.equal(side.needsYouCount(), 3, 'cached');

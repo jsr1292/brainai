@@ -8,7 +8,7 @@ import { TEST_PASSWORD } from '../testing/helpers.js';
 
 /** The tables an assistant's saves land in. Usage counts, sessions, tokens and derived indexes are not content. */
 export const CONTENT_TABLES = [
-  'memories', 'memory_history', 'profile_suggestions', 'supersessions', 'disagreements', 'projects', 'project_aliases', 'project_checks',
+  'memories', 'memory_history', 'profile_suggestions', 'supersessions', 'disagreements', 'edges', 'edge_suggestions', 'projects', 'project_aliases', 'project_checks',
   'project_check_history', 'check_snoozes', 'handbook_topics', 'observations', 'observation_evidence', 'pages', 'page_versions', 'page_sections',
   'page_images', 'page_links', 'page_file_imports', 'page_imports', 'images', 'image_upload_links', 'notes', 'discussions', 'discussion_posts',
   'discussion_files', 'skills', 'skill_files', 'skill_versions', 'skill_proposals', 'tidy_proposals', 'weekly_reviews',
@@ -121,7 +121,7 @@ export const refresh = (baseUrl: string, clientId: string, refreshToken: string,
 
 export const OWNER = { type: 'owner' } as const;
 
-export interface World { fact: string; fact2: string; fact3: string; page: string; note: string; discussion: string; png: string }
+export interface World { fact: string; fact2: string; fact3: string; /** A link from `fact` to `fact2`. */ edge: string; page: string; note: string; discussion: string; png: string }
 
 /** The owner's own data an assistant's write could touch: two projects, two facts, a page with a note, a discussion. */
 export async function seedWorld(app: { deps: AppDeps }): Promise<World> {
@@ -133,11 +133,12 @@ export async function seedWorld(app: { deps: AppDeps }): Promise<World> {
   const b = await service.remember({ kind: 'decision', project: 'brainai', content: 'Deploy through the Cloudflare tunnel only' }, OWNER);
   const c = await service.remember({ kind: 'decision', project: 'brainai', content: 'Photos are resized before they are stored' }, OWNER);
   if (a.status !== 'saved' || b.status !== 'saved' || c.status !== 'saved') throw new Error('seed facts not saved');
+  const edge = service.link(a.memory.id, 'part_of', b.memory.id, OWNER);
   const page = await pages.create({ title: 'brainai notes', project: 'brainai', body: '# Notes\n\nThe first section.\n\n## Key decisions\n\n- 2026-11-01 Use SQLite' }, 'owner');
   const note = notes.add(page.id, { text: 'Please check the second section' });
   const d = discussions.open({ name: 'Codex', model: 'GPT', access: 'full' }, { title: 'Which store', question: 'SQLite or files?', project: 'brainai' });
   const png = (await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 1, g: 2, b: 3 } } }).png().toBuffer()).toString('base64');
-  return { fact: a.memory.id, fact2: b.memory.id, fact3: c.memory.id, page: page.id, note: note.id, discussion: d.id, png };
+  return { fact: a.memory.id, fact2: b.memory.id, fact3: c.memory.id, edge: edge.id, page: page.id, note: note.id, discussion: d.id, png };
 }
 
 /** A valid call for every tool an assistant can write with, built from a seeded world. Keys are the WRITE_TOOLS names. */
@@ -162,6 +163,9 @@ export function writeCalls(w: World): Record<string, Record<string, unknown>> {
     open_discussion: { title: 'Another question', question: 'Tabs or spaces?', model: 'GPT' },
     reply_to_discussion: { id: w.discussion, model: 'GPT', text: 'I would use SQLite.' },
     close_discussion: { id: w.discussion, model: 'GPT', decision: 'Use SQLite for the store.' },
+    link: { from: w.fact, relation: 'relates_to', to: w.fact2 },
+    unlink: { id: w.edge },
+    suggest_link: { from: w.fact, relation: 'blocks', to: w.fact2, reason: 'The store is chosen before the tunnel is set up' },
   };
 }
 

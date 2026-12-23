@@ -100,6 +100,9 @@ server later without losing a memory.
 - **Memory that stays tidy.** Ask an assistant to tidy a project: it proposes merging, replacing or moving old
   decisions into the project's page, and you approve each one. Tidy-up suggestions flag what is stale, duplicated or
   past its date. When two facts can't both be true, you pick the one that is right.
+- **Links between facts.** An assistant can record that one fact blocks another, is part of it or says the same, and
+  then follow those links to answer what depends on what. Each fact's page lists its links under Related, each with
+  Remove. A link an assistant only suspects waits in your Inbox.
 - **Bring what you already have.** Paste what ChatGPT, Claude or Gemini remember about you and tick what to keep, let a
   coding assistant propose facts from your project folders, or add a Markdown file as a page.
 - **Sub-projects.** A project can have sub-projects, written as a path of up to 3 levels: `conciliaciones`,

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOpenRouterReranker, withFallback } from './remoteReranker.js';
-import type { Reranker } from './reranker.js';
+import { onDevice, type Reranker } from './reranker.js';
 
 const KEY = 'sk-or-made-up-key-0001';
 const TEXTS = ['the cat sleeps', 'the sea is wide', 'a recipe for soup'];
@@ -17,6 +17,25 @@ function setup(o: { fetch: typeof fetch; model?: string; zdr?: boolean; timeoutM
   return { reranker: withFallback(online, local), problems, oks: () => oks };
 }
 const json = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+test('the online reranker says it is online, and alone gives none on this computer', () => {
+  const online = createOpenRouterReranker({ apiKey: () => KEY, model: 'm', onProblem: () => {} });
+  assert.equal(online.online, true);
+  assert.equal(onDevice(online), undefined);
+});
+
+test('withFallback with an online first is online, and gives the backup as the one on this computer', () => {
+  const r = withFallback({ ...local, online: true }, local);
+  assert.equal(r.online, true);
+  assert.equal(onDevice(r), local);
+});
+
+test('withFallback with a first that is not online is not online, and gives that first as the one on this computer', () => {
+  const other: Reranker = { score: async (_q, texts) => texts.map(() => 0) };
+  const r = withFallback(local, other);
+  assert.equal(r.online, false);
+  assert.equal(onDevice(r), local);
+});
 
 test('a good answer reorders by the service scores', async () => {
   const s = setup({ fetch: json(200, { results: [{ index: 0, relevance_score: 0.1 }, { index: 1, relevance_score: 0.9 }, { index: 2, relevance_score: 0.5 }] }) as never });

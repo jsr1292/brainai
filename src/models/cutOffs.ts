@@ -28,7 +28,7 @@ export function activeCutOffs(c: CutOffConfig, active: () => EmbeddingProfile | 
 type MemoryOptions = ConstructorParameters<typeof MemoryService>[2];
 
 /** MemoryService's options with each cut-off read from `cut` whenever the service uses it. */
-export function memoryCutOffs(cut: () => EmbeddingProfile, extra: { reranker?: Reranker; ownerSaidWeight?: number }): MemoryOptions {
+export function memoryCutOffs(cut: () => EmbeddingProfile, extra: { reranker?: Reranker; ownerSaidWeight?: number; linkExpansion?: boolean }): MemoryOptions {
   return {
     ...extra,
     get duplicateThreshold() { return cut().duplicate; },
@@ -45,5 +45,6 @@ export function memoryCutOffs(cut: () => EmbeddingProfile, extra: { reranker?: R
     get altPoolWeight() { return cut().altPoolWeight; },
     get altRerankMargin() { return cut().altRerankMargin; },
     get altPoolReserve() { return cut().altPoolReserve; },
+    get keywordPlaces() { return cut().keywordPlaces; },
   };
 }

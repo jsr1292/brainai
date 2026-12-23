@@ -90,6 +90,25 @@ test('Where it shows names the project, its pages and the discussion', async (t)
   assert.doesNotMatch(await (await f(`/memories/${alone.id}`)).text(), /<section class="where">/);
 });
 
+test('Related shows the facts linked straight to this one, by relation and direction, each linking to its page', async (t) => {
+  const app = await start(t);
+  const id = await save(app, 'Bottle labels');
+  const blocked = await save(app, 'Bottling in April');
+  const part = await save(app, 'Choose the label paper');
+  const far = await save(app, 'Deliver to the shop');
+  const f = await loggedIn(app);
+  assert.doesNotMatch(await (await f(`/memories/${id}`)).text(), /related-box/);
+  app.deps.service.link(id, 'blocks', blocked, owner);
+  app.deps.service.link(part, 'part_of', id, claude);
+  app.deps.service.link(blocked, 'blocks', far, owner);
+  const body = await (await f(`/memories/${id}`)).text();
+  const related = /<section class="replaces-box related-box">[\s\S]*?<\/section>/.exec(body)?.[0] ?? '';
+  assert.match(related, /<h3>Related<\/h3>\s*<h4>Its parts<\/h4>[\s\S]*?Choose the label paper[\s\S]*?<h4>Blocks<\/h4>[\s\S]*?Bottling in April/);
+  assert.match(related, new RegExp(`href="/memories/${blocked}\\?from=%2Fmemories%2F${id}"`));
+  assert.doesNotMatch(related, /Deliver to the shop/);
+  assert.match(await (await f(`/memories/${blocked}`)).text(), /<h4>Blocked by<\/h4>[\s\S]*?Bottle labels/);
+});
+
 test('a deleted fact reads as deleted with History open', async (t) => {
   const app = await start(t);
   const id = await save(app, 'A fact to delete');

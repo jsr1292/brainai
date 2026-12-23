@@ -242,6 +242,38 @@ test('a later whole text for the same fact settles a kept update, other edits or
   assert.equal(files(box).length, 0);
 });
 
+test('a kept update that only replaces other facts is settled by one that replaces them too, not by search words, a new text or a part of them', () => {
+  const box = newBox();
+  failed(box, { id: 'm1', supersedes: ['m2', 'm3'] }, TIMEOUT, UPDATE);
+  worked(box, 's1', UPDATE, { id: 'm1', keys: 'nas storage' });
+  worked(box, 's1', UPDATE, { id: 'm1', content: 'homelab status: the router is next' });
+  worked(box, 's1', UPDATE, { id: 'm1', supersedes: ['m3'] });
+  assert.equal(files(box).length, 1);
+  worked(box, 's1', UPDATE, { id: 'm1', content: 'homelab status: the router is next', supersedes: ['m3', 'm2'] });
+  assert.equal(files(box).length, 0);
+});
+
+test('a call that sends a kept text and a kept replacement together settles the text, so the older text is not handed back', () => {
+  // Several texts, because the order the files are read in depends on what is in them.
+  for (const text of ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']) {
+    const box = newBox();
+    failed(box, { id: 'm1', content: `homelab status: ${text}` }, TIMEOUT, UPDATE);
+    failed(box, { id: 'm1', supersedes: ['m2'] }, TIMEOUT, UPDATE);
+    worked(box, 's1', UPDATE, { id: 'm1', content: 'homelab status: newer than all of them', supersedes: ['m2'] });
+    assert.deepEqual(entries(box).map((e) => e.tool_input), [{ id: 'm1', supersedes: ['m2'] }], text);
+  }
+});
+
+test('a kept replacement that also carries search words or a date is settled only by a call that sends those too', () => {
+  const box = newBox();
+  failed(box, { id: 'm1', supersedes: ['m2'], keys: 'nas storage', valid_until: '2027-01-31', base_updated_at: '2026-12-20T10:00:00.000Z' }, TIMEOUT, UPDATE);
+  worked(box, 's1', UPDATE, { id: 'm1', supersedes: ['m2'] });
+  worked(box, 's1', UPDATE, { id: 'm1', supersedes: ['m2'], keys: 'nas' });
+  assert.equal(files(box).length, 1);
+  worked(box, 's1', UPDATE, { id: 'm1', supersedes: ['m2'], keys: 'nas', valid_until: '2027-02-28' });
+  assert.equal(files(box).length, 0);
+});
+
 test('once a kept update was handed back, the change that session sends for the fact settles it, in whatever words', () => {
   const box = newBox();
   failed(box, { id: 'm1', content: 'Now: router. Backups: missing.' }, TIMEOUT, UPDATE);

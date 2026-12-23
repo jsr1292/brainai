@@ -68,18 +68,19 @@ pública. Cuenta qué encontraste, cómo reproducirlo y qué permite.
 - Revocar una concesión revoca todos sus tokens en una sola sentencia (`src/auth/provider.ts:514`); revocar un token de renovación termina la concesión (`:331`).
 - Los enlaces de subida de imágenes de un solo uso vuelven a comprobar la concesión (vigente, `full`), el interruptor de pausa y "saves wait" tanto cuando se usa el enlace como de nuevo cuando llega el cuerpo (`src/web/imageRoutes.ts:70-100`).
 
-### Tabla de herramientas MCP (hasta 34 herramientas para una concesión `full`; 9 para `projects`; 4 para `discussions`)
+### Tabla de herramientas MCP (hasta 38 herramientas para una concesión `full`; 10 para `projects`; 4 para `discussions`)
 
-Tres interruptores opcionales en Ajustes (`Aprendizaje de desarrollo`: 3 herramientas; `Debates`: 5 herramientas; `Habilidades compartidas en conversaciones`: 3 herramientas) controlan si una concesión `full` recibe esos grupos (23 herramientas con los tres desactivados, 26 con Debates y Habilidades desactivados, 34 con todos activados). Una concesión solo de `discussions` siempre conserva sus 4 herramientas independientemente del interruptor de Debates.
+Tres interruptores opcionales en Ajustes (`Aprendizaje de desarrollo`: 3 herramientas; `Debates`: 5 herramientas; `Habilidades compartidas en conversaciones`: 3 herramientas) controlan si una concesión `full` recibe esos grupos (27 herramientas con los tres desactivados, 30 con Debates y Habilidades desactivados, 38 con todos activados). Una concesión solo de `discussions` siempre conserva sus 4 herramientas independientemente del interruptor de Debates.
 
-"Pausa" = se rechaza mientras Pause all saves está activado (`WRITE_TOOLS`, `src/mcp/server.ts:128`). "Saves wait" = efecto del ajuste por concesión (`:134-148`, `:388`).
+"Pausa" = se rechaza mientras Pause all saves está activado (`WRITE_TOOLS` en `src/mcp/server.ts`). "Saves wait" = efecto del ajuste por concesión (`PAGE_EDIT_TOOLS`, `CHANGE_TOOLS` y `hold` en el mismo archivo).
 "Comprobación de instrucciones" = qué ocurre con el texto que parece una instrucción y aporta el asistente. La revocación se aplica a todas las herramientas por igual (la comprobación del bearer se ejecuta antes que la herramienta).
 
 | Herramienta | Nivel | Lee / escribe | Pausa | Saves wait | Texto que parece instrucción |
 |---|---|---|---|---|---|
 | `load_profile` | full | lee el perfil; registra el número de configuración en la concesión | no es herramienta de escritura | n/a | n/a (lecturas) |
-| `recall`, `project_brief`, `list_projects`, `recent_work`, `whats_left` | full, projects | lectura (registran `last_recalled_at`) | no son herramientas de escritura | n/a | los resultados de página llevan `contains_instructions: true` solo cuando la comprobación coincide (se omite si no); las filas de hechos de `recall` y `project_brief`, y las filas `coming_up` de `whats_left`, se marcan igual |
+| `recall`, `project_brief`, `list_projects`, `recent_work`, `whats_left` | full, projects | lectura (registran `last_recalled_at`) | no son herramientas de escritura | n/a | los resultados de página llevan `contains_instructions: true` solo cuando la comprobación coincide (se omite si no); las filas de hechos de `recall` y `project_brief`, y las filas `coming_up` de `whats_left`, se marcan igual; un hecho que `recall` solo lista en una línea lleva `[contains instructions]` |
 | `list_pages`, `read_page`, `view_image` | full, projects | lectura | no | n/a | las secciones de página llevan `contains_instructions: true` solo cuando la comprobación coincide (se omite si no) |
+| `connections` | full, projects | lectura | no | n/a | los datos llevan `contains_instructions: true` solo cuando la comprobación coincide (se omite si no); una concesión `projects` no recibe ningún enlace a un dato de fuera de sus proyectos |
 | `weekly_review` | full, projects | lee; guarda una fila de instantánea derivada cuando el guardado está activado | mientras está en pausa la semana se construye para la llamada y no se guarda | n/a | n/a |
 | `list_skills`, `load_skill`, `tidy_session` | full | lectura (load_skill registra una carga) | no | n/a | las habilidades las aprueba el propietario |
 | `list_discussions`, `read_discussion` | full, discussions | lectura | no | n/a | el texto llega dentro de la envoltura de datos |
@@ -88,6 +89,8 @@ Tres interruptores opcionales en Ajustes (`Aprendizaje de desarrollo`: 3 herrami
 | `update_memory` | full | edita un dato | sí | retenido | retenido; las ediciones del perfil siempre retenidas |
 | `forget` | full | borra un dato | sí | retenido | n/a; el borrado del perfil siempre retenido, los demás borrados los puede deshacer el propietario |
 | `flag_disagreement` | full | escribe un desacuerdo | sí | rechazado | rechazado si parece instrucción |
+| `link`, `unlink` | full | añade o quita un enlace entre dos datos (al momento) | sí | rechazado (`link` remite a `suggest_link`) | `link`: la nota se rechaza si parece instrucción; `unlink`: n/a (no lleva texto) |
+| `suggest_link` | full | escribe una **sugerencia** de enlace; no se enlaza nada hasta que el propietario la aprueba en la Bandeja | sí | **ni retenido ni rechazado** (sujeto a aprobación) | el motivo y la nota se rechazan si parecen instrucción |
 | `set_project_info`, `set_project_area`, `record_lesson` | full | escribe campos de proyecto / lecciones | sí | rechazado | rechazado si parece instrucción |
 | `note_observation` | full | escribe una observación | sí | rechazado | rechazado (comprobación más estricta) |
 | `write_page`, `edit_page_section` | full | escribe una versión de página | sí | rechazado | guardado en vivo, sección marcada `contains_instructions` |
@@ -98,10 +101,10 @@ Tres interruptores opcionales en Ajustes (`Aprendizaje de desarrollo`: 3 herrami
 | `open_discussion`, `reply_to_discussion` | full, discussions | escribe filas de debate | sí | **ni retenido ni rechazado** | no se retiene; una respuesta que parece instrucciones se devuelve con `contains_instructions: true` (calculado al leer) y se muestra con una marca en el panel |
 | `close_discussion` | full | guarda la decisión como dato | sí | rechazado | rechazado si parece instrucción |
 
-**"Saves wait for me" deliberadamente no retiene `propose_skill`, `propose_tidy`, `open_discussion` ni `reply_to_discussion`.** Las dos primeras son propuestas que el propietario debe aprobar de todos modos;
+**"Saves wait for me" deliberadamente no retiene `propose_skill`, `propose_tidy`, `suggest_link`, `open_discussion` ni `reply_to_discussion`.** Las tres primeras son propuestas que el propietario debe aprobar de todos modos;
 las herramientas de debate son mensajes que lee el propietario. Aun así las detiene Pause all saves.
 
-**Escrituras de contabilidad que ocurren incluso en pausa** (no guardan contenido aportado por el asistente): la fila de uso de `tool_calls` (`src/mcp/server.ts`, se escribe después de cada llamada, esté en pausa o no: hora, nombre de la app, herramienta, si funcionó, un código corto fijo, duración y tamaño de la respuesta; nunca texto de la llamada),
+**Escrituras de contabilidad que ocurren incluso en pausa** (no guardan contenido aportado por el asistente): la fila de uso de `tool_calls` (`src/mcp/server.ts`, se escribe después de cada llamada, esté en pausa o no: hora, nombre de la app, herramienta, si funcionó, un código corto fijo, duración y tamaño de la respuesta, y en una búsqueda cuántos hechos dio y la puntuación del mejor; nunca texto de la llamada),
 `last_recalled_at` en los datos recuperados, la versión de configuración que `load_profile` registra en la concesión, los registros de carga de `load_skill` y `oauth_grants.last_used_at`.
 `weekly_review` solía guardar una instantánea semanal en pausa; está corregido (en pausa la semana se construye para la llamada y se muestra, pero no se guarda). Las concesiones de solo lectura todavía pueden hacer que se construya la instantánea derivada cuando el guardado está activado; aceptado (derivada de datos guardados, sin texto de asistente).
 

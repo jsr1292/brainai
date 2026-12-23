@@ -16,7 +16,7 @@ test('the e5 profile keeps every value the e5 model was tuned with', () => {
     duplicate: 0.93, minRecall: 0.75, window: 0.015, confident: 0.86, closeFacts: 0.86, closeNudge: 0.89, deletedMargin: 0.03,
     sameProject: 0.88, related: 0.88, threadFloor: 0.87,
     keywordWeight: 0.5, rerankPrior: 0, ownerSaidWeight: 0.8,
-    altPoolWeight: 1, altRerankMargin: 0, altPoolReserve: 0,
+    altPoolWeight: 1, altRerankMargin: 0, altPoolReserve: 0, keywordPlaces: 0,
   });
 });
 
@@ -28,6 +28,7 @@ test('the Gemma profile searches without a window, by meaning first, with the se
   assert.equal(GEMMA_PROFILE.altPoolWeight, 0.25);
   assert.equal(GEMMA_PROFILE.altRerankMargin, 1);
   assert.equal(GEMMA_PROFILE.altPoolReserve, 3);
+  assert.equal(GEMMA_PROFILE.keywordPlaces, 5);
   assert.ok(GEMMA_PROFILE.confident >= GEMMA_PROFILE.minRecall);
   assert.ok(GEMMA_PROFILE.closeFacts > GEMMA_PROFILE.confident && GEMMA_PROFILE.closeFacts < GEMMA_PROFILE.duplicate, 'close facts sit between recall\'s confident level and duplicates');
   assert.equal(GEMMA_PROFILE.closeNudge, 0.70, 'src/scripts/calibrateCloseNudge.ts, 2026-12-22');

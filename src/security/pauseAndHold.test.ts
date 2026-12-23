@@ -12,7 +12,7 @@ import { callTool, changedTables, fingerprint, seedWorld, toolNames, writeCalls 
 /** Tools that only read. A new tool must be added here or to WRITE_TOOLS in src/mcp/server.ts. */
 const READ_TOOLS = new Set([
   'list_discussions', 'list_pages', 'list_projects', 'list_skills', 'load_profile', 'load_skill', 'project_brief', 'read_discussion', 'read_page',
-  'recall', 'recent_work', 'tidy_session', 'view_image', 'weekly_review', 'whats_left',
+  'recall', 'recent_work', 'tidy_session', 'view_image', 'weekly_review', 'whats_left', 'connections',
 ]);
 
 async function world() {
@@ -65,16 +65,16 @@ test('Pause all saves: every write tool is refused and writes nothing; the same 
 });
 
 /** What "Saves wait for me" does to each write tool: refused outright, held in the Inbox, or left to the owner's approval anyway. */
-const REFUSED = ['write_page', 'edit_page_section', 'begin_image_upload', 'add_page_image', 'resolve_note', 'set_project_info', 'set_project_area', 'record_lesson', 'close_discussion', 'flag_disagreement', 'note_observation'];
+const REFUSED = ['write_page', 'edit_page_section', 'begin_image_upload', 'add_page_image', 'resolve_note', 'set_project_info', 'set_project_area', 'record_lesson', 'close_discussion', 'flag_disagreement', 'note_observation', 'link', 'unlink'];
 const HELD = ['remember', 'update_memory', 'forget', 'suggest_memories'];
 /** Proposals and discussion posts: they never become live memory by themselves (the owner approves or reads them). */
-const APPROVAL_GATED = ['propose_skill', 'propose_tidy', 'open_discussion', 'reply_to_discussion'];
+const APPROVAL_GATED = ['propose_skill', 'propose_tidy', 'suggest_link', 'open_discussion', 'reply_to_discussion'];
 
 test('Saves wait for me: every write tool is refused, held or approval-gated, and none changes live memory, pages or projects', async () => {
   assert.deepEqual([...REFUSED, ...HELD, ...APPROVAL_GATED].sort(), [...WRITE_TOOLS].sort(), 'classify each write tool for the saves-wait test');
   const { app, token, w, grantId } = await world();
   const calls = writeCalls(w);
-  const LIVE = ['memories', 'memory_history', 'supersessions', 'disagreements', 'projects', 'project_checks', 'handbook_topics', 'observations', 'pages', 'page_versions', 'page_sections', 'images', 'image_upload_links', 'notes', 'skills'];
+  const LIVE = ['memories', 'memory_history', 'supersessions', 'disagreements', 'edges', 'projects', 'project_checks', 'handbook_topics', 'observations', 'pages', 'page_versions', 'page_sections', 'images', 'image_upload_links', 'notes', 'skills'];
   try {
     app.deps.provider.setGrantSavesWait(grantId, true);
     for (const tool of [...REFUSED, ...HELD, ...APPROVAL_GATED]) {
@@ -151,7 +151,7 @@ test('while paused, every read tool changes no content table (derived snapshots 
     const args: Record<string, Record<string, unknown>> = {
       load_profile: {}, recall: { query: 'SQLite activity feed' }, project_brief: { project: 'brainai' }, list_projects: {}, recent_work: {}, whats_left: {},
       list_pages: {}, read_page: { id: w.page }, view_image: { id: 'aaaaaaaaaaaaaaaaaaaaaaaa' }, weekly_review: {}, list_skills: {}, load_skill: { name: 'nothing' },
-      tidy_session: { project: 'brainai' }, list_discussions: { status: 'all' }, read_discussion: { id: w.discussion, model: 'GPT' },
+      tidy_session: { project: 'brainai' }, connections: { id: w.fact }, list_discussions: { status: 'all' }, read_discussion: { id: w.discussion, model: 'GPT' },
     };
     assert.deepEqual(Object.keys(args).sort(), [...READ_TOOLS].sort(), 'a read tool has no call here');
     void token;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../bench/openrouter.js';
 import { AGENT_HISTORY_PLACEHOLDER, AGENT_SYSTEM_PROMPT, buildRecallAgentTool, hashRecallResults } from '../bench/agent.js';
-import { selectAssistantRecall } from '../mcp/server.js';
+import { selectAssistantRecall } from '../mcp/assistantRecall.js';
 import { applyAudit, parseLocomo, saveConversation } from '../memory/locomo.js';
 import { parseLongMemEval, saveLmeQuestion } from '../memory/longmemeval.js';
 import { makeService } from '../testing/helpers.js';

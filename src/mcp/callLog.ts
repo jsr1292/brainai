@@ -1,6 +1,6 @@
 /**
  * What the tool-call log keeps about how a call went: a result, a short code from a fixed list, its duration and the size
- * of its reply. Never any text of the call.
+ * of its reply, and what a recall found, in numbers. Never any text of the call.
  */
 export type CallResult = 'ok' | 'refused' | 'error';
 
@@ -34,7 +34,10 @@ export function statusCode(status: string): string | null {
   return listed(status === 'suggested' ? 'held' : status);
 }
 
-export interface CallOutcome { result: CallResult; code: string | null; ms: number; chars: number }
+/** What a recall found: facts in full, facts listed in one line (null when it read facts by id) and the reranker's best score (null when it did not run). */
+export interface Found { facts: number; listed: number | null; best: number | null }
+
+export interface CallOutcome { result: CallResult; code: string | null; ms: number; chars: number; found?: Found }
 
 /** The length of the reply's text; pictures are not text. */
 export const replyChars = (content: { type: string; text?: string }[]): number =>

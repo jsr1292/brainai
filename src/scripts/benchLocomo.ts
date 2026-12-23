@@ -58,7 +58,7 @@ for (const c of conversations) {
     duplicateThreshold: profile.duplicate, minRecallSimilarity: profile.minRecall,
     recallConfidentSimilarity: profile.confident, recallWindow: profile.window, reranker,
     ownerSaidWeight: weight, keywordWeight: profile.keywordWeight, rerankPrior: profile.rerankPrior, closeFacts: profile.closeFacts,
-    altPoolWeight: profile.altPoolWeight, altRerankMargin: profile.altRerankMargin, altPoolReserve: profile.altPoolReserve,
+    altPoolWeight: profile.altPoolWeight, altRerankMargin: profile.altRerankMargin, altPoolReserve: profile.altPoolReserve, keywordPlaces: profile.keywordPlaces,
   });
   const r = await benchConversation(c, service, { limit, pack, dated: dated ? (d) => { at = d; } : undefined });
   all.push(...r.results);

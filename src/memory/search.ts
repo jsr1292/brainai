@@ -42,6 +42,10 @@ export function toFtsQuery(text: string): string | null {
  * `pool` (default `limit`): how many current results to return, for a caller that reorders them and keeps `limit`
  * itself (recall's reranker). Each current result says whether it is `sure` (a keyword hit or a match reaching
  * `confidentSimilarity`): the ones marking recalled would mark, for a caller that marks after reordering.
+ *
+ * Beside the pool's own, places are kept for each extra phrasing's best facts (`reserve`), for the question's best
+ * keyword hits (`keywordPlaces`) and for the best facts of a `prefer`red kind; these follow the pool's own. With `reach`, more facts
+ * follow in the search's own order until there are that many current ones, flagged `beyond`; they are never marked recalled.
  */
 export function hybridSearch(
   store: MemoryStore,
@@ -53,6 +57,12 @@ export function hybridSearch(
     replaced?: 'hide' | 'include'; replacedLimit?: number; replacedCut?: 'follow' | 'joint-top';
     /** B10: the facts dated in the time the question asks about; `strict` searches only them (see timeLane). */
     time?: { ids: ReadonlySet<string>; strict: boolean };
+    /** With `pool`: the question's first this many keyword hits are in it however far their meaning is (a name, a number, a code). */
+    keywordPlaces?: number;
+    /** This kind's best `places` facts are always among the results, ranked against the question alone. */
+    prefer?: { kind: Kind; places: number };
+    /** How many current results to return in all, when there are that many (see `beyond`). */
+    reach?: number;
   },
 ): SearchHit[] {
   const filter = { kind: q.kind, project: q.project, projects: q.projects, scope: q.scope };
@@ -73,7 +83,8 @@ export function hybridSearch(
   const live = meaning ? stored : [];
   // The question and each other phrasing (B4) are ranked on their own, each with its own keywords and floor; their
   // fused scores add up (weighted per variant, question = 1), and a fact is sure when any active phrasing calls it sure.
-  const questionRanking = rank(live, ftsQuery ? fts(ftsQuery) : [], q);
+  const questionFts = ftsQuery ? fts(ftsQuery) : [];
+  const questionRanking = rank(live, questionFts, q);
   const variantParts = (q.variants ?? [])
     .filter((v) => (v.weight ?? 1) > 0)
     .map((v) => {
@@ -88,21 +99,28 @@ export function hybridSearch(
   const current = q.time && meaning ? timeLane(merged, live, q.time.ids, q.vector, Math.max(q.minSimilarity, q.window === undefined ? -Infinity : merged.best - q.window)) : merged;
   const top = current.ranked.slice(0, Math.max(q.pool ?? q.limit, q.limit));
   const selected: [string, number][] = [...top];
+  const seen = new Set(selected.map(([id]) => id));
+  const scoreMap = new Map(current.ranked);
+  // Only a preferred kind's fact can be missing from the merged ranking (it holds every other one kept here).
+  const keep = (id: string): void => { if (!seen.has(id)) { seen.add(id); selected.push([id, scoreMap.get(id) ?? 0]); } };
   // When reranking (`pool` set), each damped extra phrasing (weight < 1) keeps its top `reserve` facts in the pool
   // even when the weighted merge ranks them below the cut, so cross-language / alt-only hits still reach the reranker.
+  // So do the question's best keyword hits: with a model that ranks by meaning alone, nothing else brings them in.
   if (q.pool !== undefined) {
-    const seen = new Set(selected.map(([id]) => id));
-    const scoreMap = new Map(current.ranked);
     for (const part of variantParts) {
       if (part.weight >= 1 || part.reserve <= 0) continue;
-      const keep = Math.min(Math.trunc(part.reserve), q.pool);
-      for (const [id] of part.ranking.ranked.slice(0, keep)) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        selected.push([id, scoreMap.get(id)!]); // merged holds every fact of every phrasing with weight > 0
-      }
+      for (const [id] of part.ranking.ranked.slice(0, Math.min(Math.trunc(part.reserve), q.pool))) keep(id);
     }
+    for (const id of questionFts.slice(0, q.keywordPlaces ?? 0)) keep(id);
   }
+  let ofKind: Ranking | undefined;
+  if (q.prefer) {
+    const only = { ...filter, kind: q.prefer.kind };
+    const inTime = <T>(rows: T[], id: (row: T) => string) => (strict ? rows.filter((r) => strict.has(id(r))) : rows);
+    ofKind = rank(meaning ? inTime(store.activeEmbeddings(only), (e) => e.id) : [], ftsQuery ? inTime(store.ftsSearch(ftsQuery, only, CANDIDATES), (id) => id) : [], q);
+    for (const [id] of ofKind.ranked.slice(0, q.prefer.places)) keep(id);
+  }
+  const beyond = q.reach === undefined ? [] : current.ranked.filter(([id]) => !seen.has(id)).slice(0, Math.max(0, q.reach - selected.length));
   // One joint ranking of current and replaced candidates; the floor is the best current candidate's.
   const older: [string, number][] = [];
   if (q.replaced === 'include') {
@@ -116,13 +134,18 @@ export function hybridSearch(
     }
   }
 
-  const memories = store.getMany([...selected, ...older].map(([id]) => id));
+  const memories = store.getMany([...selected, ...beyond, ...older].map(([id]) => id));
   const results: SearchHit[] = [];
+  const sure = (id: string) => [current, ofKind].some((r) => r !== undefined && (r.ftsIds.has(id) || (r.sims.get(id) ?? 0) >= q.confidentSimilarity));
   for (const [id, score] of selected) {
     const memory = memories.get(id);
-    if (memory) results.push({ memory, score, sure: current.ftsIds.has(id) || (current.sims.get(id) ?? 0) >= q.confidentSimilarity });
+    if (memory) results.push({ memory, score, sure: sure(id) });
   }
   if (q.touch !== false) store.markRecalled(results.filter((r) => r.sure).map((r) => r.memory.id));
+  for (const [id, score] of beyond) {
+    const memory = memories.get(id);
+    if (memory) results.push({ memory, score, sure: false, beyond: true });
+  }
   for (const [id, score] of older) {
     const memory = memories.get(id);
     if (memory) results.push({ memory, score, sure: false, replaced: true });
@@ -139,8 +162,8 @@ export function byMeaning(vector: Float32Array, stored: readonly { embedding: Fl
   return !stored.some((e) => e.embedding.length !== vector.length && !isZeroVector(e.embedding));
 }
 
-/** A search result; `sure` is false for replaced hits, which are never marked recalled. */
-export interface SearchHit { memory: Memory; score: number; sure: boolean; replaced?: true }
+/** A search result; `sure` is false for replaced hits and those `beyond` the pool, which are never marked recalled. */
+export interface SearchHit { memory: Memory; score: number; sure: boolean; replaced?: true; beyond?: true }
 
 /** Replaced hits that follow recall's current ones, at most. */
 const DEFAULT_REPLACED = 5;

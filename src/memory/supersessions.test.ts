@@ -41,12 +41,32 @@ test('a chain is walked to its end, through a deleted step, and listed oldest fi
   store.supersessions.add(b, c, 'owner');
   assert.deepEqual(store.supersessions.chainEnd(a), { endId: c, steps: 2 });
   assert.deepEqual(store.supersessions.chainEnd(c), { endId: c, steps: 0 });
+  assert.deepEqual([a, c].map((id) => store.supersessions.path(id).map((r) => [r.oldId, r.newId])), [[[a, b], [b, c]], []]);
   assert.deepEqual(store.supersessions.chain(a), [a, b, c]);
   assert.deepEqual(store.supersessions.chain(c), [a, b, c]);
   service.forget(b, owner);
   assert.equal(store.supersessions.chainEnd(a).endId, c);
   service.forget(c, owner);
   assert.equal(store.supersessions.chainEnd(b).endId, c);
+});
+
+test('several chains at once: where each ends, and every fact that leads to one', async () => {
+  const { store, service, save } = world();
+  const a = await save('Labels are printed on a Brother printer');
+  const b = await save('Labels are printed on a Dymo printer now');
+  const c = await save('Labels are handwritten for the small batches');
+  const other = await save('Orders ship on Tuesdays');
+  const s = store.supersessions;
+  s.add(a, b, 'owner');
+  s.add(b, c, 'owner');
+  assert.deepEqual([...s.chainEnds([a, other, b, c, a])], [[a, c], [other, other], [b, c], [c, c]]);
+  assert.deepEqual(s.leadingTo([c, other]).sort(), [a, b, c, other].sort());
+  assert.deepEqual(s.leadingTo([b]).sort(), [a, b].sort());
+  assert.deepEqual([[...s.chainEnds([])], s.leadingTo([])], [[], []]);
+  // Through a deleted step, as chainEnd does.
+  service.forget(b, owner);
+  assert.equal(s.chainEnds([a]).get(a), c);
+  assert.ok(s.leadingTo([c]).includes(a));
 });
 
 test('one fact replacing two: both are in its chain, oldest first', async () => {
@@ -83,6 +103,9 @@ test('a looped chain made by hand stops after 50 steps', async () => {
   const end = store.supersessions.chainEnd(a);
   assert.ok(end.steps <= MAX_CHAIN);
   assert.ok(store.supersessions.chain(a).length <= MAX_CHAIN);
+  assert.equal(store.supersessions.chainEnds([a]).size, 1);
+  assert.equal(store.supersessions.path(a).length, 2);
+  assert.ok(store.supersessions.leadingTo([a]).length <= MAX_CHAIN);
 });
 
 test('between returns rows created or undone in the week', async () => {

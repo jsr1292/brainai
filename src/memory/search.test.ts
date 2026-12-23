@@ -254,3 +254,103 @@ test('hybridSearch: pool returns more current results than limit, and sure says 
   const sure = new Map(r.map((x) => [x.memory.id, x.sure]));
   assert.deepEqual([sure.get(confident.id), sure.get(keyword.id), sure.get(between.id)], [true, true, false]);
 });
+
+// ---- Places kept beside the pool, and results beyond it ----
+
+/** Adds facts and searches for "zebra" with a vector on axis 0; `ids` gives the ids found, in order. */
+function placesWorld() {
+  const db = openDb(':memory:'); const store = new MemoryStore(db, () => new Date());
+  const add = (content: string, embedding: Float32Array, kind: 'decision' | 'summary' = 'decision') =>
+    store.insert({ kind, content, project: null, tags: [], embedding, by: 'x' }).id;
+  const find = (extra: Partial<Parameters<typeof hybridSearch>[1]>) =>
+    hybridSearch(store, { vector: at(1), text: 'zebra', limit: 2, minSimilarity: 0.8, confidentSimilarity: 0.8, touch: false, ...extra });
+  const ids = (extra: Partial<Parameters<typeof hybridSearch>[1]>) => find(extra).map((h) => h.memory.id);
+  const recalled = () => store.list({}).filter((m) => m.lastRecalledAt !== null).map((m) => m.id).sort();
+  return { store, add, find, ids, recalled };
+}
+/** `n` weaker facts: with 50 closer ones, a fact far in meaning is no candidate by meaning at all. */
+function crowd(world: ReturnType<typeof placesWorld>, n: number): void {
+  for (let i = 0; i < n; i++) world.add(`filler ${i}`, at(0.85));
+}
+function keywordWorld() {
+  const world = placesWorld();
+  const near = [0.95, 0.94, 0.93].map((c) => world.add(`close in meaning ${c}`, at(c)));
+  crowd(world, 47);
+  const best = world.add('zebra zebra zebra', at(0));
+  const worse = world.add('a long note about the paddock fence that names one zebra near its end', at(0));
+  return { ...world, near, best, worse };
+}
+
+test('with a pool, the best keyword hits keep a place although their meaning puts them outside it', () => {
+  const { ids, near, best, worse } = keywordWorld();
+  assert.deepEqual(ids({ pool: 3, keywordPlaces: 1 }), [...near, best]);
+  assert.deepEqual(ids({ pool: 3, keywordPlaces: 2 }), [...near, best, worse]);
+});
+
+test('no keyword hit keeps a place when keywordPlaces is 0 or left out', () => {
+  const { ids, near } = keywordWorld();
+  assert.deepEqual(ids({ pool: 3, keywordPlaces: 0 }), near);
+  assert.deepEqual(ids({ pool: 3 }), near);
+});
+
+test('keywordPlaces does nothing without a pool', () => {
+  const { ids, near } = keywordWorld();
+  assert.deepEqual(ids({ keywordPlaces: 2 }), near.slice(0, 2));
+});
+
+test('a preferred kind\'s best facts are among the results although they rank below the pool, and the others stay', () => {
+  const { add, ids } = placesWorld();
+  const decisions = [0.95, 0.94, 0.93].map((c) => add(`decision ${c}`, at(c)));
+  const statuses = [0.86, 0.85, 0.84].map((c) => add(`state ${c}`, at(c), 'summary'));
+  assert.deepEqual(ids({ pool: 3 }), decisions);
+  assert.deepEqual(ids({ pool: 3, prefer: { kind: 'summary', places: 2 } }), [...decisions, ...statuses.slice(0, 2)]);
+});
+
+test('a preferred kind is ranked on its own, so the window of the best fact of another kind does not drop it', () => {
+  const { add, ids } = placesWorld();
+  const decision = add('a decision', at(0.99));
+  const status = add('a state', at(0.82), 'summary');
+  assert.deepEqual(ids({ window: 0.02 }), [decision]);
+  assert.deepEqual(ids({ window: 0.02, prefer: { kind: 'summary', places: 1 } }), [decision, status]);
+});
+
+const six = (world: ReturnType<typeof placesWorld>) => [0.95, 0.94, 0.93, 0.92, 0.91, 0.9].map((c) => world.add(`note ${c}`, at(c)));
+
+test('with reach, the next results follow in the search\'s order up to that many, flagged beyond and not sure', () => {
+  const world = placesWorld(); const all = six(world);
+  const hits = world.find({ pool: 2, reach: 4 });
+  assert.deepEqual(hits.map((h) => [h.memory.id, h.beyond, h.sure]), [
+    [all[0], undefined, true], [all[1], undefined, true], [all[2], true, false], [all[3], true, false],
+  ]);
+});
+
+test('results beyond the pool are never marked recalled', () => {
+  const world = placesWorld(); const all = six(world);
+  assert.equal(world.find({ pool: 2, reach: 4, touch: true }).length, 4);
+  assert.deepEqual(world.recalled(), all.slice(0, 2).sort());
+});
+
+test('reach counts the facts that kept a place, and none comes twice', () => {
+  const world = placesWorld(); const all = six(world);
+  const status = world.add('a state', at(0.925), 'summary'); // fourth by meaning: kept by prefer, and next in line otherwise
+  crowd(world, 43);
+  const keyword = world.add('zebra keyword only', at(0));
+  assert.deepEqual(world.ids({ pool: 3, keywordPlaces: 1, prefer: { kind: 'summary', places: 1 }, reach: 7 }),
+    [all[0], all[1], all[2], keyword, status, all[3], all[4]]);
+});
+
+test('without reach nothing follows the pool and nothing is flagged beyond', () => {
+  const world = placesWorld(); const all = six(world);
+  const hits = world.find({ pool: 2 });
+  assert.deepEqual(hits.map((h) => h.memory.id), all.slice(0, 2));
+  assert.ok(hits.every((h) => !('beyond' in h)));
+});
+
+test('reach counts current results only: replaced ones follow them as before', () => {
+  const world = placesWorld(); const all = six(world);
+  const replaced = world.add('the old note', at(0.96));
+  world.store.supersessions.add(replaced, all[0]!, 'owner');
+  const hits = world.find({ pool: 2, reach: 4, replaced: 'include' });
+  assert.deepEqual(hits.map((h) => h.memory.id), [...all.slice(0, 4), replaced]);
+  assert.equal(hits.at(-1)!.replaced, true);
+});

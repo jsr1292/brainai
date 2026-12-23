@@ -25,7 +25,7 @@ import {
 import { answerCachePath, canonicalJson, type ChatMessage, type ToolCall } from '../bench/openrouter.js';
 import { ownerSaidWeight } from '../config.js';
 import { openDb } from '../db.js';
-import { selectAssistantRecall } from '../mcp/server.js';
+import { selectAssistantRecall } from '../mcp/assistantRecall.js';
 import { createLocalEmbedder, type Embedder } from '../memory/embedder.js';
 import { profileFor, type EmbeddingProfile } from '../memory/embeddingProfile.js';
 import {
@@ -924,6 +924,7 @@ function makeBrainServices(opts: {
         altPoolWeight: s.altPoolWeight,
         altRerankMargin: s.altRerankMargin,
         altPoolReserve: s.altPoolReserve ?? 0,
+        keywordPlaces: opts.profile.keywordPlaces,
       }),
   );
 }
@@ -1562,6 +1563,7 @@ async function main(): Promise<void> {
           altPoolWeight: profile.altPoolWeight,
           altRerankMargin: profile.altRerankMargin,
           altPoolReserve: profile.altPoolReserve,
+          keywordPlaces: profile.keywordPlaces,
         });
         return { service };
       },
@@ -1615,6 +1617,7 @@ async function main(): Promise<void> {
           altPoolWeight: profile.altPoolWeight,
           altRerankMargin: profile.altRerankMargin === Infinity ? 'inf' : profile.altRerankMargin,
           altPoolReserve: profile.altPoolReserve,
+          keywordPlaces: profile.keywordPlaces,
           sample: args.sample,
           only: args.only,
         },

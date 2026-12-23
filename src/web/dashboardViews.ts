@@ -16,7 +16,7 @@ import type { MemoryService } from '../memory/service.js';
 import { withFrom } from './back.js';
 import type { ConnStatus } from './connStatus.js';
 import { pagesSubnav } from './skillViews.js';
-import { chainList, factEvents, kindWord, pickerFold, replacedCard, replacedNote, replacesBox } from './factViews.js';
+import { chainList, factEvents, kindWord, pickerFold, replacedCard, replacedNote, relatedBox, replacesBox, type RelatedLink } from './factViews.js';
 import type { Supersession, SupersessionStore } from '../memory/supersessions.js';
 import { localDay, shortDay } from '../timezone.js';
 import type { SettlePlan } from '../memory/settle.js';
@@ -48,7 +48,7 @@ export const when = (iso: string): SafeHtml => timeAgo(iso, viewNow());
 /** The `<datalist>` of existing project paths a project field points at with list="project-paths". */
 export const projectPathsList = (names: string[]): SafeHtml => html`<datalist id="project-paths">${names.map((n) => html`<option value="${n}"></option>`)}</datalist>`;
 export const errorBlock = (error?: string): SafeHtml => (error ? html`<p class="error" role="alert">${error}</p>` : html``);
-export const excerpt = (s: string) => (s.length > EXCERPT ? s.slice(0, EXCERPT) + '…' : s);
+export const excerpt = (s: string, max = EXCERPT) => (s.length > max ? s.slice(0, max) + '…' : s);
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export const valuesOf = (m: Memory): MemoryFormValues => ({ kind: m.kind, content: m.content, project: m.project ?? '', tags: m.tags.join(' '), keys: m.keys, base: m.updatedAt, validUntil: m.validUntil ?? '', source: m.source ?? '', sourceBy: m.sourceBy, sourceNote: m.sourceNote ?? '',
@@ -131,7 +131,8 @@ export function suggestionCard(s: Suggestion, current: string | undefined, o: { 
       <button type="submit" class="primary">${deleting ? t('inbox.card.deleteIt') : t('inbox.card.approve')}${o.back === '/approvals' ? html` <kbd class="kbd-hint"><span class="k-mac">⌘↵</span><span class="k-pc">Ctrl ↵</span></kbd>` : ''}</button>
       ${editToggle}
       <button type="submit" formaction="/suggestions/${s.id}/reject" formnovalidate class="ghost push-right">${deleting ? t('inbox.card.keepIt') : t('inbox.card.reject')}</button>
-    </div>
+    </div>${s.action === 'update' ? html`
+    <input type="hidden" name="shown" value="${s.content ?? ''}">` : ''}
   </form>
   ${o.inBatch ? '' : html`<p class="meta approval-foot">${t('inbox.card.foot')}</p>`}
 </article>`;
@@ -573,7 +574,7 @@ function unconfirmedLine(u: { id: string; at: string }, self: string, now: Date)
 }
 
 export function detailView(m: Memory, history: HistoryEntry[], values: MemoryFormValues, error?: string,
-  extra: { story?: FactStory; picker?: ReturnType<MemoryService['pickerChoices']>; pickAll?: boolean; now?: Date; open?: FactPart; selectedBy?: string; /** A profile entry the timer added that the owner has not kept: the suggestion it came from and when it was added. */ unconfirmed?: { id: string; at: string }; where?: { project: string | null; pages: { id: string; title: string }[]; discussion?: { id: string; title: string } }; from?: string } = {}): SafeHtml {
+  extra: { story?: FactStory; picker?: ReturnType<MemoryService['pickerChoices']>; pickAll?: boolean; now?: Date; open?: FactPart; selectedBy?: string; /** The live links of this fact, one row each. */ related?: RelatedLink[]; /** A profile entry the timer added that the owner has not kept: the suggestion it came from and when it was added. */ unconfirmed?: { id: string; at: string }; where?: { project: string | null; pages: { id: string; title: string }[]; discussion?: { id: string; title: string } }; from?: string } = {}): SafeHtml {
   const now = extra.now ?? new Date();
   const story = extra.story;
   const replaced = story?.replacedBy != null && !m.deletedAt;
@@ -599,6 +600,7 @@ ${validLine(m, now)}${sourceLine(m)}
 ${m.deletedAt ? html`<p class="quiet">${m.movedTo ? tHtml('inbox.facts.movedTo', { project: m.movedTo, when: when(m.deletedAt) }) : tHtml('inbox.facts.deletedAt', { when: when(m.deletedAt) })}</p>` : html`<details class="pfold" id="edit"${extra.open === 'edit' ? ' open' : ''}><summary>${t('inbox.facts.editOrDelete')}<span class="chev"></span></summary>${replaced ? html`<p class="quiet">${t('inbox.facts.editReplaced')}</p>` : ''}${editor}</details>`}
 <details class="pfold" id="history"${m.deletedAt || extra.open === 'history' ? ' open' : ''}><summary>${t('inbox.facts.history')}${events.length > 0 ? html` <span class="n">${events.length}</span>` : ''}<span class="chev"></span></summary>${factEvents(events, now, extra.from, m.movedTo)}</details>
 ${story ? html`${replacesBox(story, now, self)}${chainList(story, kindWord(m), now, self)}` : ''}
+${extra.related ? relatedBox(extra.related, m.id, extra.from) : ''}
 ${whereShown ? html`<section class="where"><h3>${t('inbox.facts.where')}</h3><ul class="rows">${where.project ? html`<li><a href="/?project=${encodeURIComponent(where.project)}#panel">${where.project}</a></li>` : ''}${where.pages.map((p) => html`<li><a href="${withFrom(`/pages/${p.id}`, self)}">${p.title}</a></li>`)}${where.discussion ? html`<li>${tHtml('inbox.facts.decidedIn', { link: html`<a href="/discussions/${where.discussion.id}">${where.discussion.title}</a>` })}</li>` : ''}</ul></section>` : ''}
 ${extra.picker ? pickerFold(m, extra.picker, extra.pickAll ?? false, now, extra.open === 'picker', extra.selectedBy, extra.from) : ''}</div>`;
 }

@@ -39,7 +39,7 @@ const DASHBOARD_OPEN = [
   'get /settings', 'post /settings/devices', 'post /settings/devices/:id/revoke', 'get /overview', 'get /inbox', 'get /approvals',
   'post /suggestions/:id/approve', 'post /suggestions/:id/reject', 'post /settled/:id/keep', 'post /settled/:id/undo', 'post /settled/:id/bring-back', 'post /harvest/:batch/approve', 'post /harvest/:batch/reject',
   'post /inbox/undo', 'get /memories', 'get /facts', 'get /memories/new', 'post /memories', 'get /memories/:id',
-  'post /memories/:id/supersede', 'post /supersessions/:id/undo', 'post /memories/:id', 'post /memories/:id/text', 'post /memories/:id/delete',
+  'post /memories/:id/supersede', 'post /memories/:id/links/:edgeId/remove', 'post /supersessions/:id/undo', 'post /memories/:id', 'post /memories/:id/text', 'post /memories/:id/delete',
   'post /memories/:id/valid-until', 'post /memories/:id/confirm', 'post /history/:hid/undo', 'get /week', 'get /left',
   'get /facts/tidy', 'get /settings/tidy', 'post /tidy/duplicates/supersede', 'post /tidy/statuses/supersede', 'get /tidy',
   'post /tidy/statuses/keep', 'post /tidy/projects/move', 'post /tidy/projects/different', 'post /duplicates/merge',

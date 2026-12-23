@@ -9,8 +9,8 @@ import {
   RECALL_ALT_QUERIES_DESCRIPTION,
   RECALL_QUERY_DESCRIPTION,
   RECALL_TOOL_DESCRIPTION,
-  selectAssistantRecall,
 } from '../mcp/server.js';
+import { selectAssistantRecall } from '../mcp/assistantRecall.js';
 import type { MemoryService } from '../memory/service.js';
 import { canonicalJson, type ChatMessage, type OpenRouterClient, type ToolDefinition } from './openrouter.js';
 

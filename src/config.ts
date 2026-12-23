@@ -26,6 +26,11 @@ export interface Config {
   /** OWNER_SAID_WEIGHT; undefined = the search model's own (EmbeddingProfile.ownerSaidWeight). */
   ownerSaidWeight: number | undefined;
   /**
+   * LINK_EXPANSION: recall also lets the local reranker score facts linked one step from its first matches
+   * (MemoryService.reorderedWithLinks). Off unless set to true.
+   */
+  linkExpansion: boolean;
+  /**
    * The app (local mode): the owner's choice of models from <data>/models.json, null before one is made. Its search
    * model is `embedModel`; the app loads and downloads them (src/models/manager.ts). Always null on a server.
    */
@@ -159,6 +164,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     publicUrl, dataDir, modelDir: env.MODEL_DIR ?? (localMode ? join(dataDir, 'models') : './models'), port,
     duplicateThreshold, minRecallSimilarity, recallConfidentSimilarity, recallWindow, embedModel, rerank: rerankSetting === 'on', modelChoice,
     ownerSaidWeight: ownerSaidWeight(env.OWNER_SAID_WEIGHT),
+    linkExpansion: flag('LINK_EXPANSION', given(env.LINK_EXPANSION), false),
     // This machine only, and no proxy header trusted, unless set: the Docker image sets HOST=0.0.0.0, and a deployment
     // behind a Cloudflare Tunnel (whose origin nothing else can reach) sets TRUST_CF_CONNECTING_IP=true.
     overlayDir: env.OVERLAY_DIR ?? 'overlay',

@@ -11,14 +11,15 @@ import { openDb, type DB } from '../../db.js';
 import { GrowthService } from '../../growth/service.js';
 import { GrowthStore } from '../../growth/store.js';
 import { runWithLocale } from '../../i18n/core.js';
-import { buildMcpServer, MCP_RECALL_DEFAULT } from '../../mcp/server.js';
+import { assistantRecall, weakMatch } from '../../mcp/assistantRecall.js';
+import { buildMcpServer } from '../../mcp/server.js';
 import { createSaveNudgeState } from '../../mcp/saveNudgeState.js';
 import { cosine, createLocalEmbedder, E5_FILES, E5_MODEL, EMBEDDING_DIM, GEMMA_FILES, GEMMA_MODEL, type Embedder } from '../../memory/embedder.js';
 import { createFakeEmbedder } from '../../memory/fakeEmbedder.js';
 import { modelSessionOptions } from '../../memory/onnxOptions.js';
 import {
   createLocalReranker, RERANK_BATCH, RERANK_FILES, RERANK_MAX_TOKENS, RERANK_MODEL,
-  rerankerSessionOptions, sha256Of, WEAK_SCORE, type Reranker,
+  rerankerSessionOptions, sha256Of, type Reranker,
 } from '../../memory/reranker.js';
 import { MemoryService } from '../../memory/service.js';
 import { MemoryStore } from '../../memory/store.js';
@@ -396,10 +397,11 @@ function makePass(opts: PassOptions) {
     altPoolWeight: profile.altPoolWeight,
     altRerankMargin: profile.altRerankMargin,
     altPoolReserve: profile.altPoolReserve,
+    keywordPlaces: profile.keywordPlaces,
     reranker,
   });
   const registry = new ProjectStore(db, now);
-  const pages = new PageService(new PageStore(db, now), embedder, service, registry, store, now, { keywordWeight: profile.keywordWeight });
+  const pages = new PageService(new PageStore(db, now), embedder, service, registry, store, now, { keywordWeight: profile.keywordWeight, reranker, ranking: () => profile });
   const notes = new NoteService(db, pages, now);
   const growth = new GrowthService(new GrowthStore(db, now), embedder, service, registry, store, { duplicateThreshold: config.duplicateThreshold }, now);
   const saveNudgeState = createSaveNudgeState(() => now().getTime());
@@ -431,13 +433,15 @@ function makePass(opts: PassOptions) {
       try { return await embedQuery(text); }
       finally { trace.embedMs = priorEmbedMs + (performance.now() - at); }
     };
-    const search = pages.search.bind(pages);
-    pages.search = (...args) => {
+    const sections = pages.recallSections.bind(pages);
+    pages.recallSections = async (q) => {
       const trace = request.getStore()?.trace;
-      if (!trace) return search(...args);
+      if (!trace) return sections(q);
+      // The reranker's part counts as reranking, as it does for facts.
+      const priorRerankMs = trace.rerankMs;
       const at = performance.now();
-      try { return search(...args); }
-      finally { trace.pagesMs += performance.now() - at; }
+      try { return await sections(q); }
+      finally { trace.pagesMs += Math.max(0, performance.now() - at - (trace.rerankMs - priorRerankMs)); }
     };
   }
 
@@ -538,14 +542,15 @@ function makePass(opts: PassOptions) {
       if (args.query === undefined || args.ids !== undefined) throw new Error('Diagnostics require a search query');
       const projects = grant(options);
       const state: RequestState = { rerankCalls: 0, bestScore: null };
-      const found = await request.run(state, () => service.recall({
+      const { full, more } = await request.run(state, () => assistantRecall(service, {
         query: args.query!, kind: args.kind, project: args.project === undefined ? undefined : realId(idMap, args.project, 'proj:'),
-        projects, limit: args.limit ?? MCP_RECALL_DEFAULT, touch: false, readTime: true, alt: args.alt_queries,
+        projects, limit: args.limit, touch: false, readTime: true, alt: args.alt_queries,
         replaced: args.include_replaced ? 'include' : 'hide',
         range: args.since || args.until ? { from: args.since, to: args.until, strict: true } : undefined,
       }));
       verifyReranking(state, options?.requireRerank);
       const reverse = logicalFacts();
+      const found = [...full, ...more];
       return {
         ids: found.map(({ memory }) => {
           const id = reverse.get(memory.id);
@@ -553,7 +558,7 @@ function makePass(opts: PassOptions) {
           return id;
         }),
         scores: found.map((row) => row.score), bestScore: state.bestScore,
-        weak: found.length > 0 && state.bestScore !== null && state.bestScore < WEAK_SCORE,
+        weak: weakMatch(args.kind, state.bestScore, full.length),
       };
     },
     async apply(action, client) {

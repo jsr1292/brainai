@@ -806,6 +806,62 @@ ALTER TABLE tool_calls ADD COLUMN ms INTEGER;
 ALTER TABLE tool_calls ADD COLUMN chars INTEGER;
 `;
 
+/**
+ * What a recall found, for call-stats: how many facts it gave in full, how many more it listed in one line (NULL when it
+ * read facts by their ids) and the reranker's best score (NULL when it did not run). Never the question or any text.
+ * NULL for every other tool and on calls logged before this.
+ */
+const MIGRATION_50 = `
+ALTER TABLE tool_calls ADD COLUMN facts INTEGER;
+ALTER TABLE tool_calls ADD COLUMN listed INTEGER;
+ALTER TABLE tool_calls ADD COLUMN best REAL;
+`;
+
+/**
+ * Typed relationships between two facts (src/memory/edges.ts). An edge is live while undone_at is NULL; undoing sets it,
+ * linking again adds a row. Replacing stays in supersessions and project membership on memories.project.
+ */
+const MIGRATION_51 = `
+-- Any later migration that rebuilds \`memories\` (as migration 11 did) must add 'edges' to its foreignKeysOff list.
+CREATE TABLE edges(
+  id TEXT PRIMARY KEY,
+  src_id TEXT NOT NULL REFERENCES memories(id),
+  relation TEXT NOT NULL CHECK (relation IN ('part_of','same_as','blocks','relates_to','reuses')),
+  dst_id TEXT NOT NULL REFERENCES memories(id),
+  note TEXT,
+  created_at TEXT NOT NULL, created_by TEXT NOT NULL,
+  undone_at TEXT, undone_by TEXT,
+  CHECK (src_id != dst_id)
+);
+CREATE UNIQUE INDEX edges_unique ON edges(src_id, relation, dst_id) WHERE undone_at IS NULL;
+CREATE INDEX edges_src ON edges(src_id);
+CREATE INDEX edges_dst ON edges(dst_id);
+`;
+
+/**
+ * Links an assistant suggests instead of making (src/memory/edgeSuggestions.ts): they wait for the owner, with no timer.
+ * Approving makes an ordinary edge (result = its id, for Undo); a rejected row stays, so the link is not suggested again.
+ * Nothing here touches memories.
+ */
+const MIGRATION_52 = `
+-- Any later migration that rebuilds \`memories\` (as migration 11 did) must add 'edge_suggestions' to its foreignKeysOff list.
+CREATE TABLE edge_suggestions(
+  id TEXT PRIMARY KEY,
+  src_id TEXT NOT NULL REFERENCES memories(id),
+  relation TEXT NOT NULL CHECK (relation IN ('part_of','same_as','blocks','relates_to','reuses')),
+  dst_id TEXT NOT NULL REFERENCES memories(id),
+  note TEXT,
+  reason TEXT NOT NULL,                       -- why the assistant proposes it (shown to the owner)
+  proposed_by TEXT NOT NULL, proposed_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  decided_at TEXT, decided_by TEXT,
+  result TEXT,                                -- JSON: the created edge id, for Undo
+  CHECK (src_id != dst_id)
+);
+CREATE UNIQUE INDEX edge_suggestions_pending ON edge_suggestions(src_id, relation, dst_id) WHERE status = 'pending';
+CREATE INDEX edge_suggestions_status ON edge_suggestions(status, proposed_at);
+`;
+
 const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] = [
   { version: 1, sql: MIGRATION_1 },
   { version: 2, sql: MIGRATION_2 },
@@ -857,6 +913,9 @@ const MIGRATIONS: { version: number; sql: string; foreignKeysOff?: string[] }[] 
   { version: 47, sql: MIGRATION_47 },
   { version: 48, sql: MIGRATION_48 },
   { version: 49, sql: MIGRATION_49 },
+  { version: 50, sql: MIGRATION_50 },
+  { version: 51, sql: MIGRATION_51 },
+  { version: 52, sql: MIGRATION_52 },
 ];
 
 /**

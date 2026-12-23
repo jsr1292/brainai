@@ -280,8 +280,9 @@ OpenRouter key):
 - **Qwen3 Reranker 8B** (`qwen/qwen3-reranker-8b`): keeps nothing (zero data retention); a little slower.
 
 For each search, your question and about 20 best matches are sent to the service. Nothing leaves this computer
-otherwise. The key is stored only in the data folder (the file `openrouter-key`, readable by you alone), never in your
-brain, a saved copy, a backup or a page. If the service is slow or down, that search uses the local reranker.
+otherwise: your pages are never sent, and the local reranker puts their sections in order. The key is stored only in the
+data folder (the file `openrouter-key`, readable by you alone), never in your brain, a saved copy, a backup or a page. If
+the service is slow or down, that search uses the local reranker.
 
 *Servers are different:* they keep `EMBED_MODEL` and `RERANK` in `.env`, with the models built into the image.
 

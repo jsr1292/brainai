@@ -217,7 +217,7 @@ export function createLmeBrain(opts: {
     duplicateThreshold: opts.profile.duplicate, minRecallSimilarity: opts.profile.minRecall,
     recallConfidentSimilarity: opts.profile.confident, recallWindow: opts.profile.window, reranker: opts.reranker,
     ownerSaidWeight: opts.ownerSaidWeight, keywordWeight: opts.profile.keywordWeight, rerankPrior: opts.profile.rerankPrior,
-    closeFacts: opts.profile.closeFacts, altPoolWeight: opts.profile.altPoolWeight, altRerankMargin: opts.profile.altRerankMargin, altPoolReserve: opts.profile.altPoolReserve,
+    closeFacts: opts.profile.closeFacts, altPoolWeight: opts.profile.altPoolWeight, altRerankMargin: opts.profile.altRerankMargin, altPoolReserve: opts.profile.altPoolReserve, keywordPlaces: opts.profile.keywordPlaces,
   });
   return { store, service };
 }

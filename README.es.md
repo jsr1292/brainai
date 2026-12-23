@@ -109,6 +109,9 @@ ordenador y pasar más adelante a un servidor sin perder ningún recuerdo.
   pasar decisiones antiguas a la página del proyecto, y tú apruebas cada una. Las sugerencias de orden señalan lo que
   está obsoleto, duplicado o pasado de fecha. Cuando dos datos no pueden ser ciertos a la vez, eliges el que es
   correcto.
+- **Enlaces entre datos.** Un asistente puede anotar que un dato bloquea a otro, forma parte de él o dice lo mismo, y
+  después seguir esos enlaces para responder qué depende de qué. La página de cada dato muestra sus enlaces en
+  Relacionados, cada uno con Quitar. Un enlace que el asistente solo sospecha espera en tu Bandeja.
 - **Trae lo que ya tienes.** Pega lo que ChatGPT, Claude o Gemini recuerdan de ti y marca lo que quieres conservar,
   deja que un asistente de programación proponga datos a partir de las carpetas de tus proyectos, o añade un archivo
   Markdown como página.

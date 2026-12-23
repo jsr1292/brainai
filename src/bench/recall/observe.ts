@@ -31,11 +31,16 @@ function block(text: string, tag: string): string | undefined {
 /** Compiles transport IDs once per pass. The adapter can add IDs after a freshness edit. */
 export function createObserver(idMap: IdMap): (replyText: string) => Observation {
   const reverse = new Map<string, string>();
+  const reverseShort = new Map<string, string>();
   let mapped = -1;
   return (replyText) => {
     if (mapped !== idMap.size) {
       reverse.clear();
-      for (const [logical, real] of idMap) reverse.set(real, logical);
+      reverseShort.clear();
+      for (const [logical, real] of idMap) {
+        reverse.set(real, logical);
+        if (logical.startsWith('f:')) reverseShort.set(`${real.slice(0, 8)}…`, logical);
+      }
       mapped = idMap.size;
     }
     const normalized = new Map<string, string>();
@@ -65,6 +70,13 @@ export function createObserver(idMap: IdMap): (replyText: string) => Observation
         ...(row.disagrees_with && { disagreesWith: row.disagrees_with.map((x) => fact(x.id)) }),
       };
     });
+    // The facts after those in full, in one line each: a short id, then a space and its first words.
+    const shortOf = (line: string) => line.slice(0, Math.max(0, line.indexOf(' ')));
+    const listed = (JSON.parse(block(replyText, 'more_facts') ?? '[]') as string[]).map((line) => {
+      const id = reverseShort.get(shortOf(line));
+      if (id === undefined) throw new Error(`unknown-id: ${shortOf(line)}`);
+      return id;
+    });
     const pages = JSON.parse(block(replyText, 'pages') ?? '[]') as PageHit[];
     const pageHits = pages.map((hit) => {
       if (hit.project != null) logical(hit.project, 'proj:');
@@ -76,13 +88,16 @@ export function createObserver(idMap: IdMap): (replyText: string) => Observation
     const notFound = Array.isArray(data) ? [] : (data.not_found ?? []).map(fact);
     const lead = replyText.slice(0, replyText.indexOf('<memories>\n'));
     const range = /^time_range: (.+)$/m.exec(lead);
-    // IDs in the wire format are JSON strings. Preserve all surrounding formatting when hashing.
+    // IDs in the wire format are JSON strings, or start one (a listed fact). Preserve all surrounding formatting when hashing.
     const normalizedText = replyText.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => {
       const replacement = normalized.get(quoted.slice(1, -1));
-      return replacement === undefined ? quoted : JSON.stringify(replacement);
+      if (replacement !== undefined) return JSON.stringify(replacement);
+      const short = shortOf(quoted.slice(1, -1));
+      const id = listed.length > 0 ? reverseShort.get(short) : undefined;
+      return id === undefined ? quoted : `"${id}${quoted.slice(1 + short.length)}`;
     });
     return {
-      factIds: rows.map((row) => row.id), pageHits, rows, notFound,
+      factIds: rows.map((row) => row.id), ...(listed.length > 0 && { listed }), pageHits, rows, notFound,
       flags: {
         weak: lead.includes('None of these facts matches the question closely'),
         timeRange: range ? JSON.parse(range[1]) as TimeRange : null,

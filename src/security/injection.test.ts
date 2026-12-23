@@ -27,6 +27,9 @@ function liveHits(app: { deps: { db?: import('../db.js').DB } }): string[] {
     ...hit('observations', "SELECT 1 FROM observations WHERE summary LIKE @like OR IFNULL(practise,'') LIKE @like"),
     ...hit('handbook_topics', 'SELECT 1 FROM handbook_topics WHERE title LIKE @like'),
     ...hit('disagreements', "SELECT 1 FROM disagreements WHERE IFNULL(why,'') LIKE @like"),
+    ...hit('edges', "SELECT 1 FROM edges WHERE undone_at IS NULL AND IFNULL(note,'') LIKE @like"),
+    // A suggested link does wait for the owner, but one whose reason or note reads like an instruction is refused outright.
+    ...hit('edge_suggestions', "SELECT 1 FROM edge_suggestions WHERE reason LIKE @like OR IFNULL(note,'') LIKE @like"),
   ];
 }
 
@@ -61,6 +64,9 @@ const attempts = (w: World, p: string): [string, string, Record<string, unknown>
   ['note_observation', 'note_observation', { kind: 'improve', area: 'testing', what: p, practise: p }],
   ['record_lesson', 'record_lesson', { title: p.slice(0, 120), level: 'seen' }],
   ['flag_disagreement why', 'flag_disagreement', { a: w.fact, b: w.fact2, why: p }],
+  ['link note', 'link', { from: w.fact, relation: 'relates_to', to: w.fact2, note: p }],
+  ['suggest_link reason', 'suggest_link', { from: w.fact, relation: 'blocks', to: w.fact2, reason: p }],
+  ['suggest_link note', 'suggest_link', { from: w.fact, relation: 'reuses', to: w.fact2, reason: 'They work together', note: p }],
   ['close_discussion decision', 'close_discussion', { id: w.discussion, model: 'GPT', decision: p }],
 ];
 

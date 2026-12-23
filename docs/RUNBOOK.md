@@ -66,7 +66,7 @@ A single-owner memory server for AI clients (OAuth only, no static keys). It run
 - **Redirect allowlist** (which AI clients may sign in): `docker compose exec app node dist/cli.js redirects list`, and `redirects add <entry>` / `redirects remove <entry>`.
 - **Connected clients:** `docker compose exec app node dist/cli.js clients list`, and `clients revoke <grantId>` (the id shown by `clients list`) to cut one off. New anonymous registrations stop at 200 a day (so nobody can fill the database); if that blocks a real app from connecting, `clients purge-unused` deletes every registration that never got a grant, and the app can register again.
 - **Project aliases** (another name a project is saved, briefed and searched under, e.g. an app name for its repo folder): `docker compose exec app node dist/cli.js aliases list`, `aliases add <alias> <project>` (moves any memories filed under the alias) and `aliases remove <alias>`. "Move all" on the dashboard's Tidy up page records one too.
-- **How the assistants' calls went:** `docker compose exec app node dist/cli.js call-stats [days]` (7 by default, up to 365) shows, per tool, the calls, refusals, errors, duration and reply size, why calls were refused and what share of saves was refused. It holds no text of any call.
+- **How the assistants' calls went:** `docker compose exec app node dist/cli.js call-stats [days]` (7 by default, up to 365) shows, per tool, the calls, refusals, errors, duration and reply size, why calls were refused and what share of saves was refused. For searches it also shows how many facts they gave, how well the best one matched, how many found nothing close, and how many listed facts were then opened. It holds no text of any call.
 - Logs: `docker compose logs --tail 100 app`.
 - **Locked out of the dashboard** after too many failed logins: wait for the time the login page shows, or run `docker compose restart app` in `~/memory`. The login limiter lives in memory, so a restart clears it.
 
@@ -190,6 +190,13 @@ docker compose exec app node dist/cli.js recall-test
 ```
 
 It prints how often the right memory came first, in the top 3 and in the top 8, the misses with what came back instead, and questions whose memories were deleted. It changes nothing: no memory is marked as recalled. `recall-holdout.json` next to it holds 20 more questions that were never used for tuning: after changing search settings, check them too (`... recall-test data/recall-holdout.json`) so a change that only fits the main set shows up.
+
+Nearly all of those questions are found, so they no longer show whether a change helps. Two harder kinds of entry do, and one file may mix all three:
+
+- **A real search,** asked again as the assistant asked it, with every fact it needed: `{ "q": "...", "needs": ["<memory id>", "..."], "project": "optional", "kind": "optional", "limit": 5, "since": "2026-11-01", "until": "2026-11-30", "alt": ["another phrasing"] }`. The test says how many of the needed facts were given in full, how many were at least within reach (listed in one line), and which were not.
+- **A page section** that answers a question: `{ "q": "...", "page": "<page id>", "section": "<the section's anchor>" }`. The test says how often that section came first, in the top 3 and among the ones shown.
+
+To compare a change, keep the scores before it (`... recall-test data/recall-searches.json --json data/recall-before.json`) and pass them after it (`--against data/recall-before.json`): what was gained and lost is listed.
 
 ## 7. Deploy, tests before a push, and the off-site drill (on the Mac)
 - **Once per clone:** `git config core.hooksPath scripts/hooks`, and say where your server is (the scripts have no built-in address): `git config brainai.deploy.ssh <user>@<server>` and `git config brainai.deploy.url https://<your-domain>` (or the environment variables `DEPLOY_SSH` and `DEPLOY_URL`). The hook acts on the remote named `minipc`; for a push by URL set `git config brainai.deploy.pushurl <that url>`. Then every `git push` of `main` to the `minipc` remote (or to the mini PC's address) first runs `npm run typecheck` and `npm test`, unless that exact commit was already tested: `scripts/test-and-record.sh` runs both and writes the commit's sha to `.git/brainai-green`, and a passing push run does too. Other remotes and branches are not touched. Emergency only: `BRAINAI_SKIP_TESTS=1 git push minipc main` skips them with a loud warning. (`.git/hooks` holds only git's `.sample` files, so nothing else is hidden by this.)

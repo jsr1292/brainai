@@ -10,7 +10,7 @@ export interface Decision {
   at: number;
   message: string;
   /** What Undo reverts; absent when this answer cannot be cleanly reverted. */
-  undo?: { kind: 'reject-suggestion' } | { kind: 'approve-add'; memoryId: string } | { kind: 'reject-proposal' } | { kind: 'tidy-approved' } | { kind: 'tidy-rejected' };
+  undo?: { kind: 'reject-suggestion' } | { kind: 'approve-add'; memoryId: string } | { kind: 'reject-proposal' } | { kind: 'tidy-approved' } | { kind: 'tidy-rejected' } | { kind: 'edge-suggestion-approved' } | { kind: 'edge-suggestion-rejected' };
   /** The status line has been shown once. */
   shown: boolean;
 }

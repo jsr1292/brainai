@@ -272,7 +272,8 @@ Clave de OpenRouter):
 - **Voyage rerank 2.5** (`voyageai/rerank-2.5`): no entrena con lo que envías, pero puede conservarlo.
 - **Qwen3 Reranker 8B** (`qwen/qwen3-reranker-8b`): no conserva nada (retención de datos cero); algo más lento.
 
-En cada búsqueda se envían al servicio tu pregunta y unas 20 mejores coincidencias. Por lo demás, nada sale de este ordenador.
+En cada búsqueda se envían al servicio tu pregunta y unas 20 mejores coincidencias. Por lo demás, nada sale de este ordenador:
+tus páginas no se envían nunca, y sus secciones las ordena el reordenador local.
 La clave se guarda solo en la carpeta de datos (el archivo `openrouter-key`, que solo tú puedes leer), nunca en tu
 memoria, en una copia guardada, en una copia de seguridad ni en una página. Si el servicio va lento o está caído, esa búsqueda usa el reordenador local.
 

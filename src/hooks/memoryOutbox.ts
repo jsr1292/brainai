@@ -172,7 +172,15 @@ function standsFor(save: Kept, tool: string, input: Record<string, unknown>, ses
   const kept = save.tool_input;
   if (tool.endsWith('__update_memory')) {
     if (kept.id !== input.id) return 0;
-    if (kept.content === undefined && kept.edits === undefined) return input.keys !== undefined ? 1 : 0;
+    if (kept.content === undefined && kept.edits === undefined) {
+      // One without a text that replaces other facts is settled by a call that replaces them too and sends all else it
+      // held. A kept text that the same call stands for goes first: handed back later, it would undo a newer one.
+      if (Array.isArray(kept.supersedes) && kept.supersedes.length > 0) {
+        const replaces = kept.supersedes.every((id) => Array.isArray(input.supersedes) && input.supersedes.includes(id));
+        return replaces && Object.keys(kept).every((k) => k === 'base_updated_at' || input[k] !== undefined) ? 0.5 : 0;
+      }
+      return input.keys !== undefined ? 1 : 0;
+    }
     // A whole new text for the same fact includes the kept change. Other edits may not, unless this session was asked to send it.
     return input.content !== undefined || (input.edits !== undefined && save.handed_to.includes(session)) ? 1 : 0;
   }

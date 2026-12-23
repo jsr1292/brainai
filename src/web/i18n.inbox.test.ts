@@ -145,6 +145,37 @@ test('the tidy cards, the facts list and the connection cards have no English le
   check(x(() => tidySentence({ duplicates: 2, statuses: [{ project: 'garden', old: 1 }], overlaps: 1, stale: 3, gone: 1, pastDate: 2 }) ?? ''), 'tidy sentence');
 });
 
+test('a suggested link has no English left: its row and card, a card that cannot be linked, and the answers', async (t) => {
+  const c = await start(t);
+  const a = await fact(c, 'Anise first status', 'garden');
+  const b = await fact(c, 'Borage first decision', 'garden');
+  const s = c.d.service.suggestLink(a.id, 'blocks', b.id, codex, { reason: 'the later one wins', note: 'Nutmeg' });
+  c.d.store.setSwitch('ui_language', 'xx');
+  enablePseudoLocale(true);
+  const check = clean(c);
+  /** A refusal answers with the page itself; an answer redirects, and its status line is on the next page. */
+  const answer = async (path: string, status: number, label: string, body: Record<string, string> = {}) => {
+    const r = await c.f(path, form(body));
+    assert.equal(r.status, status, label);
+    const next = r.headers.get('location');
+    const html = await (next ? await c.f(next) : r).text();
+    assert.match(html, /class="(inbox|narrow approvals inbox-empty)/, `${label}: the Inbox`);
+    assertNoEnglishLeft(html, label, { allow: FIXTURE });
+  };
+  await check(`/approvals?edgesuggestion=${s.id}`, 'a suggested link');
+  await answer(`/edge-suggestions/${s.id}/approve`, 303, 'approved');
+  await answer('/inbox/undo', 303, 'approval undone', { id: s.id });
+  await answer(`/edge-suggestions/${s.id}/reject`, 303, 'rejected');
+  await answer('/inbox/undo', 303, 'rejection undone', { id: s.id });
+  c.d.service.forget(b.id, owner);
+  await check(`/approvals?edgesuggestion=${s.id}`, 'a suggested link that cannot be linked');
+  await answer(`/edge-suggestions/${s.id}/approve`, 409, 'an approval refused because a fact is gone');
+  await answer('/edge-suggestions/nothing/approve', 404, 'an unknown suggested link');
+  await answer(`/edge-suggestions/${s.id}/reject`, 303, 'dismissed');
+  await answer(`/edge-suggestions/${s.id}/reject`, 400, 'already answered');
+  c.d.store.setSwitch('ui_language', 'auto');
+});
+
 test('every kind of tidy proposal card, fresh and stale, has no English left', async (t) => {
   const c = await start(t);
   const m1 = await fact(c, 'Paprika first decision', 'garden');

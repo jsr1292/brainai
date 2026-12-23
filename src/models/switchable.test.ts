@@ -5,7 +5,8 @@ import { cosine, type Embedder } from '../memory/embedder.js';
 import { E5_PROFILE, GEMMA_PROFILE } from '../memory/embeddingProfile.js';
 import { createFakeEmbedder } from '../memory/fakeEmbedder.js';
 import { storedModel } from '../memory/reembed.js';
-import type { Reranker } from '../memory/reranker.js';
+import { onDevice, type Reranker } from '../memory/reranker.js';
+import { withFallback } from '../memory/remoteReranker.js';
 import { MemoryService } from '../memory/service.js';
 import { MemoryStore } from '../memory/store.js';
 import { PageService } from '../pages/service.js';
@@ -281,6 +282,30 @@ test('an abort that comes once the vectors have switched is too late: the run fi
   assert.equal(b.embedder.ready(), true);
   assert.equal(b.embedder.profile(), GEMMA_PROFILE);
   assert.equal(pending(b.db), 0);
+});
+
+test('SwitchableReranker says whether the reranker in use is online and gives the one on this computer behind it', () => {
+  const local: Reranker = { async score(_q, texts) { return texts.map(() => 0); } };
+  const r = new SwitchableReranker();
+  r.use(local);
+  assert.equal(r.online, false);
+  assert.equal(onDevice(r), local);
+  r.use({ ...local, online: true });
+  assert.equal(r.online, true);
+  assert.equal(onDevice(r), undefined);
+  r.use(withFallback({ ...local, online: true }, local));
+  assert.equal(r.online, true);
+  assert.equal(onDevice(r), local);
+});
+
+test('SwitchableReranker with no reranker in use is not online and gives none on this computer', () => {
+  const r = new SwitchableReranker();
+  assert.equal(r.online, false);
+  assert.equal(r.onDevice(), undefined);
+  r.use({ online: true, async score() { return []; } });
+  r.use(null);
+  assert.equal(r.online, false);
+  assert.equal(onDevice(r), undefined);
 });
 
 test('reranker cache statistics follow the active model and disappear when disabled', () => {

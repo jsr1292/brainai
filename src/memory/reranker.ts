@@ -25,6 +25,15 @@ export interface Reranker {
    * recall uses no rank prior and no weak-match note). Without it, recall scores each phrasing with `score`.
    */
   scoreMany?(queries: string[], texts: string[], opts?: ScoreOptions): Promise<{ scores: number[][]; online: boolean }>;
+  /** True when the texts may go to an online service. The owner was told what: the question and about RERANK_POOL facts. */
+  readonly online?: boolean;
+  /** For an online one: the reranker on this computer behind it, for texts the owner was not told would leave it. */
+  onDevice?(): Reranker | undefined;
+}
+
+/** The reranker to use for texts that must not leave this computer; undefined when there is none. */
+export function onDevice(r: Reranker | undefined): Reranker | undefined {
+  return r?.onDevice ? r.onDevice() : r?.online ? undefined : r;
 }
 
 /** Optional per-call settings of a reranker call. */

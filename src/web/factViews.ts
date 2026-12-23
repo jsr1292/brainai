@@ -2,6 +2,7 @@
  * The markup of section 16 (superseded facts): functions of plain data, so the screens can move with the navigation
  * redesign without touching the queries. Words: "replaced" and "replaces", never "superseded".
  */
+import type { Relation } from '../memory/edges.js';
 import type { FactEvent, FactStory } from '../memory/factStory.js';
 import type { Replaceable } from '../memory/supersessions.js';
 import type { Memory } from '../memory/types.js';
@@ -73,6 +74,48 @@ export function chainList(story: FactStory, kind: Replaceable, now: Date = new D
   };
   return html`<h3>${t(kind === 'decision' ? 'facts.chain.decision' : 'facts.chain.status')}</h3>
 <ol class="chain">${story.chain.map(step)}</ol>`;
+}
+
+/** One live link of the page's own fact. `direction`: 'out' when the link starts at that fact, 'in' when it ends there. */
+export interface RelatedLink {
+  edgeId: string; relation: Relation; direction: 'out' | 'in'; note: string | null;
+  /** The fact at the other end. */
+  fact: Memory;
+}
+
+/** The groups of "Related", as read from the page's own fact. A null direction reads the same either way. */
+const RELATED_GROUPS = [
+  ['part_of', 'out', 'facts.related.partOf'],
+  ['part_of', 'in', 'facts.related.parts'],
+  ['same_as', null, 'facts.related.sameAs'],
+  ['blocks', 'out', 'facts.related.blocks'],
+  ['blocks', 'in', 'facts.related.blockedBy'],
+  ['relates_to', null, 'facts.related.relatesTo'],
+  ['reuses', 'out', 'facts.related.reuses'],
+  ['reuses', 'in', 'facts.related.reusedBy'],
+] as const satisfies readonly (readonly [Relation, RelatedLink['direction'] | null, string])[];
+
+/** A relation as "Related" words it, read from the fact the link starts at: "Blocks", "Part of". */
+export const relationLabel = (relation: Relation): string => t(RELATED_GROUPS.find(([r, direction]) => r === relation && direction !== 'in')![2]);
+
+/**
+ * "Related": every live link between this fact and another, grouped by relation and direction. Each has its note and its
+ * own Remove, which takes that link back (never the facts). `factId` is the page's own fact and `origin` where that page
+ * was opened from.
+ */
+export function relatedBox(links: RelatedLink[], factId: string, origin?: string): SafeHtml {
+  if (links.length === 0) return html``;
+  const groups = RELATED_GROUPS.map(([relation, direction, title]) => ({ title, items: links.filter((l) => l.relation === relation && (direction === null || l.direction === direction)) }))
+    .filter((g) => g.items.length > 0);
+  const from = `/memories/${factId}`;
+  return html`<section class="replaces-box related-box">
+  <h3>${t('facts.related.title')}</h3>
+  ${groups.map((g) => html`<h4>${t(g.title)}</h4>
+  <ul class="cards">${g.items.map(({ edgeId, note, fact }) => html`<li class="card"><a href="${withFrom(`/memories/${fact.id}`, from)}">${excerpt(fact.content)}</a>
+    <span class="meta">${kindLabel(fact.kind)}${fact.project ? html` · ${fact.project}` : ''}</span>
+    ${note ? html`<p>${t('facts.related.note', { note })}</p>` : ''}
+    <form method="post" action="/memories/${factId}/links/${edgeId}/remove">${fromField(origin)}<button type="submit" class="secondary">${t('facts.related.remove')}</button></form></li>`)}</ul>`)}
+</section>`;
 }
 
 /** History: edits keep "Undo to this"; a live replacement has Undo; a bringing back has no button. */

@@ -20,7 +20,7 @@ const flags = z.object({
 });
 const reply = z.object({ rawScores: z.array(z.array(z.number())).optional(), factIds: ids, pageHits: ids, flags, textHash: digest });
 const observation = reply.extend({
-  bytes: count, notFound: ids,
+  bytes: count, notFound: ids, listed: ids.optional(),
   rows: z.array(z.object({
     id: z.string(), replacedBy: z.string().optional(), current: z.string().nullable().optional(),
     replacementDeleted: z.boolean().optional(), level: z.string().optional(), from: z.string().optional(),

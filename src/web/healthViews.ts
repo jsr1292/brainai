@@ -54,8 +54,8 @@ export function healthRow(h: Health | undefined): SafeHtml | null {
 /**
  * Above this many words the profile gets a gentle note. load_profile sends every approved entry, in full, at the start
  * of every conversation of every assistant (about 1.3 tokens a word, plus a little JSON around each entry), so this
- * is 2,000-odd tokens paid each time. 1,500 words is also the budget recall gives a whole answer of up to 12 facts:
- * a profile bigger than that costs more than the search that follows it.
+ * is 2,000-odd tokens paid each time. Recall gives the facts of a whole answer about 1,900 words: a profile bigger
+ * than this costs about as much as the search that follows it.
  */
 export const PROFILE_LARGE_WORDS = 1500;
 

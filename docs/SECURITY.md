@@ -68,18 +68,19 @@ issue. Say what you found, how to reproduce it and what it allows.
 - Revoking a grant revokes all its tokens in one statement (`src/auth/provider.ts:514`); a refresh-token revocation ends the grant (`:331`).
 - One-use picture upload links re-check the grant (live, `full`), the pause switch and "saves wait" both when the link is used and again after the body arrives (`src/web/imageRoutes.ts:70-100`).
 
-### MCP tool table (up to 34 tools for a `full` grant; 9 for `projects`; 4 for `discussions`)
+### MCP tool table (up to 38 tools for a `full` grant; 10 for `projects`; 4 for `discussions`)
 
-Three brain-wide opt-in switches in Settings (`Developer coaching`: 3 tools; `Discussions`: 5 tools; `Shared skills in conversations`: 3 tools) control whether a `full` grant is offered those groups (23 tools with all three off, 26 with Discussions and Shared skills off, 34 with all on). A `discussions`-only grant always keeps its 4 tools regardless of the Discussions switch.
+Three brain-wide opt-in switches in Settings (`Developer coaching`: 3 tools; `Discussions`: 5 tools; `Shared skills in conversations`: 3 tools) control whether a `full` grant is offered those groups (27 tools with all three off, 30 with Discussions and Shared skills off, 38 with all on). A `discussions`-only grant always keeps its 4 tools regardless of the Discussions switch.
 
-"Pause" = refused while Pause all saves is on (`WRITE_TOOLS`, `src/mcp/server.ts:128`). "Saves wait" = effect of the per-grant setting (`:134-148`, `:388`).
+"Pause" = refused while Pause all saves is on (`WRITE_TOOLS` in `src/mcp/server.ts`). "Saves wait" = effect of the per-grant setting (`PAGE_EDIT_TOOLS`, `CHANGE_TOOLS` and `hold` in the same file).
 "Instruction check" = what happens to instruction-like text the assistant supplies. Revocation applies to every tool equally (the bearer check runs before the tool).
 
 | Tool | Level | Reads / writes | Pause | Saves wait | Instruction-like text |
 |---|---|---|---|---|---|
 | `load_profile` | full | reads profile; records setup number on the grant | not a write tool | n/a | n/a (reads) |
-| `recall`, `project_brief`, `list_projects`, `recent_work`, `whats_left` | full, projects | read (record `last_recalled_at`) | not write tools | n/a | page results carry `contains_instructions: true` only when the check matches (omitted otherwise); fact rows in `recall` and `project_brief`, and the `coming_up` rows of `whats_left`, are marked the same way |
+| `recall`, `project_brief`, `list_projects`, `recent_work`, `whats_left` | full, projects | read (record `last_recalled_at`) | not write tools | n/a | page results carry `contains_instructions: true` only when the check matches (omitted otherwise); fact rows in `recall` and `project_brief`, and the `coming_up` rows of `whats_left`, are marked the same way; a fact that `recall` only lists in one line says `[contains instructions]` |
 | `list_pages`, `read_page`, `view_image` | full, projects | read | no | n/a | page sections carry `contains_instructions: true` only when the check matches (omitted otherwise) |
+| `connections` | full, projects | read | no | n/a | facts carry `contains_instructions: true` only when the check matches (omitted otherwise); a `projects` grant gets no link to a fact outside its projects |
 | `weekly_review` | full, projects | reads; stores a derived snapshot row when saving is on | while paused the week is built for the call and not stored | n/a | n/a |
 | `list_skills`, `load_skill`, `tidy_session` | full | read (load_skill records a load) | no | n/a | skills are owner-approved |
 | `list_discussions`, `read_discussion` | full, discussions | read | no | n/a | text arrives inside the data envelope |
@@ -88,6 +89,8 @@ Three brain-wide opt-in switches in Settings (`Developer coaching`: 3 tools; `Di
 | `update_memory` | full | edits fact | yes | held | held; profile edits always held |
 | `forget` | full | deletes fact | yes | held | n/a; profile deletion always held, other deletes are undoable by the owner |
 | `flag_disagreement` | full | writes a disagreement | yes | refused | refused if instruction-like |
+| `link`, `unlink` | full | adds or takes back a link between two facts (at once) | yes | refused (`link` points to `suggest_link`) | `link`: the note is refused if instruction-like; `unlink`: n/a (takes no text) |
+| `suggest_link` | full | writes a link **suggestion**; nothing is linked until the owner approves it in the Inbox | yes | **not held, not refused** (approval-gated) | reason and note refused if instruction-like |
 | `set_project_info`, `set_project_area`, `record_lesson` | full | writes project fields / lessons | yes | refused | refused if instruction-like |
 | `note_observation` | full | writes observation | yes | refused | refused (stricter check) |
 | `write_page`, `edit_page_section` | full | writes page version | yes | refused | saved live, section marked `contains_instructions` |
@@ -98,10 +101,10 @@ Three brain-wide opt-in switches in Settings (`Developer coaching`: 3 tools; `Di
 | `open_discussion`, `reply_to_discussion` | full, discussions | writes discussion rows | yes | **not held, not refused** | not held; a reply that reads like instructions is returned with `contains_instructions: true` (worked out at read time) and shown with a marker on the dashboard |
 | `close_discussion` | full | saves the decision as a fact | yes | refused | refused if instruction-like |
 
-**"Saves wait for me" deliberately does not hold `propose_skill`, `propose_tidy`, `open_discussion` and `reply_to_discussion`.** The first two are proposals the owner must approve anyway;
+**"Saves wait for me" deliberately does not hold `propose_skill`, `propose_tidy`, `suggest_link`, `open_discussion` and `reply_to_discussion`.** The first three are proposals the owner must approve anyway;
 the discussion tools are posts the owner reads. They are still stopped by Pause all saves.
 
-**Bookkeeping writes that happen even when paused** (they store no assistant-supplied content): the `tool_calls` usage row (`src/mcp/server.ts`, written after every call, paused or not: time, app name, tool, whether it worked, a short fixed code, duration and reply size; never any text of the call),
+**Bookkeeping writes that happen even when paused** (they store no assistant-supplied content): the `tool_calls` usage row (`src/mcp/server.ts`, written after every call, paused or not: time, app name, tool, whether it worked, a short fixed code, duration and reply size, and for a search how many facts it gave and the best one's score; never any text of the call),
 `last_recalled_at` on recalled facts, the setup version `load_profile` records on the grant, load records for `load_skill`, and `oauth_grants.last_used_at`.
 `weekly_review` used to store a weekly snapshot while paused; that is fixed (while paused the week is built for the call and shown, but not stored). Read-only grants may still cause the derived snapshot to be built when saving is on; accepted (derived from stored data, no assistant text).
 
